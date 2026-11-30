@@ -251,6 +251,94 @@ Tested with two files written by SNT (hand traces of the two real nuclei below, 
 - **Tested:** loaded in SNT 5.0.22 (Fiji, run headless). The 1804 hand traces exported from here load with all 4 paths, and their lengths match the original to 0.01 µm.
 - **Older exports:** re-export them, or import them here and export again. Changing `spines="false"` to `spines="0"` in the unzipped XML also repairs them.
 
+## Editing traces on large stacks (2026-11-30)
+
+**Problem.** With a Chromosomes labels layer (after Trace chromosomes or an import), every trace click or erase refilled and re-uploaded the whole volume, even with a small clipping box. On Experiment-1805-SIM Processing-09 (2560 × 2560 × 61, 4 channels, 3.2 GB) with a clipping box of the middle 20 % in x and y:
+- each edit took **1.8–4.2 s**: refilling the labels 0.5–0.7 s, a min/max scan 0.4–2.2 s, the histogram 0.1–0.2 s, the GPU upload 0.1 s, and the slice view's projection and compositing of the whole 2560 × 2560 slice;
+- the first click measured the axial blur of the whole channel (3.1 s);
+- the path search allocated a whole-volume Float32Array for the Z-sharpened image, 1.6 GB per channel (and a second one for the axis channel).
+
+**Now:**
+- **Labels** (`traceRefreshLabels`): only the box around the segments that changed since the last refresh is refilled: added, removed, split or renumbered segments, found by comparing edge objects and their chromosome numbers with the state at the last refresh. That box gets a 6-voxel (xy) / 3-voxel (z) margin. The fill runs on a region twice that margin and the inner part is written back in place. Only that block of the GPU texture is updated (`VolumeRenderer.updateLabelsRegion`). The range comes from the chromosome numbers, and the histogram is kept. Against a full refill after renumbering, erasing, drawing and undoing on the dense demo: 0 voxels differ.
+- **Slice views:** with a clipping box, `compositeSlice` makes only the box's part of the slice, and `projectedXY` projects only the box's XY rectangle (cached per rectangle).
+- **Axial blur** for path search is measured inside the clipping box (`traceZProfile`).
+- **Path search:** Z-sharpened columns are kept only for the columns searched, in 65 536-column blocks behind a per-column slot index. The brightest value comes from the channel's range.
+
+**Measured on the same stack and box** (headless Edge, Intel UHD 730):
+- **With the labels layer:** clicks 1.8–4.2 s → 0.10–0.16 s; erase 1.8 s → 0.08 s; first click 3.1 s → 0.16 s.
+- **By hand:** clicks 0.24–0.32 s, which is the path search sharpening columns not visited before (0.05 s where it has been); erase 0.17 → 0.04 s.
+- **Memory:** 7.3 → 6.7 GB.
+
+## Splits: unpaired axes, re-pairing and partner switches
+
+**Model.** A chromosome's trace is an SC: two homologous axes (rails a and b) together. A segment can instead carry one unpaired axis of its chromosome: `edge.ax = 'a' | 'b'`, set when it is traced after a split (`F`).
+
+- **Split and re-pair:** a split is a node where one synapsed segment of chromosome k meets axis a and/or axis b of k. If the axes meet again and a synapsed segment goes on, that node is a re-pair.
+- **Partner switch:** an axis that ends on another chromosome's trace end is a join between two numbers, not a merge. If it ends on a synapsed end, it goes on as one of that trace's rails: `edge.to = { n: node, r: 'a' | 'b' }` on the axis segment at that node. A join to another axis's end needs no rail.
+- **Undo:** edge objects are replaced, never changed in place, so undo snapshots stay valid. `splitEdge` keeps `ax` on both halves and `to` on the half at that node.
+- **Junctions** (`railsAt`, `isFork`, `goOnAt`, `startsAt`, 2026-11-30). A junction is a chromosome's synapsed end where at least one rail goes on as an unpaired axis: its own axis (a split, a re-pair), or another chromosome's axis joined there (`edge.to`). From a junction with one rail taken, a stretch goes on as the other rail's axis.
+  - A click within 9 px of a junction that still lacks a strand starts tracing it (`traceStartAxis`), whichever trace's segment lies nearest the click. That includes the rejoin point, where the other rail of the joined ladder starts.
+  - A click on the junction a strand is about to start from no longer finishes the trace.
+  - An axis end joined to another trace is not a place to go on from.
+  - Tab and F say so when the other rail is another chromosome's axis.
+- **Ending an axis** (`traceAxisTo`, `traceNextAxisTip`, 2026-11-30). An axis ends at one of three places:
+  - its partner's loose end: they pair up, and tracing goes on synapsed;
+  - a synapsed end of its own chromosome with its rail free (the part after the bubble, traced earlier): it is done;
+  - another chromosome's ladder end with a rail free: it joins as that rail.
+
+  F (or a click on the partner's end) uses the partner's end: wherever the partner ended, the axis follows. Before this, F refused when the partner had reached a ladder, which blocked closing a bubble whose later part was traced first (reported). While an axis is being traced, a click within 9 px of a ladder end with that rail free connects it there. This wins over "click on the last point finishes" when the ladder end is nearer the click. After an axis ends, the tool goes on with its untraced partner from the split. A click on a junction that still lacks a strand only starts that strand if no end of the trace under the click lies closer.
+- **Homologue bookkeeping fix:** where both axes of one chromosome end on another's ladder, both now continue as its rails. The test was "this chromosome has no synapsed part at that node"; it had been "only one segment of it there".
+- **Tested:** the reported bubble (later part first, axis a then b to its start, by click and by F) ends with status ok. Both axes of chromosome 2 joined chromosome 3 as rails a and b, and the Axes table follows them through, the same after save → reopen. The earlier split tests are unchanged.
+- **Splits behave like ends** (`isFork`, `goOnAt`). `traceOf` lists splits among a trace's ends, so a click near one selects it like an end. A split with one axis still to trace is a place to go on from, as that axis. A click on it starts tracing that axis straight away, and an axis of another chromosome can join it (taking the rail that is free there). A split with both axes traced is skipped when extending or joining.
+- **Drawing speed (2026-11-30).** The slice overlay draws each trace line in runs: stretches inside the clipping box with the same fade, in steps of 0.05. Each run is one path, and a ladder is two paths (rails along per-point normals, then rungs). Drawing every tiny segment on its own, as before, made ladders three times as costly and erasing laggy. `splitEdge` now gives each voxel to the half of its nearest point through a grid of 3-voxel cells, with the same result as searching all points.
+  - **Measured** on 11-SIM Processing-11_CROP (325 × 258 × 39) with its 5 hand-traced paths, 4523 points, in the max projection.
+  - **Each move of an erase drag:** 19 ms before → 4.2 ms (main without ladders: 6.7 ms).
+  - **Releasing the mouse:** 248 → 77 ms (main: 226 ms), of which 54 ms is refilling the Chromosomes labels layer.
+- **Axes meeting the rails** (`endDir`, `traceDensify`, `traceTaper`, 2026-11-30).
+  - **Same edge for both:** the ladder's end and the axes there use the same direction, taken over the line's last ~5 screen px, and the same rail spacing (from the line's width, not its fade). Each axis therefore starts exactly on a rail end; measured as 0 px apart.
+  - **Easing off the rail:** the axis then eases onto its own course over 24 px (smoothstep). Points are added every ≤ 2 px there, so this stays smooth when zoomed in far.
+  - **Choosing the rail:** each axis takes the rail on the side it heads to over its first 12 px, as an angle from straight on. With two axes, the one turning more to one side takes that side. Axes that both double back to the same side still cross there.
+- **Eraser size** (`traceEraseR`, `traceSetEraseR`): 2–80 screen px radius, default 10. Set it with the *Eraser radius* slider or `Shift`+scroll over a view in Erase mode. It is kept in localStorage, and a dashed circle follows the mouse.
+- **Drawing** (`traceAttach`, `traceBars`). Where axes meet the end of a ladder, `traceLines` lists a junction: the node, a point 0.12 µm into the synapsed segment, and the axes there. In each view the axes' end points are moved to the rails, the axis heading most to one side taking that side. A bar closes the ladder there, in place of the end dot or split ring.
+
+**Following each homologue** (`homologs` in tracer-ui.js): union-find over strands `node|chromosome|rail`.
+
+- A synapsed segment links rail a to rail a and b to b along it; an axis segment links its own axis.
+- At a split, rail a meets axis a through the shared node key.
+- Gap links carry the rails present at both ends.
+- Joins link the axis to the rail `to.r`, or to the other axis.
+- Each component is one homologue. Its synapsed length is the synapsed segments it is in; its unsynapsed length is its axis segments. Its partners are the other rail of each synapsed segment.
+- It is named after its lowest chromosome and rail (`3a`). A component holding both rails of one segment is flagged (paired with itself).
+
+**Lengths** (`summarize` in tracing.js):
+
+- `length` is now the synapsed part, gap links included. A trace without splits gives the same number as before.
+- `unA` / `unB` are the unpaired axes. A link between two ends of one axis counts for that axis.
+- A split or re-pair node (at most one synapsed segment and one of each axis) is not counted as a branch.
+- A split with only one axis gives the status *one axis not traced*.
+
+**SNT file.** SNT reads one parent per path (`startson` / `startsindex`), cannot store loops, and refuses a file with an element it doesn't know. Unknown attributes are dropped when SNT saves (checked in morphonets/SNT `PathAndFillManager`). Writing therefore uses only what SNT keeps:
+
+- **Synapsed parts:** `Chromosome N`, `(part 2)`… as primary paths, exactly as before.
+- **Each axis:** a path `Chromosome N axis a` with `startson` the synapsed path containing its split point (the first part, if it re-pairs onto a later one).
+- **Far end:** placed exactly on the point it continues into. A partner switch adds ` -> Chromosome L rail r` (or `axis y`) to the name.
+- **Reading back:** paths named `… axis a|b` with a chromosome number become axis segments. Each free end that is not its branch point is joined to another path's point within 1 nm. Path ends and the named chromosome are preferred; another axis only if it is listed earlier, so two axis ends never wait on each other. The `->` rail goes back into `edge.to`.
+
+**Tested (2026-11-30, sparse demo nucleus, Trace tool driven through its click handler):**
+
+- **Bubble:** chromosome 1 split, two axes, re-paired, synapsed again. Synapsed 5.27 µm, axes 2.09 / 2.14 µm, status ok.
+- **Partner switch:** chromosome 2's axis a joined the clicked end of chromosome 3 as rail a; axis b ended free. The Axes table gives 2a synapsed 5.01 µm (1.88 with 2b, then 3.13 with 3b).
+- **Reverse join:** a new trace started on a loose axis end.
+- **Other edits:** Swap rails and its undo, Synapsed / Axis a / b in Select, and the Axes-on channel (remembered by name; axes get their own path cache) all behaved as expected.
+- **Round trip:** Save → read back gives the same lengths, ends, status, rail joins and Axes table.
+- **SNT 5 (Fiji, headless `PathAndFillManager.createFromFile`):** loads all 8 paths. Each axis is a non-primary branch of its chromosome's synapsed path, at the split point, and lengths match. Chromosomes 1–3 are one tree each; the part after a re-pair is a separate tree.
+- **Older files** without axes import unchanged.
+- **Splits as clickable points:** axis a of chromosome 2 joined chromosome 3; then `Esc`. A click on the split went on with axis b, which joined chromosome 4. Once both axes were traced, a click on the split only selected the trace.
+- **An axis joined another chromosome's split** that had only axis a traced, and became its axis b (rail b). The Axes table follows homologue 1b through chromosomes 1, 3 and 2, and save → reopen gives the same tables.
+- **SNT 5** loads that file: 8 paths, each axis a branch of its own synapsed path.
+- **Drawing:** the two axes at a split leave from opposite rails.
+- **Homologue bookkeeping:** only the end of an axis joins it to another chromosome, not the place where it leaves its own split. Before this fix, an axis leaving a split that another chromosome's axis had joined was counted as joined too, and was flagged as paired with itself.
+
 ## Test nuclei (Demo volume)
 
 

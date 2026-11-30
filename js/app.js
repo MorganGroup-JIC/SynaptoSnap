@@ -628,6 +628,9 @@ class App {
         if (k === 'Backspace' && this.trace.tip) { e.preventDefault(); if (this.trace.tip.kind === 'node') this.traceUndo(); else this.traceFinish(); return; } // while tracing: take back the last stretch (or the start point)
         if (k === 'Backspace' || k === 'Delete') { e.preventDefault(); this.traceDigit(-1); return; } // Select mode: delete the selection; otherwise pick the Erase tool
         if (k === 'b' || k === 'B') { this.traceToggleBridge(); return; }
+        // F: split the trace in progress into its two axes (or pair them up again); Tab: the other axis
+        if ((k === 'f' || k === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); this.traceSplit(); return; }
+        if (k === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey && this.traceSwitchAxis()) { e.preventDefault(); return; }
         if (k === 'Enter' && this.trace.tip) { e.preventDefault(); this.traceFinish(); return; } // finish the trace being drawn
         if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z') { e.preventDefault(); this.traceUndo(); return; }
       }

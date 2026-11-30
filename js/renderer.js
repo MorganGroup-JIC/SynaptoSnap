@@ -278,8 +278,34 @@ class VolumeRenderer {
         return buf;
       });
     }
-    this.textures.set(layer.id, { tex, dims: [tw, th, td], factor: [fxy, fz], kind: layer.kind, range: layer.range.slice() });
+    this.textures.set(layer.id, { tex, dims: [tw, th, td], factor: [fxy, fz], kind: layer.kind, range: layer.range.slice(), u32: src instanceof Uint32Array });
     return { dims: [tw, th, td], factor: [fxy, fz] };
+  }
+
+  /**
+   * A labels layer changed only inside voxel box r ({ x0, y0, z0, w, h, d }): update just that part of its texture
+   * (the same nearest-voxel reduction as uploadLayer). False when there is no such texture to update (upload it whole).
+   */
+  updateLabelsRegion(layer, r) {
+    const t = this.textures.get(layer.id), src = layer.data;
+    if (!t || t.kind !== 'labels' || t.u32 !== (src instanceof Uint32Array)) return false;
+    const gl = this.gl, [W, H, D] = this.dims, P = W * H, [fxy, fz] = t.factor, [tw, th, td] = t.dims;
+    const tx0 = Math.floor(r.x0 / fxy), ty0 = Math.floor(r.y0 / fxy), tz0 = Math.floor(r.z0 / fz);
+    const tx1 = Math.min(tw, Math.ceil((r.x0 + r.w) / fxy)), ty1 = Math.min(th, Math.ceil((r.y0 + r.h) / fxy)), tz1 = Math.min(td, Math.ceil((r.z0 + r.d) / fz));
+    const bw = tx1 - tx0, bh = ty1 - ty0, bd = tz1 - tz0;
+    if (bw < 1 || bh < 1 || bd < 1) return true;
+    const buf = t.u32 ? new Uint32Array(bw * bh * bd) : new Uint16Array(bw * bh * bd);
+    for (let z = 0; z < bd; z++) {
+      const sz = Math.min(D - 1, (tz0 + z) * fz);
+      for (let y = 0; y < bh; y++) {
+        const row = sz * P + Math.min(H - 1, (ty0 + y) * fxy) * W, o = (z * bh + y) * bw;
+        if (fxy === 1) buf.set(src.subarray(row + tx0, row + tx0 + bw), o);
+        else for (let x = 0; x < bw; x++) buf[o + x] = src[row + Math.min(W - 1, (tx0 + x) * fxy)];
+      }
+    }
+    gl.bindTexture(gl.TEXTURE_3D, t.tex);
+    gl.texSubImage3D(gl.TEXTURE_3D, 0, tx0, ty0, tz0, bw, bh, bd, gl.RED_INTEGER, t.u32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, buf);
+    return true;
   }
 
   /** Lookup: q in 0..65535 (value q/65535) -> IEEE half-float bits, round-to-nearest. */
@@ -638,23 +664,49 @@ void main() {
         (!pl || pl.normal[0] * t[0] + pl.normal[1] * t[1] + pl.normal[2] * t[2] + pl.offset >= 0);
       ctx.lineCap = 'round'; ctx.lineJoin = 'round';
       const proj = (p) => { const t = toTex(p); return inside(t) ? this.project(t, M) : null; };
+      // unpaired axes start from the sides of the ladder they leave (tracer-ui.js: l.o0 / l.o1 screen offsets)
+      if (o.lines.junctions && window.traceAttach) window.traceAttach(o.lines.junctions, proj);
       for (const l of o.lines) {
         ctx.globalAlpha = l.alpha != null ? l.alpha : 1;
         ctx.strokeStyle = l.color; ctx.lineWidth = l.width; ctx.setLineDash(l.dash || []);
+        // an axis leaving a ladder starts on its rail and eases onto its own course (tracer-ui.js)
+        const S = (l.o0 || l.o1) && window.traceDensify ? window.traceDensify(l, proj).map(proj) : l.pts.map(proj);
+        if ((l.o0 || l.o1) && window.traceTaper) window.traceTaper(S, l);
+        if (l.ladder && window.strokeLadder) { // a synapsed stretch: two rails with rungs (tracer-ui.js), per run inside the box
+          let run = [], s0 = 0, acc = 0, prev = null;
+          const flush = () => { if (run.length > 1) window.strokeLadder(ctx, run, s0, l.width); run = []; };
+          for (const s of S) {
+            if (!s) { flush(); prev = null; continue; }
+            if (prev) acc += Math.hypot(s[0] - prev[0], s[1] - prev[1]);
+            if (!run.length) s0 = acc;
+            run.push(s); prev = s;
+          }
+          flush();
+          continue;
+        }
         ctx.beginPath();
         let prev = null;
-        for (const p of l.pts) {
-          const s = proj(p);
+        for (const s of S) {
           if (s && prev) ctx.lineTo(s[0], s[1]); else if (s) ctx.moveTo(s[0], s[1]);
           prev = s;
         }
         ctx.stroke();
       }
       ctx.setLineDash([]); ctx.globalAlpha = 1;
+      // where axes leave a ladder: a bar across its end, in place of the end dot or split ring there (tracer-ui.js)
+      const J = (o.lines.junctions || []).filter((j) => j.bar && proj(j.p));
+      if (window.traceBars) window.traceBars(ctx, J);
+      const atBar = new Set(J.map((j) => j.p));
       for (const e of o.ends || []) {
+        if (atBar.has(e.p) && !e.big && !e.label) continue;
         const s = proj(e.p);
         if (!s) continue;
         if (e.label && window.drawNumberBadge) { window.drawNumberBadge(ctx, s[0], s[1], e.color, e.label); continue; }
+        if (e.ring) { // a split: a ring in the chromosome's colour
+          ctx.fillStyle = '#000'; ctx.strokeStyle = e.color; ctx.lineWidth = 2.2;
+          ctx.beginPath(); ctx.arc(s[0], s[1], 5, 0, 6.2832); ctx.fill(); ctx.stroke();
+          continue;
+        }
         ctx.fillStyle = e.color; ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
         ctx.beginPath(); ctx.arc(s[0], s[1], 4.5, 0, 6.2832); ctx.fill(); ctx.stroke();
       }

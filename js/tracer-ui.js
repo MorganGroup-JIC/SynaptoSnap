@@ -5,7 +5,7 @@
   // unassigned confident tracks: muted, but distinguishable from each other
   const chainColor = (c) => { const k = Colormaps.labelColor(c + 997); return css(k.map((v) => 0.45 + 0.35 * v)); };
   // line widths (px): pieces assigned to a chromosome are drawn thicker than unassigned ones
-  const W_CHROM = 3, W_MUTED = 1.3;
+  const W_CHROM = 3, W_MUTED = 1.3, W_AXIS = 1.8;
   // Hiding is view state only (not undone, not exported): t.hidden holds chromosome numbers, 0 = unassigned pieces.
   const isShown = (t, k) => !t.hidden || !t.hidden.has(k || 0);
   // the region a reference trace was made for: the clipping box (App.roiPart / trace.roi) or the whole image
@@ -86,9 +86,161 @@
       }
     }
     let ends = [...nodes].filter((n) => (k ? deg(n) === 1 : deg(n) !== 2));
+    // where the trace splits into its axes (or they pair up again): a place to click and go on from, like an end
+    if (k) for (const n of nodes) if (!ends.includes(n) && isFork(t, n, k)) ends.push(n);
     if (!ends.length) ends = [...nodes].filter((n) => deg(n) !== 2);
     if (!ends.length) ends = [E[e0].a, E[e0].b];
     return { k, edges, bridges, nodes, ends };
+  }
+
+  // ------------------------------------------------------------------ synapsed stretches and unpaired axes
+  // A chromosome's trace is a synaptonemal complex: the two homologous axes (rails a and b) running together.
+  // Where they part (asynapsis, a partner switch) the trace splits: its segments from there on carry one axis
+  // each (edge.ax = 'a' or 'b'). An axis can pair up again with its partner, or end on another trace's end; on a
+  // synapsed end it then continues as one of that trace's rails (edge.to = { n: that node, r: 'a' | 'b' }).
+  // Edge objects are replaced, never changed, when any of this changes (undo keeps the old objects).
+  const axOf = (e) => (e && (e.ax === 'a' || e.ax === 'b') ? e.ax : null);
+  const otherAx = (x) => (x === 'a' ? 'b' : 'a');
+  const inK = (t, i, k) => t.edgeChrom[i] === k || t.edgeChrom2[i] === k;
+  /** Segments of chromosome k at node n (k = 0: unassigned ones). */
+  const kEdgesAt = (t, n, k) => { const out = []; t.edges.forEach((e, i) => { if ((e.a === n || e.b === n) && (k ? inK(t, i, k) : !t.edgeChrom[i] && !t.edgeChrom2[i])) out.push(i); }); return out; };
+  /** The axis at end node n of chromosome k's trace: 'a' or 'b' for an unpaired axis, null for a synapsed end. */
+  const endAx = (t, n, k) => { if (!(k > 0)) return null; const es = kEdgesAt(t, n, k); return es.length === 1 ? axOf(t.edges[es[0]]) : null; };
+  /** Chromosome k's segments at node n by kind: s synapsed, a / b unpaired axes, n all. */
+  const kindsAt = (t, n, k) => { const c = { s: 0, a: 0, b: 0, n: 0 }; for (const i of kEdgesAt(t, n, k)) { c[axOf(t.edges[i]) || 's']++; c.n++; } return c; };
+  /**
+   * The rails of chromosome k's synapsed end at node n that already go on as an unpaired axis: its own axes leaving
+   * there (a split, or where they pair up again), and other chromosomes' axes joined there as one of its rails.
+   */
+  const railsAt = (t, n, k) => {
+    const r = new Set();
+    t.edges.forEach((e, i) => { const x = axOf(e); if (!x || (e.a !== n && e.b !== n)) return; if (inK(t, i, k)) r.add(x); else if (e.to && e.to.n === n) r.add(e.to.r); });
+    return r;
+  };
+  /**
+   * A junction of chromosome k: a synapsed end where at least one rail goes on as an unpaired axis (a split, where
+   * the axes pair up again, or where another chromosome's axis joined it). Clickable like an end.
+   */
+  const isFork = (t, n, k) => { if (!(k > 0)) return false; const c = kindsAt(t, n, k); return c.s === 1 && c.a <= 1 && c.b <= 1 && railsAt(t, n, k).size > 0; };
+  /**
+   * What a stretch from node n of chromosome k goes on as: { ok, x }.
+   * - A synapsed end: as itself (x null); with one rail already going on as an axis (a split, or another chromosome's
+   *   axis joined there), as the other rail's axis; with both, not at all (ok false).
+   * - An axis end: as that axis; not if it is joined to another trace there.
+   * - The middle of a trace: not at all.
+   */
+  const goOnAt = (t, n, k) => {
+    const c = kindsAt(t, n, k);
+    if (k > 0 && c.s === 1 && c.a <= 1 && c.b <= 1) {
+      const r = railsAt(t, n, k);
+      if (!r.size) return c.n === 1 ? { ok: true, x: null } : { ok: false, x: null };
+      return r.size === 1 ? { ok: true, x: r.has('a') ? 'b' : 'a' } : { ok: false, x: null };
+    }
+    if (c.n === 1) {
+      if (k > 0 && !c.s && othersAt(t, n, k).size) return { ok: false, x: null }; // an axis that ends on another trace
+      return { ok: true, x: c.s ? null : c.a ? 'a' : 'b' };
+    }
+    return { ok: false, x: null };
+  };
+  /** The unpaired axes that can be started at node n: [{ k, x }] for each chromosome with a junction there missing one. */
+  const startsAt = (t, n) => {
+    const ks = new Set();
+    t.edges.forEach((e, i) => { if (e.a === n || e.b === n) for (const c of [t.edgeChrom[i], t.edgeChrom2[i]]) if (c > 0) ks.add(c); });
+    const out = [];
+    for (const k of ks) { if (!isFork(t, n, k)) continue; const g = goOnAt(t, n, k); if (g.ok && g.x) out.push({ k, x: g.x }); }
+    return out;
+  };
+  /** Follow chromosome k's axis x from node n along its segments: { node: where it stops, edges }. */
+  function walkAxis(t, k, n, x) {
+    const edges = [];
+    let cur = n;
+    for (let g = 0; g < 100000; g++) {
+      const nx = kEdgesAt(t, cur, k).find((i) => axOf(t.edges[i]) === x && !edges.includes(i));
+      if (nx == null) break;
+      edges.push(nx);
+      cur = t.edges[nx].a === cur ? t.edges[nx].b : t.edges[nx].a;
+    }
+    return { node: cur, edges };
+  }
+  /** Where the axis x of chromosome k that ends at node n split off (the node where it meets k's synapsed part), or null. */
+  function forkOf(t, k, n, x) {
+    const w = walkAxis(t, k, n, x);
+    return w.edges.length && kEdgesAt(t, w.node, k).some((i) => !axOf(t.edges[i])) ? w.node : null;
+  }
+  /** The split an axis being traced from node n belongs to: as forkOf, or n itself while nothing is traced on it yet. */
+  const tipFork = (t, k, n, x) => { const f = forkOf(t, k, n, x); return f != null ? f : kEdgesAt(t, n, k).some((i) => !axOf(t.edges[i])) ? n : null; };
+  /** Chromosomes other than k with a segment at node n. */
+  const othersAt = (t, n, k) => { const s = new Set(); t.edges.forEach((e, i) => { if (e.a === n || e.b === n) for (const c of [t.edgeChrom[i], t.edgeChrom2[i]]) if (c > 0 && c !== k) s.add(c); }); return s; };
+  /**
+   * The homologous chromosomes (axes) the trace is made of, followed through splits and joins: each synapsed
+   * segment of chromosome k holds rails k·a and k·b; an unpaired segment holds its one axis; at a split rail a
+   * continues as axis a (b as b); an axis that ends on another trace's end continues as the rail it was joined to
+   * (or as the axis it meets). Returns [{ name, k, syn, un, total, partners: [names], traces: [k…], self }].
+   */
+  function homologs(t) {
+    const E = t.edges, parent = new Map(), items = [];
+    const key = (n, k, x) => n + '|' + k + '|' + x;
+    const find = (a) => { if (!parent.has(a)) parent.set(a, a); while (parent.get(a) !== a) { parent.set(a, parent.get(parent.get(a))); a = parent.get(a); } return a; };
+    const join = (a, b) => { const ra = find(a), rb = find(b); if (ra !== rb) parent.set(ra, rb); };
+    const chromsOf = (i) => [t.edgeChrom[i], t.edgeChrom2[i]].filter((c, j, a) => c > 0 && a.indexOf(c) === j);
+    E.forEach((e, i) => {
+      const x = axOf(e);
+      for (const k of chromsOf(i)) {
+        for (const r of x ? [x] : ['a', 'b']) { join(key(e.a, k, r), key(e.b, k, r)); items.push({ s: key(e.a, k, r), k, r, len: e.length, syn: !x, i }); }
+      }
+    });
+    // links (gap bridges, hand links) within a chromosome carry the rails present at both of their ends
+    const atNode = chromsAtNodes(t);
+    t.bridges.forEach((b) => {
+      if (b.on === false) return;
+      const [ka, kb] = bridgeChroms(t, b, atNode), k = ka && ka === kb ? ka : 0;
+      if (!k) return;
+      const xa = endAx(t, b.a, k), xb = endAx(t, b.b, k);
+      for (const r of xa || xb ? [xa || xb] : ['a', 'b']) {
+        if (parent.has(key(b.a, k, r)) && parent.has(key(b.b, k, r))) { join(key(b.a, k, r), key(b.b, k, r)); items.push({ s: key(b.a, k, r), k, r, len: b.length, syn: !(xa || xb) }); }
+      }
+    });
+    // an axis ending where another chromosome's trace ends
+    E.forEach((e, i) => {
+      const x = axOf(e), k = t.edgeChrom[i];
+      if (!x || !(k > 0)) return;
+      for (const n of [e.a, e.b]) {
+        if (kindsAt(t, n, k).s) continue; // only where this axis ends on another trace (not where it leaves its own split)
+        for (const L of othersAt(t, n, k)) {
+          const y = endAx(t, n, L), c = kindsAt(t, n, L);
+          if (y) join(key(n, k, x), key(n, L, y));
+          // on a synapsed end (or a split of L with one axis untraced, which this axis then is): the rail it was joined as
+          else if (c.s === 1 && c.a + c.b <= 1) join(key(n, k, x), key(n, L, e.to && e.to.n === n ? e.to.r : c.a ? 'b' : 'a'));
+        }
+      }
+    });
+    const comp = new Map();
+    for (const it of items) {
+      const c = find(it.s);
+      if (!comp.has(c)) comp.set(c, { syn: 0, un: 0, ks: new Set(), first: null, partners: new Set(), self: false });
+      const h = comp.get(c);
+      if (it.syn) h.syn += it.len; else h.un += it.len;
+      h.ks.add(it.k);
+      const nm = it.k + it.r;
+      if (!h.first || it.k < h.first.k || (it.k === h.first.k && it.r < h.first.r)) h.first = { k: it.k, r: it.r, nm };
+    }
+    // partners: the other rail of each synapsed segment
+    E.forEach((e, i) => {
+      if (axOf(e)) return;
+      for (const k of chromsOf(i)) {
+        const A = find(key(e.a, k, 'a')), B = find(key(e.a, k, 'b'));
+        if (A === B) { comp.get(A).self = true; continue; }
+        comp.get(A).partners.add(B); comp.get(B).partners.add(A);
+      }
+    });
+    const list = [...comp.entries()].map(([c, h]) => ({ c, name: h.first.nm, k: h.first.k, syn: h.syn, un: h.un, total: h.syn + h.un, traces: [...h.ks].sort((p, q) => p - q), partnerIds: [...h.partners], self: h.self }));
+    // a trace in pieces has one axis per piece and rail: 3a, 3a (2)… (longest first)
+    const same = new Map();
+    for (const x of list) { if (!same.has(x.name)) same.set(x.name, []); same.get(x.name).push(x); }
+    for (const g of same.values()) if (g.length > 1) g.sort((p, q) => q.total - p.total).forEach((x, i) => { if (i) x.name += ` (${i + 1})`; });
+    const byC = new Map(list.map((h) => [h.c, h]));
+    for (const h of list) h.partners = h.partnerIds.map((c) => byC.get(c).name).sort();
+    return list.sort((p, q) => p.k - q.k || (p.name < q.name ? -1 : 1));
   }
   const MODES = [['trace', 'Trace', 'Click points along a chromosome: the stretch between clicks follows the image (as in Fiji SNT), also over existing traces. Click near a trace\'s end (or Shift+click it anywhere) and then a point to extend it; then another trace\'s end to join them. Esc, Enter, a right-click or a click on the last point finishes.'],
     ['erase', 'Erase', 'Drag over traces to erase the part under the brush; a trace erased in the middle becomes two. Click a trace to erase all of it. Ctrl+Z restores.'],
@@ -139,17 +291,31 @@
     let v1 = null, v2 = null;
     if (e.vox && e.vox.length) {
       const [W, H] = app.dims, [sx, sy, sz] = app.spacing, WH = W * H, a1 = [], a2 = [];
+      // each voxel goes with the half its nearest point is in. The points are put in a grid of 3-voxel cells and only
+      // the 27 cells around a voxel are searched: exact whenever the nearest point is within 3 voxels (it almost always
+      // is: the voxels lie along the path); otherwise all points are. Searching all points for every voxel made each
+      // erase take a quarter of a second on a small crop.
+      const cs = [3 * sx, 3 * sy, 3 * sz], reach = Math.min(cs[0], cs[1], cs[2]), grid = new Map();
+      const keyOf = (ix, iy, iz) => (iz * 8192 + iy) * 8192 + ix;
+      P.forEach((p, k) => { const key = keyOf(Math.floor(p[0] / cs[0]), Math.floor(p[1] / cs[1]), Math.floor(p[2] / cs[2])); const c = grid.get(key); if (c) c.push(k); else grid.set(key, [k]); });
       for (const v of e.vox) {
         const z = (v / WH) | 0, r = v - z * WH, y = (r / W) | 0, x = r - y * W, q = [x * sx, y * sy, z * sz];
+        const ix = Math.floor(q[0] / cs[0]), iy = Math.floor(q[1] / cs[1]), iz = Math.floor(q[2] / cs[2]);
         let bi = 0, bd = Infinity;
-        for (let k = 0; k < P.length; k++) { const d = d3(q, P[k]); if (d < bd) { bd = d; bi = k; } }
+        for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const c = grid.get(keyOf(ix + dx, iy + dy, iz + dz));
+          if (c) for (const k of c) { const d = d3(q, P[k]); if (d < bd || (d === bd && k < bi)) { bd = d; bi = k; } }
+        }
+        if (bd > reach) { bd = Infinity; for (let k = 0; k < P.length; k++) { const d = d3(q, P[k]); if (d < bd) { bd = d; bi = k; } } }
         (bi <= j ? a1 : a2).push(v);
       }
       v1 = Int32Array.from(a1); v2 = Int32Array.from(a2);
     }
     const f1 = v1 ? v1.length / Math.max(1, e.vox.length) : polyLen(p1) / Math.max(1e-9, polyLen(P));
-    const e1 = { a: e.a, b: nn, pts: p1, length: polyLen(p1), vox: v1, isum: (e.isum || 0) * f1, icnt: Math.round((e.icnt || 0) * f1) };
-    const e2 = { a: nn, b: e.b, pts: p2, length: polyLen(p2), vox: v2, isum: (e.isum || 0) * (1 - f1), icnt: (e.icnt || 0) - e1.icnt };
+    // both halves keep what the segment was (an unpaired axis, hand-drawn); a join to another trace stays with the half at that end
+    const keep = (end) => Object.assign(axOf(e) ? { ax: e.ax } : {}, e.guided ? { guided: true } : {}, e.to && e.to.n === end ? { to: e.to } : {});
+    const e1 = Object.assign({ a: e.a, b: nn, pts: p1, length: polyLen(p1), vox: v1, isum: (e.isum || 0) * f1, icnt: Math.round((e.icnt || 0) * f1) }, keep(e.a));
+    const e2 = Object.assign({ a: nn, b: e.b, pts: p2, length: polyLen(p2), vox: v2, isum: (e.isum || 0) * (1 - f1), icnt: (e.icnt || 0) - e1.icnt }, keep(e.b));
     t.edges[i] = e1; t.edges.push(e2);
     t.edgeChrom = grow(t.edgeChrom, E + 1); t.edgeChrom[E] = t.edgeChrom[i];
     t.edgeChrom2 = grow(t.edgeChrom2, E + 1); t.edgeChrom2[E] = t.edgeChrom2[i];
@@ -226,14 +392,168 @@
     ctx.fillText(label, x, y + 0.5);
     ctx.restore();
   };
+  /** Half the width of a ladder drawn for a line of width w (px): where its rails are. */
+  const ladderGap = (w) => Math.max(2, 0.9 * w);
+  /**
+   * A stretch of a synapsed trace (screen points P, in order) drawn as a ladder: the two axes as rails either side of
+   * the centre line, with rungs across every few pixels. Two paths for the whole stretch (drawing each tiny segment
+   * on its own made erasing slow on real traces). s0: screen distance along the line at P[0], so rungs stay evenly
+   * spaced from stretch to stretch. w: the width the trace would have as a single line.
+   */
+  /**
+   * Direction (unit [dx, dy], along the line) of screen polyline P at its start (atEnd false) or its end, over its
+   * first / last ~5 px. The ladder's end and the axes joining it there use the same, so they meet exactly. Null if none.
+   */
+  const endDir = (P, atEnd) => {
+    const n = P.length, o = P[atEnd ? n - 1 : 0];
+    if (!o) return null;
+    let q = null;
+    for (let k = 1; k < n; k++) { const p = P[atEnd ? n - 1 - k : k]; if (!p) break; q = p; if (Math.hypot(p[0] - o[0], p[1] - o[1]) >= 5) break; }
+    if (!q) return null;
+    const dx = atEnd ? o[0] - q[0] : q[0] - o[0], dy = atEnd ? o[1] - q[1] : q[1] - o[1], L = Math.hypot(dx, dy);
+    return L > 1e-9 ? [dx / L, dy / L] : null;
+  };
+  /**
+   * An unpaired axis joining a ladder starts on one of its rails (offset l.o0 / l.o1 at its first / last point, set by
+   * traceAttach) and eases onto its own course over the first D screen px. S: the line's screen points (null where
+   * not drawn), changed in place.
+   */
+  const TAPER_PX = 24;
+  /**
+   * The line's points (µm) with extra points in its first / last TAPER_PX screen px wherever it has an offset there
+   * (l.o0 / l.o1), at most 2 px apart on screen, so traceTaper can ease the line off the rail smoothly even when zoomed
+   * in far (trace points can then be 20 px apart). proj: µm point -> screen [x, y] or null.
+   */
+  window.traceDensify = function (l, proj) {
+    let P = l.pts;
+    if (!l.o0 && !l.o1) return P;
+    const lerp = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+    const dense = (Q) => { // densify Q from its start
+      const out = [Q[0]];
+      let acc = 0, prev = proj(Q[0]);
+      for (let i = 1; i < Q.length; i++) {
+        const s = proj(Q[i]);
+        if (acc < TAPER_PX && prev && s) {
+          const L = Math.hypot(s[0] - prev[0], s[1] - prev[1]), k = Math.min(64, Math.ceil(L / 2));
+          for (let j = 1; j < k; j++) out.push(lerp(Q[i - 1], Q[i], j / k));
+          acc += L;
+        }
+        out.push(Q[i]); prev = s;
+        if (acc >= TAPER_PX) { for (let j = i + 1; j < Q.length; j++) out.push(Q[j]); break; }
+      }
+      return out;
+    };
+    if (l.o0) P = dense(P);
+    if (l.o1) P = dense(P.slice().reverse()).reverse();
+    return P;
+  };
+  window.traceTaper = function (S, l, D = TAPER_PX) {
+    for (const [o, fromEnd] of [[l.o0, false], [l.o1, true]]) {
+      if (!o) continue;
+      const n = S.length;
+      let acc = 0, prev = null;
+      for (let k = 0; k < n; k++) {
+        const i = fromEnd ? n - 1 - k : k, s = S[i];
+        if (!s) break;
+        if (prev) acc += Math.hypot(s[0] - prev[0], s[1] - prev[1]);
+        if (acc >= D) break;
+        const u = acc / D, w = 1 - u * u * (3 - 2 * u);
+        prev = s;
+        S[i] = [s[0] + o[0] * w, s[1] + o[1] * w];
+      }
+    }
+  };
+  window.strokeLadder = function (ctx, P, s0, w, g = ladderGap(w)) {
+    const n = P.length;
+    if (n < 2) return;
+    const lw = ctx.lineWidth, step = 5;
+    // the rails: offset along the normal at each point (the mean direction of the segments either side)
+    const nx = new Float64Array(n), ny = new Float64Array(n);
+    let px = 0, py = 0;
+    for (let i = 0; i < n; i++) {
+      const a = P[i > 0 ? i - 1 : 0], b = P[i < n - 1 ? i + 1 : n - 1], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
+      if (L > 1e-9) { px = -dy / L; py = dx / L; }
+      nx[i] = px * g; ny[i] = py * g;
+    }
+    const f0 = nx.findIndex((v, i) => v || ny[i]); // repeated points at the start: the first direction there is
+    for (let i = 0; i < f0; i++) { nx[i] = nx[f0]; ny[i] = ny[f0]; }
+    // the two ends: across the line's direction over its first / last few px (as traceAttach, so axes meet the rails)
+    for (const [i, d] of [[0, endDir(P, false)], [n - 1, endDir(P, true)]]) if (d) { nx[i] = -d[1] * g; ny[i] = d[0] * g; }
+    ctx.lineWidth = Math.max(0.9, 0.45 * w);
+    ctx.beginPath();
+    for (const sg of [1, -1]) for (let i = 0; i < n; i++) { const x = P[i][0] + sg * nx[i], y = P[i][1] + sg * ny[i]; if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+    ctx.stroke();
+    // the rungs
+    ctx.lineWidth = Math.max(0.7, 0.3 * w);
+    ctx.beginPath();
+    let acc = s0, next = Math.ceil(s0 / step) * step;
+    for (let i = 1; i < n; i++) {
+      const a = P[i - 1], b = P[i], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
+      if (L > 1e-9) {
+        const ux = (-dy / L) * g, uy = (dx / L) * g;
+        for (; next < acc + L; next += step) { const f = (next - acc) / L, x = a[0] + dx * f, y = a[1] + dy * f; ctx.moveTo(x + ux, y + uy); ctx.lineTo(x - ux, y - uy); }
+      }
+      acc += L;
+    }
+    ctx.stroke();
+    ctx.lineWidth = lw;
+  };
+  /**
+   * Where unpaired axes meet a synapsed end (a split, where they pair up again, a partner switch), each axis is drawn
+   * from one side of the ladder: the one heading most to one side from that side, the other from the other side.
+   * junctions: from traceLines ({ p: the node, ref: a point a little way along the synapsed segment, members: [{ L:
+   * the axis's line, end: 0 | 1, ref: a point a little way along it }] }); proj: µm point -> screen [x, y] (or null).
+   * Sets L.o0 / L.o1: the screen offset of the line's first / last point.
+   */
+  window.traceAttach = function (junctions, proj) {
+    for (const J of junctions || []) {
+      // the ladder's end there, projected as it is drawn: its direction over the last few px and its rail spacing
+      const pts = J.scL.pts, cnt = Math.min(pts.length, 60);
+      const S = J.scEnd ? pts.slice(pts.length - cnt).map(proj) : pts.slice(0, cnt).map(proj);
+      const P = S[J.scEnd ? S.length - 1 : 0], d = endDir(S, !!J.scEnd), g = ladderGap(J.scL.width);
+      if (!P || !d) continue;
+      const nx = -d[1], ny = d[0]; // across the ladder at its end (as strokeLadder)
+      const fx = J.scEnd ? d[0] : -d[0], fy = J.scEnd ? d[1] : -d[1]; // out of the ladder, past its end
+      // which way each axis heads over its first ~12 screen px, as an angle from straight on (+ towards the +n rail)
+      const m = J.members.map((x) => {
+        const q = x.L.pts, c = Math.min(q.length, 80), Q = (x.end ? q.slice(q.length - c).reverse() : q.slice(0, c)).map(proj);
+        let A = null;
+        for (const s of Q) { if (!s) break; A = s; if (Math.hypot(s[0] - P[0], s[1] - P[1]) >= 12) break; }
+        if (!A || Math.hypot(A[0] - P[0], A[1] - P[1]) < 1e-6) A = proj(x.ref);
+        const vx = A ? A[0] - P[0] : 0, vy = A ? A[1] - P[1] : 0;
+        return { x, s: Math.atan2(vx * nx + vy * ny, vx * fx + vy * fy) };
+      }).sort((p, q) => q.s - p.s);
+      m.forEach((y, i) => {
+        // one axis: the rail on the side it heads to; two: the one turning more to the +n side takes that rail
+        const side = m.length === 1 ? (y.s >= 0 ? 1 : -1) : i === 0 ? 1 : i === m.length - 1 ? -1 : 0;
+        y.x.L['o' + y.x.end] = [nx * g * side, ny * g * side];
+      });
+      // a bar closing the ladder there, from one rail to the other (it marks the split, in place of an end dot)
+      const h = g + 1.5;
+      J.bar = [P[0] - nx * h, P[1] - ny * h, P[0] + nx * h, P[1] + ny * h];
+    }
+  };
+  /** Draw the bars traceAttach set on the junctions (alphaOf: the junction's fade, or none). */
+  window.traceBars = function (ctx, junctions, alphaOf) {
+    for (const J of junctions || []) {
+      if (!J.bar) continue;
+      const [x0, y0, x1, y1] = J.bar, al = alphaOf ? alphaOf(J) : 1;
+      ctx.globalAlpha = al; ctx.setLineDash([]); ctx.lineCap = 'round';
+      ctx.strokeStyle = '#000'; ctx.lineWidth = 4.2;
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+      ctx.strokeStyle = J.color || '#fff'; ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  };
   const DEL = -1; // the "Delete" tool in place of a chromosome number
   const toolColor = (k) => (k === DEL ? '#e5645a' : k ? chromColor(k) : '#9aa0a6');
-  /** Add a hand-traced segment between nodes na and nb along path G; returns its index. */
-  function addEdge(t, na, nb, G, k, chain) {
+  /** Add a hand-traced segment between nodes na and nb along path G; returns its index. ax: 'a' / 'b' for an unpaired axis. */
+  function addEdge(t, na, nb, G, k, chain, ax = null) {
     const pts = G.pts.length >= 2 ? G.pts.map((p) => p.slice()) : [t.nodes[na].slice(), t.nodes[nb].slice()];
     pts[0] = t.nodes[na].slice(); pts[pts.length - 1] = t.nodes[nb].slice();
     const E = t.edges.length;
-    t.edges.push({ a: na, b: nb, pts, length: polyLen(pts), vox: G.vox || null, isum: G.isum || 0, icnt: G.icnt || 0, guided: true });
+    t.edges.push(Object.assign({ a: na, b: nb, pts, length: polyLen(pts), vox: G.vox || null, isum: G.isum || 0, icnt: G.icnt || 0, guided: true }, ax ? { ax } : null));
     t.edgeChrom = grow(t.edgeChrom, E + 1); t.edgeChrom[E] = Math.max(0, k);
     t.edgeChrom2 = grow(t.edgeChrom2, E + 1);
     if (t.edgeChain) { t.edgeChain = grow(t.edgeChain, E + 1); t.edgeChain[E] = chain != null ? chain : t.edgeChain.reduce((m, v) => Math.max(m, v), 0) + 1; }
@@ -692,6 +1012,7 @@
         imageLayer: inputs.find((L) => L && L.kind === 'intensity') || null,
       };
       this.selectedLabel = 0;
+      this.traceLabelsInit();
       const kept = old ? this.traceCarryOver(old, this.trace) : 0;
       this.traceSummary();
       this.layersChanged();
@@ -714,7 +1035,7 @@
       let chain = t.edgeChain ? t.edgeChain.reduce((m, v) => Math.max(m, v), 0) : 0;
       keep.forEach((i, j) => {
         const e = old.edges[i];
-        t.edges.push(Object.assign({}, e, { a: node(e.a), b: node(e.b) }));
+        t.edges.push(Object.assign({}, e, { a: node(e.a), b: node(e.b) }, e.to ? { to: { n: node(e.to.n), r: e.to.r } } : null));
         t.edgeChrom[E0 + j] = old.edgeChrom[i]; t.edgeChrom2[E0 + j] = old.edgeChrom2[i];
         if (t.edgeChain) t.edgeChain[E0 + j] = ++chain;
       });
@@ -745,7 +1066,7 @@
       let deconv = null;
       if (p.deconvZ !== false && p.deconvZ !== 'false' && this.dims[2] > 4) {
         let sg = parseFloat(p.deconvSigma), how = 'set by hand';
-        if (!(sg > 0)) { const zw = this.tracer.zProfileWidth(img.data, this.proc.makeCtx(this.dims, this.spacing)); sg = isFinite(zw.fwhm) ? 0.9 * zw.fwhm / 2.3548 : NaN; how = 'measured'; }
+        if (!(sg > 0)) { const zw = this.traceZProfile(img); sg = isFinite(zw.fwhm) ? 0.9 * zw.fwhm / 2.3548 : NaN; how = 'measured'; }
         deconv = sg > 0.6 * sz ? { sigma: sg, iters: 20, how } : { skipped: isFinite(sg) ? 'axial blur below one Z step' : 'could not measure the axial blur' };
       }
       this.trace = {
@@ -823,9 +1144,12 @@
       this.traceChanged();
     },
     // ---------------------------------------------------------------- Trace tool (click to click, as in SNT)
-    /** The path-search cache for the trace's image (Z-sharpened like the tracer), or null with a message. */
-    tracePathCache() {
-      const t = this.trace, img = this.traceImage();
+    /**
+     * The path-search cache for an image (Z-sharpened like the tracer), or null with a message. img: the channel the
+     * path follows, by default the trace's (ZYP1) channel; unpaired axes follow the axis channel (traceImageFor).
+     */
+    tracePathCache(img = this.traceImage()) {
+      const t = this.trace;
       if (!img) { this.toast('Tracing needs the intensity image (the ZYP1 channel) — open or keep that channel loaded', 'warn'); return null; }
       // axial blur for Z sharpening: the tracer's own measurement for its input channel, else measured once
       // for this channel (imported traces, or another channel picked under "Trace on")
@@ -835,15 +1159,40 @@
         this._sigmaFor = this._sigmaFor || new WeakMap();
         if (!this._sigmaFor.has(img)) {
           let s = 0;
-          if (this.dims[2] > 4) { const zw = this.tracer.zProfileWidth(img.data, this.proc.makeCtx(this.dims, this.spacing)), v = isFinite(zw.fwhm) ? 0.9 * zw.fwhm / 2.3548 : 0; s = v > 0.6 * this.spacing[2] ? v : 0; }
+          if (this.dims[2] > 4) { const zw = this.traceZProfile(img), v = isFinite(zw.fwhm) ? 0.9 * zw.fwhm / 2.3548 : 0; s = v > 0.6 * this.spacing[2] ? v : 0; }
           this._sigmaFor.set(img, s);
         }
         sg = this._sigmaFor.get(img);
       }
-      const C = this._pathCache;
-      if (!C || C.img !== img || C.I !== img.data || C.sigma !== sg) this._pathCache = TracePath.makeCache(img, this.dims, this.spacing, sg);
-      return this._pathCache;
+      // one cache per channel (the SC and the axis channel), so switching between them does not start over
+      let C = (this._pathCaches || []).find((c) => c.img === img && c.I === img.data && c.sigma === sg);
+      if (!C) { C = TracePath.makeCache(img, this.dims, this.spacing, sg); this._pathCaches = [C, ...(this._pathCaches || []).filter((c) => c.img !== img)].slice(0, 2); }
+      return C;
     },
+    /**
+     * The axial blur of an image (tracing.js zProfileWidth), measured inside the clipping box when one is set and not
+     * tiny: measuring a whole 2560 × 2560 × 61 channel froze the window for 3 s at the first click.
+     */
+    traceZProfile(img) {
+      const part = this.roiPart();
+      if (part && part.w * part.h >= 64 * 64) return this.tracer.zProfileWidth(this.roiCrop(img.data, part), this.proc.makeCtx([part.w, part.h, part.d], this.spacing));
+      return this.tracer.zProfileWidth(img.data, this.proc.makeCtx(this.dims, this.spacing));
+    },
+    /**
+     * The channel unpaired axes are traced on (ASY1, say): picked under "Axes on", else the channel picked last time
+     * (by name, so the next file with the same channels uses it too), else none (null: the trace's own channel is used).
+     */
+    traceAxisImage() {
+      const t = this.trace, N = this.dims ? this.dims[0] * this.dims[1] * this.dims[2] : 0;
+      const ok = (L) => L && L.kind === 'intensity' && this.layers.includes(L) && L.data && L.data.length === N;
+      if (!t) return null;
+      if (ok(t.axisOn)) return t.axisOn;
+      let name = null;
+      try { name = localStorage.getItem('synaptoSnap.axisChannel'); } catch (e) { /* storage off */ }
+      return (name && this.layers.find((L) => ok(L) && L.name === name)) || null;
+    },
+    /** The channel a stretch follows: the axis channel for an unpaired axis (ax 'a' / 'b'), else the trace's channel. */
+    traceImageFor(ax) { return (ax && this.traceAxisImage()) || this.traceImage(); },
     /**
      * A click in a slice view as voxel(s) on the track there. On a single slice: the brightest voxel within
      * ±3 px and ±0.2 µm of the slice. On a max projection the depth is not known from the click: every bright
@@ -851,8 +1200,8 @@
      * (taking the brightest layer put about one click in five on another, stacked track).
      * Returns an array of voxels, best guess first.
      */
-    traceClickVoxels(at) {
-      const C = this.tracePathCache();
+    traceClickVoxels(at, img) {
+      const C = this.tracePathCache(img);
       if (!C) return null;
       const v = at.view, ax = v.axis, i = v.index, a = at.u - 0.5, b = at.v - 0.5, [W, H, D] = this.dims;
       const p = ax === 'xy' ? [a, b, i] : ax === 'xz' ? [a, i, b] : [i, b, a];
@@ -871,14 +1220,14 @@
       return p.map((v, i) => clampInt(v / sp[i], 0, lim[i] - 1));
     },
     /** Path through the image between voxel sets A and B (each one voxel or candidates); a straight line if the search finds nothing. */
-    tracePathVox(A, B) {
-      const C = this.tracePathCache();
+    tracePathVox(A, B, img) {
+      const C = this.tracePathCache(img);
       if (!C) return null;
       const sp = this.spacing, um = (q) => q.map((v, i) => v * sp[i]);
       return TracePath.findPath(C, A, B) || { pts: [um(A[0]), um(B[0])] };
     },
-    /** Path through the image between two points (µm). */
-    tracePathBetween(pa, pb) { return this.tracePathVox([this.traceVox(pa)], [this.traceVox(pb)]); },
+    /** Path through the image between two points (µm). img: the channel to follow (default: the trace's). */
+    tracePathBetween(pa, pb, img) { return this.tracePathVox([this.traceVox(pa)], [this.traceVox(pb)], img); },
     /** Screen position of a µm point in a slice view. */
     traceScreenOf(view, p) {
       const [sx, sy, sz] = this.spacing, ax = view.axis;
@@ -898,10 +1247,51 @@
       const tip = t.tip;
       // a click on the last point (within 7 px) finishes
       const nearPx = (p) => { if (!at || !p) return false; const s = this.traceScreenOf(at.view, p); return Math.hypot(s[0] - at.x, s[1] - at.y) <= 7; };
+      // A junction (a split, where axes pair up again, or where an axis joined a ladder) with a strand still to trace:
+      // a click on it starts that strand, whatever trace lies nearest the click.
+      if (!tip && at && !ev.altKey && !ev.shiftKey) {
+        let best = null;
+        for (const n of this.traceJunctionNodes()) {
+          const s = this.traceScreenOf(at.view, t.nodes[n]), d = Math.hypot(s[0] - at.x, s[1] - at.y);
+          if (d <= 9 && (!best || d < best.d)) best = { n, d };
+        }
+        const o = best && startsAt(t, best.n).find((x) => isShown(t, x.k));
+        // not when an end of the trace under the click lies closer to it (that end is what was clicked)
+        let closer = false;
+        if (o && hit && hit.type === 'edge') for (const n of traceOf(t, hit.id).ends) { if (n === best.n) continue; const s = this.traceScreenOf(at.view, t.nodes[n]); if (Math.hypot(s[0] - at.x, s[1] - at.y) < best.d) { closer = true; break; } }
+        if (o && !closer) return this.traceStartAxis(best.n, o.k, o.x);
+      }
       if (tip && tip.kind === 'node') {
-        if (nearPx(t.nodes[tip.node])) return this.traceFinish(); // a click on the last point finishes
+        const pxTo = (p) => { const s = this.traceScreenOf(at.view, p); return Math.hypot(s[0] - at.x, s[1] - at.y); };
+        // Tracing an unpaired axis: a click on its partner's loose end pairs the two up again there (as F does); a click
+        // on a ladder end with this rail free (this chromosome's synapsed part after the axes pair up again, or another
+        // chromosome's ladder) ends the axis there. Checked first: a click on its own trace would place a point, and one
+        // near the axis's last point would finish it, even where that point lies next to the ladder end meant.
+        if (tip.ax && at) {
+          const f = tipFork(t, tip.k, tip.node, tip.ax), m = f != null ? walkAxis(t, tip.k, f, otherAx(tip.ax)).node : null;
+          let best = m != null && m !== f && m !== tip.node && pxTo(t.nodes[m]) <= 9 ? { n: m, d: pxTo(t.nodes[m]), partner: true } : null;
+          const sc = new Map();
+          t.edges.forEach((e, i) => { const c = t.edgeChrom[i]; if (c > 0 && !axOf(e) && isShown(t, c)) for (const n of [e.a, e.b]) { const key = n + '|' + c; sc.set(key, (sc.get(key) || 0) + 1); } });
+          for (const [key, cnt] of sc) {
+            if (cnt !== 1) continue;
+            const [n, c] = key.split('|').map(Number);
+            if (n === tip.node) continue;
+            const d = pxTo(t.nodes[n]) - (c === tip.k ? 0.5 : 0);
+            if (d > 9 || (best && d >= best.d)) continue;
+            if (c === tip.k ? railsAt(t, n, c).has(tip.ax) : railsAt(t, n, c).size >= 2) continue;
+            best = { n, d };
+          }
+          if (best && best.d < pxTo(t.nodes[tip.node])) {
+            return best.partner ? this.traceSplit() : this.traceAxisTo({ n: tip.node, k: tip.k, x: tip.ax, own: tip.own, chain: tip.chain, sid: tip.sid }, best.n);
+          }
+        }
+        // a click on the last point finishes; on the junction an axis is about to start from, it just says so
+        if (nearPx(t.nodes[tip.node])) {
+          if (tip.ax && isFork(t, tip.node, tip.k)) return this.toast(`Click along axis ${tip.ax} of chromosome ${tip.k} to trace it from here (Esc: not now)`);
+          return this.traceFinish();
+        }
         // the trace being drawn (and the trace it extends) can double back past itself: clicks on it place points
-        if (hit && traceOf(t, tip.own[tip.own.length - 1]).edges.has(hit.id)) { if (!at) return this.traceFinish(); hit = null; }
+        if (hit && tip.own.length && traceOf(t, tip.own[tip.own.length - 1]).edges.has(hit.id)) { if (!at) return this.traceFinish(); hit = null; }
       }
       if (tip && tip.kind === 'point' && nearPx(tip.p)) return this.traceFinish();
       // In a slice view a click counts as a click on a trace only near one of its ends (that is where it is
@@ -924,16 +1314,24 @@
           // the end clicked near (suggestions go on from there)
           let near = null;
           if (at) { let bd = Infinity; for (const n of T.ends) { const s = this.traceScreenOf(at.view, t.nodes[n]), d = Math.hypot(s[0] - at.x, s[1] - at.y); if (d < bd) { bd = d; near = n; } } }
-          t.tip = { kind: 'trace', edges: [...T.edges], ends: T.ends, near, k: T.k, chain: t.edgeChain ? t.edgeChain[hit.id] : null, sid: ++tipSid };
+          const chain = t.edgeChain ? t.edgeChain[hit.id] : null;
+          // a junction with a strand still to trace (of this trace, or of the one this axis joined): start that strand
+          const o = near != null ? startsAt(t, near).sort((p, q) => (p.k === T.k ? -1 : q.k === T.k ? 1 : 0))[0] : null;
+          if (o) return this.traceStartAxis(near, o.k, o.x);
+          t.tip = { kind: 'trace', edges: [...T.edges], ends: T.ends, near, k: T.k, chain, sid: ++tipSid };
           t.sel = null;
           this.selectedLabel = T.k;
+          if (near != null && isFork(t, near, T.k)) this.toast('Both axes already leave this split. Click a point to go on from the nearest end, or near another trace\'s end to join it.');
           this.ui.refreshTraceSelection(); this.requestRender();
           this.traceSuggestSoon();
           return;
         }
         // clicked again (e.g. further along a piece just joined on): it stays selected; Esc or a right-click lets go
         if (tip.kind === 'trace' && tip.edges.includes(hit.id)) { this.ui.refreshTraceSelection(); this.requestRender(); return; }
-        this.traceJoin(T, hit.id);
+        // the end clicked near: an unpaired axis joins that end (other joins take the closest ends)
+        let near = null;
+        if (at) { let bd = Infinity; for (const n of T.ends) { const s = this.traceScreenOf(at.view, t.nodes[n]), d = Math.hypot(s[0] - at.x, s[1] - at.y); if (d < bd) { bd = d; near = n; } } }
+        this.traceJoin(T, hit.id, near);
         return;
       }
       if (!at) {
@@ -941,45 +1339,92 @@
         this.toast('Place points in a slice view (Slice or Ortho). In 3D you can click a trace and then another to join them.');
         return;
       }
-      const cands = this.traceClickVoxels(at);
+      // an unpaired axis follows the axis channel (picked under "Axes on"); everything else the SC channel
+      const at0 = this.traceTipAt(), img = this.traceImageFor(at0 && at0.x);
+      const cands = this.traceClickVoxels(at, img);
       if (!cands) return;
       const sp = this.spacing, p = cands[0].map((x, i) => x * sp[i]), deep = cands.length > 1;
       if (!tip) { t.tip = { kind: 'point', p, src: cands, k: Math.max(0, t.active), sid: ++tipSid }; t.sel = null; this.ui.refreshTraceSelection(); this.requestRender(); return; }
-      let src, from = null, k = tip.k, chain = tip.chain != null ? tip.chain : null, own = [], fresh = true;
-      if (tip.kind === 'point') src = tip.src || [this.traceVox(tip.p)];
+      let src, from = null, k = tip.k, chain = tip.chain != null ? tip.chain : null, own = [], fresh = true, ax = null;
+      if (tip.kind === 'point') { src = tip.src || [this.traceVox(tip.p)]; if (tip.node != null) from = tip.node; }
       else if (tip.kind === 'trace') { // extend from the selected trace's end nearest to the click (in XY when its depth is open)
         const dist = (q) => (deep ? Math.hypot(q[0] - p[0], q[1] - p[1]) : d3(q, p));
-        from = tip.ends.reduce((b, n) => (b == null || dist(t.nodes[n]) < dist(t.nodes[b]) ? n : b), null);
+        // not from a split whose two axes are both traced already
+        from = tip.ends.filter((n) => goOnAt(t, n, k).ok).reduce((b, n) => (b == null || dist(t.nodes[n]) < dist(t.nodes[b]) ? n : b), null);
+        if (from == null) return this.toast('Both axes already leave this split: click near an end to go on from there');
         src = [this.traceVox(t.nodes[from])]; fresh = false;
-      } else { from = tip.node; src = [this.traceVox(t.nodes[from])]; own = tip.own; fresh = tip.fresh; }
-      const G = this.tracePathVox(src, cands);
+        ax = goOnAt(t, from, k).x; // an axis end goes on as that axis; a split as the axis it has not got yet
+      } else { from = tip.node; src = [this.traceVox(t.nodes[from])]; own = tip.own; fresh = tip.fresh; ax = tip.ax || null; }
+      const G = this.tracePathVox(src, cands, img);
       if (!G) return;
       this.traceSnapshot();
       if (from == null) from = newNode(t, G.pts[0]);
       const nb = newNode(t, G.pts[G.pts.length - 1]);
-      const E = addEdge(t, from, nb, G, k, chain);
+      const E = addEdge(t, from, nb, G, k, chain, ax);
       if (chain == null && t.edgeChain) chain = t.edgeChain[E];
-      t.tip = { kind: 'node', node: nb, k, chain, own: [...own, E], fresh, sid: tip.sid };
+      t.tip = { kind: 'node', node: nb, k, chain, own: [...own, E], fresh, sid: tip.sid, ax };
       t.sel = null;
       this.selectedLabel = k;
       if (this.traceReveal(k)) this.displayVersion++;
       this.traceChanged();
     },
     /** Join the trace being drawn (or the selected trace) to trace T at their closest ends, along the image. */
-    traceJoin(T, hitId) {
+    traceJoin(T, hitId, nearB = null) {
       const t = this.trace, tip = t.tip;
       let froms, A, fresh, kA = tip.k;
-      if (tip.kind === 'trace') { froms = tip.ends.map((n) => [n, t.nodes[n]]); A = tip.edges; fresh = false; }
+      // ends to join from and to: ends, and splits with an axis still to trace (not splits whose two axes are both traced)
+      const usable = (n, k) => !(k > 0) || goOnAt(t, n, k).ok;
+      if (tip.kind === 'trace') { froms = tip.ends.filter((n) => usable(n, kA)).map((n) => [n, t.nodes[n]]); A = tip.edges; fresh = false; }
       else if (tip.kind === 'node') { froms = [[tip.node, t.nodes[tip.node]]]; fresh = tip.fresh; A = fresh ? tip.own : [...traceOf(t, tip.own[tip.own.length - 1]).edges]; }
-      else { froms = [[null, tip.p]]; A = []; fresh = true; }
+      else { froms = [[tip.node != null ? tip.node : null, tip.p]]; A = []; fresh = true; } // a start on a joined axis end keeps that node
+      const tEnds = T.ends.filter((n) => usable(n, T.k));
       let best = null;
-      for (const [na, pa] of froms) for (const nb of T.ends) { const d = d3(pa, t.nodes[nb]); if (na !== nb && (!best || d < best.d)) best = { na, pa, nb, d }; }
-      if (!best) { this.toast('Those two are already joined there'); return; }
+      for (const [na, pa] of froms) for (const nb of tEnds) { const d = d3(pa, t.nodes[nb]); if (na !== nb && (!best || d < best.d)) best = { na, pa, nb, d }; }
+      if (!best) { this.toast(tEnds.length ? 'Those two are already joined there' : 'Both axes already leave that split: join at an end instead'); return; }
+      // Unpaired axes. An axis of one chromosome reaching the end of another chromosome's trace is joined to it there
+      // (a partner switch), not merged with it: each keeps its number. That works both ways round: from the axis end
+      // to the other trace, or from a synapsed end to another chromosome's loose axis.
+      // an axis joins the end of the other trace that was clicked near (not just the closest one)
+      const axisFrom = (na) => (!(kA > 0) || na == null ? null : tip.kind === 'node' ? tip.ax || null : goOnAt(t, na, kA).x);
+      const axisTo = (nb) => (T.k > 0 ? goOnAt(t, nb, T.k).x : null);
+      if (nearB != null && tEnds.includes(nearB) && T.k !== kA) {
+        const alt = froms.filter(([na]) => na !== nearB && (axisFrom(na) || axisTo(nearB)));
+        if (alt.length) { const [na, pa] = alt.reduce((b, f) => (d3(f[1], t.nodes[nearB]) < d3(b[1], t.nodes[nearB]) ? f : b)); best = { na, pa, nb: nearB, d: d3(pa, t.nodes[nearB]) }; }
+      }
+      const xA = axisFrom(best.na);
+      const yB = axisTo(best.nb);
+      if (xA && T.k !== kA) {
+        const r = this.traceAxisJoin({ k: kA, x: xA, n: best.na }, { k: T.k, n: best.nb });
+        if (!r) return;
+        // then the partner axis, if it has not been traced yet
+        const f = forkOf(t, kA, best.nb, xA), y = otherAx(xA), g = f != null ? goOnAt(t, f, kA) : null, left = !!(g && g.ok && g.x === y);
+        t.tip = left ? { kind: 'node', node: f, k: kA, chain: tip.chain, own: [r.E], fresh: false, ax: y, sid: tip.sid } : null;
+        this.toast(`Axis ${xA} of chromosome ${kA} now ends on ${T.k ? 'chromosome ' + T.k : 'that unassigned trace'}` + (r.r ? ` and goes on as its rail ${r.r}` : r.y ? ` (its axis ${r.y})` : '') + '.' +
+          (left ? ` Now trace axis ${y} from the split (or Esc).` : '') + (r.r ? ' Select → "Swap rails" if it is the other one.' : '') + ' Ctrl+Z undoes.');
+        this.selectedLabel = kA;
+        this.traceChanged();
+        return;
+      }
+      if (yB && kA > 0 && T.k !== kA) {
+        const r = this.traceAxisJoin({ k: T.k, x: yB, n: best.nb }, { k: kA, n: best.na, src: best.na == null ? tip.src || [this.traceVox(tip.p)] : null });
+        if (!r) return;
+        // a trace just started there goes on from the join; one being drawn (or selected) is done at this end
+        t.tip = tip.kind === 'point' ? { kind: 'point', p: t.nodes[r.nb].slice(), src: [this.traceVox(t.nodes[r.nb])], node: r.nb, k: kA, sid: tip.sid } : null;
+        this.toast(`Axis ${yB} of chromosome ${T.k} now ends on chromosome ${kA}` + (r.r ? ` and goes on as its rail ${r.r}` : '') + '.' + (tip.kind === 'point' ? ` Click on along chromosome ${kA}.` : '') + ' Ctrl+Z undoes.');
+        this.selectedLabel = kA;
+        this.traceChanged();
+        return;
+      }
+      // otherwise the two become one trace; a stretch joining an axis end continues that axis
+      const cx = xA || yB || null;
       // from a start point clicked on a max projection, any of its candidate layers may start the join
-      const G = best.na == null && tip.src ? this.tracePathVox(tip.src, [this.traceVox(t.nodes[best.nb])]) : this.tracePathBetween(best.pa, t.nodes[best.nb]);
+      const img = this.traceImageFor(cx);
+      const G = best.na == null && tip.src ? this.tracePathVox(tip.src, [this.traceVox(t.nodes[best.nb])], img) : this.tracePathBetween(best.pa, t.nodes[best.nb], img);
       if (!G) return;
       this.traceSnapshot();
       const na = best.na != null ? best.na : newNode(t, G.pts[0]);
+      // a stretch drawn from scratch up to an axis's end is more of that axis
+      if (cx && fresh && !xA) for (const i of A) if (!axOf(t.edges[i])) t.edges[i] = Object.assign({}, t.edges[i], { ax: cx });
       // one trace now, so one chromosome: a trace you clicked first keeps its number (the other takes it);
       // a trace you are drawing from scratch takes the number of the trace it joins, if that has one
       const kB = T.k, chainB = t.edgeChain ? t.edgeChain[hitId] : null;
@@ -988,7 +1433,7 @@
       else { k = kA || kB; if (kB !== k) { recolour(t, T.edges, kB, k); moved = 'b'; } }
       const chain = tip.chain != null ? tip.chain : chainB;
       if (t.edgeChain && chain != null) { for (const i of A) t.edgeChain[i] = chain; for (const i of T.edges) t.edgeChain[i] = chain; }
-      const E = addEdge(t, na, best.nb, G, k, chain);
+      const E = addEdge(t, na, best.nb, G, k, chain, cx);
       // the joined trace stays selected, so clicking on along a chromosome keeps adding to it: the next piece
       // clicked joins at its closest end, a click on empty image extends it (Esc or a right-click finishes)
       const J = traceOf(t, E);
@@ -1000,6 +1445,187 @@
       if (this.traceReveal(k)) this.displayVersion++;
       const name = (c) => (c ? 'chromosome ' + c : 'unassigned');
       this.toast(`Joined along ${fmtNum(t.edges[E].length)} µm of image` + (moved === 'b' && kB !== k ? ` — the trace you joined (${name(kB)}) is now ${name(k)}` : moved === 'a' && kA !== k ? ` — ${tip.kind === 'trace' ? 'the trace you clicked first' : 'your trace'} (${name(kA)}) takes its number: ${name(k)}` : '') + '. Ctrl+Z undoes.');
+      this.traceChanged();
+    },
+    // ---------------------------------------------------------------- splits: unpaired axes (F, Tab)
+    /** Nodes where a shown chromosome's synapsed end meets an unpaired axis (splits, re-pairs, joined ladders). */
+    traceJunctionNodes() {
+      const t = this.trace, out = new Set();
+      t.edges.forEach((e, i) => {
+        if (!axOf(e)) return;
+        for (const n of [e.a, e.b]) {
+          if (out.has(n)) continue;
+          for (const k of [t.edgeChrom[i], ...othersAt(t, n, t.edgeChrom[i])]) if (k > 0 && isShown(t, k) && isFork(t, n, k)) { out.add(n); break; }
+        }
+      });
+      return out;
+    },
+    /** Start tracing unpaired axis x of chromosome k from junction node n (the strand a split or a joined ladder still lacks). */
+    traceStartAxis(n, k, x) {
+      const t = this.trace;
+      const own = kEdgesAt(t, n, k).slice(0, 1), chain = t.edgeChain && own.length ? t.edgeChain[own[0]] : null;
+      t.tip = { kind: 'node', node: n, k, chain, own, fresh: false, ax: x, sid: ++tipSid };
+      t.sel = null;
+      this.selectedLabel = k;
+      this.toast(`Tracing axis ${x} of chromosome ${k} from here: click along it, or near another trace's end to join it there (Esc: not now)`);
+      this.ui.refreshTrace(); this.requestRender();
+    },
+    /** Where the trace in progress goes on from: { n: node, k, x: its axis ('a' / 'b', null if synapsed) }, or null. */
+    traceTipAt() {
+      const t = this.trace, tp = t && t.tip;
+      if (!tp || this.tool !== 'trace' || t.clickMode !== 'trace') return null;
+      if (tp.kind === 'node') return { n: tp.node, k: tp.k, x: tp.ax || null };
+      if (tp.kind === 'trace' && tp.near != null) { const g = goOnAt(t, tp.near, tp.k); return g.ok ? { n: tp.near, k: tp.k, x: g.x } : null; }
+      return null;
+    },
+    /**
+     * Join an unpaired axis (chromosome from.k, axis from.x, ending at node from.n) to the end of another chromosome's
+     * trace (to.k at node to.n; or, with to.src, to a point not traced yet), along the axis channel. On a synapsed end
+     * the axis goes on as one of its rails, the one no other axis has taken there (a first). Returns { E, nb, r, y }.
+     */
+    traceAxisJoin(from, to) {
+      const t = this.trace;
+      const y = to.n != null && to.k > 0 ? endAx(t, to.n, to.k) : null;
+      let r = null;
+      if (!y) {
+        // rails already taken at that end: by other axes joined there, and (at a split) by the trace's own axes
+        const taken = new Set();
+        if (to.n != null) t.edges.forEach((e, i) => { if ((e.a === to.n || e.b === to.n) && axOf(e)) { if (e.to && e.to.n === to.n) taken.add(e.to.r); else if (to.k > 0 && inK(t, i, to.k)) taken.add(e.ax); } });
+        if (taken.size >= 2) { this.toast(`Both rails of ${to.k ? 'chromosome ' + to.k : 'that trace'} already go on as other axes there`, 'warn'); return null; }
+        r = taken.has('a') ? 'b' : 'a';
+      }
+      const G = this.tracePathVox([this.traceVox(t.nodes[from.n])], to.n != null ? [this.traceVox(t.nodes[to.n])] : to.src, this.traceImageFor(from.x));
+      if (!G) return null;
+      this.traceSnapshot();
+      const nb = to.n != null ? to.n : newNode(t, G.pts[G.pts.length - 1]);
+      const at = kEdgesAt(t, from.n, from.k)[0], chain = t.edgeChain && at != null ? t.edgeChain[at] : null;
+      const E = addEdge(t, from.n, nb, G, from.k, chain, from.x);
+      if (r) t.edges[E].to = { n: nb, r };
+      if (this.traceReveal(from.k)) this.displayVersion++;
+      return { E, nb, r, y };
+    },
+    /**
+     * F while tracing: split the trace where its two axes part (from here clicks trace axis a; Tab: axis b). While
+     * tracing an axis: pair it up again with its partner (the trace then goes on synapsed from where they meet).
+     */
+    traceSplit() {
+      const t = this.trace, tp = t && t.tip;
+      if (!t || this.tool !== 'trace' || t.clickMode !== 'trace') return this.toast('Split works with the Trace tool (Edit traces → Trace): trace up to where the two axes part, then press F');
+      const at = this.traceTipAt();
+      if (!at) return this.toast('Trace up to where the two axes part (or click near a trace\'s end), then press F to split it there');
+      if (!(at.k > 0)) return this.toast('Give this trace a chromosome number first (keys 1–9 before you start, or the number buttons): a chromosome\'s trace splits into its two axes', 'warn');
+      let own = tp.kind === 'node' && tp.own.length ? tp.own : kEdgesAt(t, at.n, at.k).slice(0, 1);
+      const chain = tp.chain != null ? tp.chain : null, k = at.k;
+      if (!own.length) return this.toast('Trace a stretch first, then press F where the two axes part');
+      const axisImg = this.traceAxisImage();
+      if (!at.x) {
+        t.tip = { kind: 'node', node: at.n, k, chain, own, fresh: false, ax: 'a', sid: tp.sid };
+        this.toast(`Split: clicks now trace axis a of chromosome ${k}` + (axisImg ? ` on ${axisImg.name}` : ' (pick its channel, e.g. ASY1, under "Axes on")') +
+          '. Tab: axis b · F where the two meet again: they pair up · a click near another trace\'s end: the axis joins it there.', axisImg ? null : 'warn');
+        this.ui.refreshTrace(); this.requestRender();
+        return;
+      }
+      const f = tipFork(t, k, at.n, at.x), y = otherAx(at.x);
+      if (f == null) return this.toast(`This axis of chromosome ${k} does not come from a split, so it has no partner to pair up with`, 'warn');
+      const m = walkAxis(t, k, f, y).node;
+      if (m === f && railsAt(t, f, k).has(y)) return this.toast(`Rail ${y} of chromosome ${k} goes on as another chromosome's axis here, so axis ${at.x} has no partner to pair up with`, 'warn');
+      if (m === f) {
+        if (at.n === f) { // F twice at the split, nothing traced: no split after all
+          t.tip = { kind: 'node', node: at.n, k, chain, own, fresh: false, ax: null, sid: tp.sid };
+          this.toast('No split: tracing goes on synapsed');
+          this.ui.refreshTrace(); this.requestRender();
+          return;
+        }
+        return this.toast(`Trace axis ${y} too (Tab), then press F where the two meet`);
+      }
+      // where the partner ends: its loose end, a synapsed part of this chromosome it already reached (where the two pair
+      // up again), or another chromosome's ladder it joined. This axis goes there too.
+      return this.traceAxisTo({ n: at.n, k, x: at.x, own, chain, sid: tp.sid }, m);
+    },
+    /**
+     * After axis x of chromosome k has ended at node n: a tip to go on with its partner from the split they came from,
+     * if the partner has not been traced from there yet; else null.
+     */
+    traceNextAxisTip(k, n, x, own, chain, sid) {
+      const t = this.trace, f = forkOf(t, k, n, x), g = f != null ? goOnAt(t, f, k) : null;
+      return g && g.ok && g.x === otherAx(x) ? { kind: 'node', node: f, k, chain, own: own && own.length ? own : kEdgesAt(t, f, k).slice(0, 1), fresh: false, ax: g.x, sid } : null;
+    },
+    /**
+     * The unpaired axis being traced (from: { n: its end, k, x, own, chain, sid }) goes to node n, along the axis
+     * channel, and ends there:
+     * - its partner's loose end: the two pair up there, and clicks go on tracing the chromosome synapsed from it;
+     * - a synapsed end of its own chromosome with rail x free (the part after the axes pair up again): it is done;
+     * - another chromosome's ladder end with a rail free (its partner joined that ladder too): it joins as that rail.
+     */
+    traceAxisTo(from, n) {
+      const t = this.trace, { k, x } = from, others = [...othersAt(t, n, k)];
+      const c = kindsAt(t, n, k);
+      // another chromosome's ladder end there (and no synapsed part of this one)
+      const L = c.s ? null : others.find((l) => kindsAt(t, n, l).s === 1);
+      if (L != null) {
+        if (railsAt(t, n, L).size >= 2) return this.toast(`Both rails of chromosome ${L} there already go on as other axes, so axis ${x} cannot join there`, 'warn');
+        const r = this.traceAxisJoin({ k, x, n: from.n }, { k: L, n });
+        if (!r) return;
+        t.tip = this.traceNextAxisTip(k, n, x, [r.E], from.chain, from.sid);
+        this.toast(`Axis ${x} of chromosome ${k} now ends on chromosome ${L}` + (r.r ? ` and goes on as its rail ${r.r}` : '') + '.' + (t.tip ? ` Now trace axis ${t.tip.ax} from the split (or Esc).` : '') + ' Ctrl+Z undoes.');
+        this.traceChanged();
+        return;
+      }
+      if (c.s && railsAt(t, n, k).has(x)) return this.toast(`Axis ${x} already goes on from there`, 'warn');
+      if (!c.s && others.length) return this.toast(`That end is joined to another chromosome's trace already`, 'warn');
+      let own = from.own, changed = false;
+      if (n !== from.n) {
+        const G = this.tracePathBetween(t.nodes[from.n], t.nodes[n], this.traceImageFor(x));
+        if (!G) return;
+        this.traceSnapshot();
+        own = [...own, addEdge(t, from.n, n, G, k, from.chain, x)];
+        changed = true;
+      }
+      if (c.s) { // a synapsed part already goes on from there: this axis is done; then its partner, if not traced yet
+        t.tip = this.traceNextAxisTip(k, n, x, own, from.chain, from.sid);
+        const both = railsAt(t, n, k).size >= 2;
+        this.toast(`Axis ${x} of chromosome ${k} pairs up again here` + (both ? ' with its partner.' : `; axis ${otherAx(x)} has not reached this point yet.`) +
+          (t.tip ? ` Now trace axis ${t.tip.ax} from the split (or Esc).` : '') + ' Ctrl+Z undoes.');
+      } else { // its partner's loose end: they pair up there, and the trace goes on synapsed
+        t.tip = { kind: 'node', node: n, k, chain: from.chain, own, fresh: false, ax: null, sid: from.sid };
+        this.toast(`Axes a and b of chromosome ${k} pair up again here: clicks trace it synapsed from here`);
+      }
+      if (changed) this.traceChanged(); else { this.ui.refreshTrace(); this.requestRender(); }
+    },
+    /** Tab while tracing an axis: go on with its partner (from its end, or from the split if it is not traced yet). False when there is nothing to switch. */
+    traceSwitchAxis() {
+      const t = this.trace, tp = t && t.tip, at = this.traceTipAt();
+      if (!at || !at.x) return false;
+      const k = at.k, f = tipFork(t, k, at.n, at.x), y = otherAx(at.x);
+      if (f == null) { this.toast(`This axis of chromosome ${k} does not come from a split`); return true; }
+      const m = walkAxis(t, k, f, y).node;
+      if (m === f && railsAt(t, f, k).has(y)) { this.toast(`Rail ${y} of chromosome ${k} goes on as another chromosome's axis here, so there is no axis ${y} to trace`); return true; }
+      if (m !== f && (othersAt(t, m, k).size || kEdgesAt(t, m, k).some((i) => !axOf(t.edges[i])))) { this.toast(`Axis ${y} of chromosome ${k} is finished: it ends on another trace or pairs up again`); return true; }
+      const own = tp.kind === 'node' && tp.own.length ? tp.own : kEdgesAt(t, at.n, k).slice(0, 1);
+      t.tip = { kind: 'node', node: m, k, chain: tp.chain, own, fresh: false, ax: y, sid: tp.sid };
+      this.toast(`Tracing axis ${y} of chromosome ${k}` + (m === f ? ' from the split' : ' from its end'));
+      this.ui.refreshTrace(); this.requestRender();
+      return true;
+    },
+    /** Select mode: the selected axis segment ends on another trace as rail a or b of it: swap (with the axis on the other rail, if any). */
+    traceSwapRail(i) {
+      const t = this.trace, e = t && t.edges[i];
+      if (!e || !e.to) return;
+      this.traceSnapshot();
+      const n = e.to.n, r = otherAx(e.to.r);
+      t.edges.forEach((g, j) => { if (j !== i && g.to && g.to.n === n && g.to.r === r && axOf(g)) t.edges[j] = Object.assign({}, g, { to: { n, r: e.to.r } }); });
+      t.edges[i] = Object.assign({}, e, { to: { n, r } });
+      this.toast(`It now goes on as rail ${r}`);
+      this.traceChanged();
+    },
+    /** Select mode: make the selected segment synapsed (x null) or unpaired axis x of its chromosome. */
+    traceSetAxis(i, x) {
+      const t = this.trace, e = t && t.edges[i];
+      if (!e || axOf(e) === x) return;
+      this.traceSnapshot();
+      const o = Object.assign({}, e);
+      if (x) o.ax = x; else { delete o.ax; delete o.to; }
+      t.edges[i] = o;
       this.traceChanged();
     },
     // ---------------------------------------------------------------- suggestions while tracing (key 1–3)
@@ -1092,8 +1718,8 @@
     traceSuggestNow() {
       const t = this.trace;
       t.sugg = null;
-      const end = this.traceTipEnd();
-      if (!end) return null;
+      const end = this.traceTipEnd(), at = this.traceTipAt();
+      if (!end || (at && at.x)) return null; // suggestions follow the automatic trace of the SC: none along unpaired axes
       const R = this.traceEnsureRef();
       if (!R) return null;
       const L = this.traceSuggestLen || 5;
@@ -1124,6 +1750,8 @@
     },
     /** The state of the suggestions, for the status line. */
     traceSuggestInfo() {
+      const at = this.traceTipAt();
+      if (at && at.x) return 'No suggestions along unpaired axes (they follow the automatic trace of the SC channel).';
       if (!(this.traceSuggestLen > 0)) return 'Suggestions are off (Suggestions, above).';
       const img = this.traceImage(), R = this.traceRef;
       if (R && img && R.data === img.data && R.status === 'running') return `Suggestions: an automatic trace of "${img.name}" is being made in the background (${Math.round(100 * (R.frac || 0))}%); they appear when it is ready.`;
@@ -1139,10 +1767,15 @@
       if (!t || this.tool !== 'trace' || t.clickMode !== 'trace') return '';
       const tp = t.tip, name = (k) => (k > 0 ? 'chromosome ' + k : 'unassigned');
       if (!tp) return `New trace: ${name(t.active)} (keys 1–9 pick it) · click along a chromosome`;
-      const s = this.traceSuggestions(), img = this.traceImage(), R = this.traceRef;
+      const s = this.traceSuggestions(), img = this.traceImage(), R = this.traceRef, at = this.traceTipAt();
+      if (at && at.x) {
+        const ai = this.traceAxisImage();
+        return `Tracing axis ${at.x} of ${name(at.k)} on ${ai ? ai.name : img ? img.name + ' (pick the axis channel under Axes on)' : '?'} · Tab: axis ${otherAx(at.x)} · F: pair up again · click another trace's end: join it · Esc: done`;
+      }
       let msg = `Tracing ${name(tp.k)}`;
       if (s) { const g = s.list[s.focus || 0]; msg += ` · ${s.list.length > 1 ? '1–' + s.list.length : '1'}: take ${g.end.toFixed(1)} µm · Shift+scroll: more / less · or click on it`; }
       else if (this.traceSuggestLen > 0 && R && img && R.data === img.data && R.status === 'running') msg += ` · suggestions: preparing (${Math.round(100 * (R.frac || 0))}%)`;
+      if (at && at.k > 0) msg += ' · F: split into axes';
       return msg + ' · Esc: done';
     },
     /** Shift+scroll: move where the suggestion nearest the mouse stops (by `dir` steps of 0.25 µm). */
@@ -1207,8 +1840,20 @@
       this.requestRender();
     },
     // ---------------------------------------------------------------- Erase tool
+    /** The eraser's radius in screen px (Erase: the slider in the panel, or Shift+scroll), remembered between sessions. */
+    traceEraseR() {
+      if (!(this.eraseRadius > 0)) { let v = NaN; try { v = +localStorage.getItem('synaptoSnap.eraseRadius'); } catch (e) { /* storage off */ } this.eraseRadius = v >= 2 && v <= 80 ? v : 10; }
+      return this.eraseRadius;
+    },
+    traceSetEraseR(px) {
+      this.eraseRadius = Math.max(2, Math.min(80, Math.round(px)));
+      try { localStorage.setItem('synaptoSnap.eraseRadius', String(this.eraseRadius)); } catch (e) { /* storage off */ }
+      if (this.ui.eraseSlider) this.ui.eraseSlider.set(this.eraseRadius, true);
+      this.ui.refreshTraceSelection();
+      this.requestRender('2d');
+    },
     traceEraseStart(view, u, v) {
-      this.traceStroke = { view, pts: [[u, v]], R: 10 / Math.max(1e-9, view.zoom), erase: true };
+      this.traceStroke = { view, pts: [[u, v]], R: this.traceEraseR() / Math.max(1e-9, view.zoom), erase: true };
     },
     /** Erase what the brush stroke went over: segments are cut where the brush starts and ends along them. */
     traceEraseEnd() {
@@ -1676,18 +2321,72 @@
       const t = this.trace;
       t.edits = (t.edits || 0) + 1;   // for "unsaved changes" (App.traceUnsaved)
       this.traceSummary();
-      const L = t.labelsLayer, M = t.maskLayer;
-      if (L && M && this.layers.includes(L) && M.data && M.data.length === L.data.length) {
-        const ctx = this.proc.makeCtx(this.dims, this.spacing);
-        L.data = this.tracer.floodLabels(M.data, ctx, t.edges, t.edgeChrom);
-        L.range = this.proc.minmax(L.data);
-        L.hist = this.computeHist(L);
-        L.version++;
-        this.upload(L);
-      }
-      this.displayChanged(L);
+      const L = t.labelsLayer;
+      this.traceRefreshLabels();
+      this.displayChanged(L && this.layers.includes(L) ? L : null);
       this.ui.refreshTrace();
       this.traceSuggestSoon();
+    },
+    /**
+     * Bring the Chromosomes labels layer (the tube mask filled from the trace) up to date after an edit. Only where
+     * segments changed since the last time (added, removed, split, renumbered), with a margin, is filled again and
+     * sent to the GPU: on a 2560 × 2560 × 61 stack, refilling, rescanning and re-uploading the whole volume took
+     * 1.5–4 s after every click. full: refill everything (the first time, or when the layer was replaced).
+     */
+    traceRefreshLabels(full = false) {
+      const t = this.trace, L = t && t.labelsLayer, M = t && t.maskLayer;
+      if (!L || !M || !this.layers.includes(L) || !M.data || M.data.length !== L.data.length) return;
+      const [W, H, D] = this.dims, prev = t._labels, E = t.edges;
+      const chromKey = (i) => t.edgeChrom[i] + ',' + (t.edgeChrom2[i] || 0);
+      const state = { data: L.data, chrom: new Map(E.map((e, i) => [e, chromKey(i)])) };
+      let K = 1;
+      for (let i = 0; i < E.length; i++) K = Math.max(K, t.edgeChrom[i], t.edgeChrom2[i] || 0);
+      if (full || !prev || prev.data !== L.data) {
+        L.data = this.tracer.floodLabels(M.data, this.proc.makeCtx(this.dims, this.spacing), E, t.edgeChrom);
+        L.range = [0, K]; L.hist = this.computeHist(L); L.version++;
+        this.upload(L);
+        state.data = L.data; t._labels = state;
+        return;
+      }
+      // the voxels of segments that are new, gone or renumbered: their bounding box
+      let x0 = W, y0 = H, z0 = D, x1 = -1, y1 = -1, z1 = -1, any = false;
+      const P = W * H, grow = (e) => {
+        if (!e.vox) return;
+        for (const v of e.vox) { const z = (v / P) | 0, r = v - z * P, y = (r / W) | 0, x = r - y * W; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z; any = true; }
+      };
+      E.forEach((e, i) => { if (prev.chrom.get(e) !== chromKey(i)) grow(e); });
+      for (const e of prev.chrom.keys()) if (!state.chrom.has(e)) grow(e);
+      t._labels = state;
+      if (!any) return;
+      // fill a box a margin larger than that (so neighbouring traces compete for the voxels as in a full fill) and keep
+      // the inner part
+      const mxy = 6, mz = 3, box = (m, mzz) => {
+        const bx0 = Math.max(0, x0 - m), by0 = Math.max(0, y0 - m), bz0 = Math.max(0, z0 - mzz);
+        return { x0: bx0, y0: by0, z0: bz0, w: Math.min(W, x1 + m + 1) - bx0, h: Math.min(H, y1 + m + 1) - by0, d: Math.min(D, z1 + mzz + 1) - bz0, W, H, D };
+      };
+      const R2 = box(2 * mxy, 2 * mz), R1 = box(mxy, mz);
+      if (R2.w * R2.h * R2.d > 0.5 * W * H * D) return this.traceRefreshLabels(true); // most of the image: all of it
+      const mask = this.roiCrop(M.data, R2), RP = R2.w * R2.h;
+      const local = E.map((e) => {
+        const out = [];
+        if (e.vox) for (const v of e.vox) {
+          const z = (v / P) | 0, r = v - z * P, y = (r / W) | 0, x = r - y * W, lx = x - R2.x0, ly = y - R2.y0, lz = z - R2.z0;
+          if (lx >= 0 && lx < R2.w && ly >= 0 && ly < R2.h && lz >= 0 && lz < R2.d) out.push(lz * RP + ly * R2.w + lx);
+        }
+        return { vox: out };
+      });
+      const lab = this.tracer.floodLabels(mask, { W: R2.w, H: R2.h, D: R2.d }, local, t.edgeChrom);
+      for (let z = R1.z0; z < R1.z0 + R1.d; z++) for (let y = R1.y0; y < R1.y0 + R1.h; y++) {
+        const s = ((z - R2.z0) * R2.h + (y - R2.y0)) * R2.w + (R1.x0 - R2.x0), d = (z * H + y) * W + R1.x0;
+        L.data.set(lab.subarray(s, s + R1.w), d);
+      }
+      L.range = [0, K]; L.version++;
+      if (!this.renderer || !this.renderer.updateLabelsRegion(L, R1)) this.upload(L);
+    },
+    /** The labels layer was just filled from the trace as it is (a new trace): later edits refresh only what they change. */
+    traceLabelsInit() {
+      const t = this.trace, L = t && t.labelsLayer;
+      if (L) t._labels = { data: L.data, chrom: new Map(t.edges.map((e, i) => [e, t.edgeChrom[i] + ',' + (t.edgeChrom2[i] || 0)])) };
     },
     /** Polylines for overlays: [{pts, color, width, dash}] */
     traceLines() {
@@ -1699,15 +2398,16 @@
       // Trace tool: the selected trace (to extend or join) is outlined like a selection
       const tipSet = editing && t.clickMode === 'trace' && t.tip && t.tip.kind === 'trace' ? new Set(t.tip.edges) : null;
       // drawing order: unassigned pieces underneath, chromosomes over them, the selection on top
-      const low = [], high = [], top = [];
+      const low = [], high = [], top = [], lineOf = new Map();
       t.edges.forEach((e, i) => {
         const k = t.edgeChrom[i], k2 = t.edgeChrom2[i];
         const s1 = isShown(t, k), s2 = k2 > 0 && isShown(t, k2);
         if (!s1 && !s2) return; // hidden
         const isSel = (sel && sel.type === 'edge' && sel.id === i) || (tipSet && tipSet.has(i));
-        const out = isSel ? top : k || k2 ? high : low, w = k || !s1 ? W_CHROM : W_MUTED;
-        if (isSel || (editing && (i === t.anchor || (t.linkFrom && t.linkFrom.id === i)))) out.push({ pts: e.pts, color: t.active === DEL && !isSel ? '#e5645a' : '#ffffff', width: w + 3.5 });
-        if (s1) out.push({ pts: e.pts, color: k ? chromColor(k) : t.edgeChain ? chainColor(t.edgeChain[i]) : '#9aa0a6', width: isSel ? w + 0.5 : w });
+        // a chromosome's synapsed stretches are drawn as ladders (its two axes as rails), unpaired axes as single thin lines
+        const x = axOf(e), out = isSel ? top : k || k2 ? high : low, w = k || !s1 ? (x ? W_AXIS : W_CHROM) : W_MUTED;
+        if (isSel || (editing && (i === t.anchor || (t.linkFrom && t.linkFrom.id === i)))) out.push({ pts: e.pts, color: t.active === DEL && !isSel ? '#e5645a' : '#ffffff', width: (x ? W_CHROM : w) + 3.5 });
+        if (s1) { const L = { pts: e.pts, color: k ? chromColor(k) : t.edgeChain ? chainColor(t.edgeChain[i]) : '#9aa0a6', width: isSel ? w + 0.5 : w, ladder: !!(k && !x && this.traceLadders !== false) }; out.push(L); lineOf.set(i, L); }
         if (s2) out.push({ pts: e.pts, color: chromColor(k2), width: W_CHROM, dash: [3, 4] });
       });
       const atNode = chromsAtNodes(t);
@@ -1728,13 +2428,42 @@
         top.push({ pts: take, color: '#000000', width: 4.6, alpha: 0.55 });
         top.push({ pts: take, color: SUGGEST_COLORS[i], width: 2.6, dash: [7, 4] });
       }
-      return low.concat(high, top);
+      const lines = low.concat(high, top);
+      // where unpaired axes meet the end of a ladder: drawn from its sides (traceAttach)
+      if (this.traceLadders !== false) {
+        const at = new Map();
+        lineOf.forEach((L, i) => {
+          const e = t.edges[i];
+          if (!L.ladder && !(axOf(e) && t.edgeChrom[i] > 0)) return;
+          for (const n of [e.a, e.b]) { if (!at.has(n)) at.set(n, { sc: [], ax: [] }); at.get(n)[L.ladder ? 'sc' : 'ax'].push(i); }
+        });
+        // a point ~0.3 µm along axis segment i from node n: which way it heads, so which rail it leaves from
+        const inward = (i, n) => { const e = t.edges[i], P = e.a === n ? e.pts : e.pts.slice().reverse(); return cutAt(P, Math.min(0.3, 0.5 * (e.length || polyLen(P)))).slice(-1)[0]; };
+        lines.junctions = [];
+        for (const [n, c] of at) {
+          if (c.sc.length !== 1 || !c.ax.length || !t.nodes[n]) continue;
+          const se = t.edges[c.sc[0]], J = { p: t.nodes[n], scL: lineOf.get(c.sc[0]), scEnd: se.a === n ? 0 : 1, members: [], color: lineOf.get(c.sc[0]).color };
+          for (const i of c.ax) { const e = t.edges[i]; if (e.a === e.b) continue; J.members.push({ L: lineOf.get(i), end: e.a === n ? 0 : 1, ref: inward(i, n) }); }
+          lines.junctions.push(J);
+        }
+      }
+      return lines;
     },
     traceEnds() {
       const t = this.trace;
       if (!t || !t.visible || !t.summary) return [];
       const out = [];
       for (const r of t.summary.rows) if (isShown(t, r.id)) for (const n of r.ends) if (t.nodes[n]) out.push({ p: t.nodes[n], color: chromColor(r.id) });
+      // splits (and where axes pair up again): rings, places to click and go on from like ends
+      const kinds = new Map();
+      t.edges.forEach((e, i) => {
+        const k = t.edgeChrom[i];
+        if (!(k > 0) || !isShown(t, k)) return;
+        for (const n of [e.a, e.b]) { const key = n + '|' + k; if (!kinds.has(key)) kinds.set(key, { n, k, s: 0, a: 0, b: 0 }); kinds.get(key)[axOf(e) || 's']++; }
+      });
+      const joined = new Set();
+      for (const e of t.edges) if (e.to && axOf(e)) joined.add(e.to.n);
+      for (const c of kinds.values()) if (c.s === 1 && c.a <= 1 && c.b <= 1 && (c.a + c.b > 0 || joined.has(c.n)) && t.nodes[c.n]) out.push({ p: t.nodes[c.n], color: chromColor(c.k), ring: true });
       if (this.tool === 'trace' && t.linkFrom && t.linkFrom.p) out.push({ p: t.linkFrom.p, color: '#ffffff', big: true });
       // Trace tool: the ends of unassigned pieces too (small, grey), since a click near an end extends or joins
       if (this.tool === 'trace' && t.clickMode === 'trace' && isShown(t, 0)) {
@@ -1750,6 +2479,11 @@
       if (tp) {
         const pts = tp.kind === 'trace' ? tp.ends.map((n) => t.nodes[n]) : [tp.kind === 'node' ? t.nodes[tp.node] : tp.p];
         for (const p of pts) if (p) out.push({ p, color: '#ffffff', big: true });
+        // tracing an axis: where its partner is (Tab goes on from there; F pairs the two up there)
+        if (tp.kind === 'node' && tp.ax) {
+          const f = tipFork(t, tp.k, tp.node, tp.ax), m = f != null ? walkAxis(t, tp.k, f, otherAx(tp.ax)).node : null;
+          if (m != null && m !== tp.node && t.nodes[m]) out.push({ p: t.nodes[m], color: '#ffffff' });
+        }
       }
       // the suggestions' numbers, at their ends
       const sg = this.traceSuggestions();
@@ -1844,31 +2578,56 @@
       const d = Math.abs(m[2] - idx) * spD;
       return d <= depth ? 1 : Math.max(floor, 1 - ((d - depth) / (2 * depth)) * (1 - floor));
     };
-    const segs = [];
-    for (const l of app.traceLines()) {
-      // parts outside the clipping box are not drawn (as in 3D)
-      let a = map(l.pts[0]), aa = alphaOf(a), ain = app.inClipBox(l.pts[0]);
-      for (let i = 1; i < l.pts.length; i++) {
-        const b = map(l.pts[i]), ab = alphaOf(b), bin = app.inClipBox(l.pts[i]);
-        if (ain && bin) segs.push({ a, b, alpha: (aa + ab) / 2, l });
-        a = b; aa = ab; ain = bin;
+    const segs = [], lines = app.traceLines(), scr = (p) => { const m = map(p); return view.toScreen(m[0] + 0.5, m[1] + 0.5); };
+    // unpaired axes start from the rails of the ladder they leave (o0 / o1: screen offsets at their first / last point)
+    traceAttach(lines.junctions, scr);
+    // Each line is drawn in runs: stretches inside the clipping box (as in 3D) whose fade (alpha, in steps of 0.05)
+    // is the same, each as one path. s0: screen distance along the line where the run starts (ladder rungs).
+    for (const l of lines) {
+      const pts = traceDensify(l, scr), S = pts.map(scr);
+      if (l.o0 || l.o1) traceTaper(S, l);
+      let run = null, acc = 0, sa = null, aa = 0, ain = false;
+      for (let i = 0; i < pts.length; i++) {
+        const ab = alphaOf(map(pts[i])), bin = app.inClipBox(pts[i]), sb = S[i];
+        if (i > 0) {
+          const q = Math.round(((aa + ab) / 2) * 20) / 20;
+          if (ain && bin) {
+            if (!run || run.alpha !== q) { run = { l, alpha: q, pts: [sa], s0: acc }; segs.push(run); }
+            run.pts.push(sb);
+          } else run = null;
+          acc += Math.hypot(sb[0] - sa[0], sb[1] - sa[1]);
+        }
+        sa = sb; aa = ab; ain = bin;
       }
     }
     segs.sort((p, q) => p.alpha - q.alpha); // faded parts underneath, in-plane parts on top
     ctx.save();
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     for (const s of segs) {
-      const l = s.l;
+      const l = s.l, P = s.pts;
       ctx.globalAlpha = s.alpha * (l.alpha != null ? l.alpha : 1);
       ctx.strokeStyle = l.color; ctx.lineWidth = l.width * (s.alpha < 1 ? 0.55 + 0.45 * s.alpha : 1); ctx.setLineDash(l.dash || []);
-      const [x0, y0] = view.toScreen(s.a[0] + 0.5, s.a[1] + 0.5), [x1, y1] = view.toScreen(s.b[0] + 0.5, s.b[1] + 0.5);
-      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+      if (l.ladder) { strokeLadder(ctx, P, s.s0, ctx.lineWidth, ladderGap(l.width)); continue; }
+      ctx.beginPath(); ctx.moveTo(P[0][0], P[0][1]);
+      for (let i = 1; i < P.length; i++) ctx.lineTo(P[i][0], P[i][1]);
+      ctx.stroke();
     }
     ctx.setLineDash([]);
+    // where axes leave a ladder: a bar across its end, in place of the end dot or split ring there
+    const atBar = new Set();
+    for (const J of lines.junctions || []) if (J.bar && app.inClipBox(J.p)) atBar.add(J.p);
+    traceBars(ctx, (lines.junctions || []).filter((J) => atBar.has(J.p)), (J) => alphaOf(map(J.p)));
     for (const e of app.traceEnds()) {
       if (!app.inClipBox(e.p)) continue;
+      if (atBar.has(e.p) && !e.big && !e.label) continue;
       const a = map(e.p), [x, y] = view.toScreen(a[0] + 0.5, a[1] + 0.5), al = alphaOf(a);
       if (e.label) { drawNumberBadge(ctx, x, y, e.color, e.label, Math.max(0.6, al)); continue; }
+      if (e.ring) { // a split (or where the axes pair up again): a ring, clickable like an end
+        ctx.globalAlpha = al; ctx.fillStyle = '#000'; ctx.strokeStyle = e.color; ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.arc(x, y, al < 1 ? 3.5 : 5, 0, 6.2832); ctx.fill(); ctx.stroke();
+        ctx.lineWidth = 1;
+        continue;
+      }
       ctx.globalAlpha = e.small ? 0.8 * al : al;
       ctx.fillStyle = e.color; ctx.strokeStyle = '#000';
       ctx.beginPath(); ctx.arc(x, y, e.big ? 6.5 : e.small ? (al < 1 ? 2 : 3) : al < 1 ? 3 : 4.5, 0, 6.2832); ctx.fill(); ctx.stroke();
@@ -1889,6 +2648,12 @@
         ctx.globalAlpha = 0.85; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]);
         ctx.beginPath(); ctx.moveTo(best.x, best.y); ctx.lineTo(hx, hy); ctx.stroke(); ctx.setLineDash([]);
       }
+    }
+    // Erase: the eraser's reach around the mouse
+    if (hv && hv.view === view && app.tool === 'trace' && app.trace.clickMode === 'erase') {
+      const [hx, hy] = view.toScreen(hv.u, hv.v);
+      ctx.globalAlpha = 0.9; ctx.strokeStyle = toolColor(DEL); ctx.lineWidth = 1.5; ctx.setLineDash([4, 3]);
+      ctx.beginPath(); ctx.arc(hx, hy, app.traceEraseR(), 0, 6.2832); ctx.stroke(); ctx.setLineDash([]);
     }
     const st = app.traceStroke;
     if (st && st.view === view && st.pts.length > 1) {
@@ -2018,11 +2783,15 @@
         this.segSelects.set(k, { sel, list: pieces.flat() });
         return h('td', { class: 'segs' }, sel);
       };
+      // traces split into unpaired axes: their unsynapsed lengths too (Length is then the synapsed part)
+      const anySplit = rows.some((r) => r.split);
       rows.forEach((r) => {
         const tr = h('tr', { 'data-label': r.id, class: (r.id === app.selectedLabel ? 'sel' : '') + (isShown(t, r.id) ? '' : ' hid') || null },
           eye(r.id, 'chromosome ' + r.id),
           h('td', null, h('span', { class: 'swatch', style: { background: chromColor(r.id), width: '14px' } })),
-          h('td', null, String(r.id)), h('td', null, fmtNum(r.length)), h('td', null, (r.rel * 100).toFixed(1)),
+          h('td', null, String(r.id)), h('td', null, fmtNum(r.length)),
+          ...(anySplit ? [h('td', null, r.unA ? fmtNum(r.unA) : ''), h('td', null, r.unB ? fmtNum(r.unB) : '')] : []),
+          h('td', null, (r.rel * 100).toFixed(1)),
           segCell(r.id), h('td', null, r.nGap ? r.nGap + ' (' + fmtNum(r.gapLen) + ')' : '0'),
           h('td', null, String(r.nEnds)), h('td', { class: r.status === 'ok' ? 'ok' : 'bad' }, r.status));
         tr.addEventListener('click', () => { app.selectedLabel = r.id; t.active = r.id; t.anchor = null; this.segChrom = r.id; this.refreshTrace(); app.requestRender(); });
@@ -2033,16 +2802,33 @@
         tbody.append(h('tr', { class: 'unrow' + (isShown(t, 0) ? '' : ' hid'), title: 'Pieces not assigned to any chromosome (muted colours)' },
           eye(0, 'the unassigned pieces'),
           h('td', null, h('span', { class: 'swatch', style: { background: '#9aa0a6', width: '14px' } })),
-          h('td', { style: { textAlign: 'left' } }, 'none'), h('td', null, fmtNum(S.unassigned)), h('td', null, ''), segCell(0), h('td', null, ''), h('td', null, ''), h('td', null, '')));
+          h('td', { style: { textAlign: 'left' } }, 'none'), h('td', null, fmtNum(S.unassigned)), ...(anySplit ? [h('td', null, ''), h('td', null, '')] : []), h('td', null, ''), segCell(0), h('td', null, ''), h('td', null, ''), h('td', null, '')));
       }
       const eyeHead = h('th', { title: 'Show / hide' }, '👁');
+      const heads = [['', null], ['#', null], [anySplit ? 'Synapsed µm' : 'Length µm', anySplit ? 'Length of the synapsed part (the SC), gap links included' : null],
+        ...(anySplit ? [['Unsyn. a', 'Length of unpaired axis a (where the trace split)'], ['Unsyn. b', 'Length of unpaired axis b']] : []),
+        ['%', null], ['Segs', 'Number of segments; click it for a list of them to look at one by one'], ['Gaps (µm)', null], ['Ends', null], ['Status', null]];
       host.append(h('div', { class: 'tablewrap' }, h('table', { class: 'data' },
-        h('thead', null, h('tr', null, eyeHead, ['', '#', 'Length µm', '%', 'Segs', 'Gaps (µm)', 'Ends', 'Status'].map((c) => h('th', c === 'Segs' ? { title: 'Number of segments; click it for a list of them to look at one by one' } : null, c)))), tbody)));
+        h('thead', null, h('tr', null, eyeHead, heads.map(([c, tip]) => h('th', tip ? { title: tip } : null, c)))), tbody)));
+      // the chromosomes' axes followed through splits and joins: synapsed and unsynapsed length of each
+      if (anySplit) {
+        const hs = homologs(t), hb = h('tbody');
+        for (const x of hs) {
+          hb.append(h('tr', { title: x.self ? 'This axis is paired with itself somewhere: check the rails at its joins' : null },
+            h('td', null, h('span', { class: 'swatch', style: { background: chromColor(x.k), width: '14px' } })),
+            h('td', { style: { textAlign: 'left' } }, x.name), h('td', null, fmtNum(x.syn)), h('td', null, fmtNum(x.un)), h('td', null, fmtNum(x.total)),
+            h('td', { style: { textAlign: 'left' }, class: x.self ? 'bad' : null }, (x.partners.join(', ') || '–') + (x.self ? ' (itself!)' : ''))));
+        }
+        host.append(h('label', { class: 'sub', title: 'Each axis (homologous chromosome) followed along its trace: rail a of a synapsed stretch goes on as axis a where the trace splits, and an axis that ends on another trace goes on as the rail it joined. Named after the first trace it is in (3a = chromosome 3, axis a).' }, 'Axes (homologues), followed through splits'),
+          h('div', { class: 'tablewrap' }, h('table', { class: 'data' },
+            h('thead', null, h('tr', null, ['', 'Axis', 'Synapsed µm', 'Unsyn. µm', 'Total µm', 'Paired with'].map((c) => h('th', null, c)))), hb)));
+      }
       this.segInfo = h('p', { class: 'muted small seginfo' });
       host.append(this.segInfo);
       const nHid = t.hidden ? t.hidden.size : 0, solo = t.active > 0 ? t.active : 0;
       host.append(
         check('Show traces (key T)', t.visible, (v) => { t.visible = v; app.traceVisChanged(); }, 'Hide or show all trace lines at once, e.g. to look at the image underneath. The ticks in the table hide single chromosomes, or the unassigned pieces.'),
+        check('Draw chromosomes as ladders (two axes)', app.traceLadders !== false, (v) => { app.traceLadders = v; app.requestRender(); }, 'A chromosome\'s synapsed stretches are drawn as two rails with rungs (its two axes, the SC); where a trace splits, the unpaired axes are drawn as single thin lines. Untick for plain lines.'),
         h('div', { class: 'btns' },
           h('button', { disabled: (!nHid && t.visible) || null, title: 'Show every chromosome and the unassigned pieces', onclick: () => app.traceShowOnly(null) }, 'Show all'),
           h('button', { disabled: !solo || null, title: 'Hide everything except the active chromosome (pick it with its number key or by clicking its row)', onclick: () => app.traceShowOnly(solo) }, 'Show only ' + (solo ? 'chromosome ' + solo : 'the active chromosome')),
@@ -2089,6 +2875,22 @@
           traceOn = h('div', { class: 'row2' }, h('label', null, 'Trace on'), sel);
         }
       }
+      // the channel unpaired axes follow after a split (F): the axis marker, e.g. ASY1; remembered by channel name
+      let axesOn = null;
+      if (t.clickMode === 'trace') {
+        const N = app.dims ? app.dims[0] * app.dims[1] * app.dims[2] : 0, cur = app.traceAxisImage();
+        const chans = app.layers.filter((L) => L.kind === 'intensity' && L.data && L.data.length === N);
+        const sel = h('select', { title: 'The channel unpaired axes follow once a trace splits (F): pick the axis channel (ASY1, say). "Same as Trace on" follows the SC channel. The choice is remembered by channel name for the next file.',
+          onchange: (ev) => {
+            const L = ev.target.value === '' ? null : chans[+ev.target.value] || null;
+            t.axisOn = L;
+            try { if (L) localStorage.setItem('synaptoSnap.axisChannel', L.name); else localStorage.removeItem('synaptoSnap.axisChannel'); } catch (e) { /* storage off */ }
+            ev.target.blur(); this.refreshTrace(); app.requestRender();
+          } },
+        h('option', { value: '', selected: !cur || null }, 'Same as Trace on'),
+        chans.map((L, i) => h('option', { value: i, selected: L === cur || null }, L.name)));
+        axesOn = h('div', { class: 'row2' }, h('label', null, 'Axes on'), sel);
+      }
       // Trace: suggested ways on from the end of the trace being drawn (number keys take them)
       let suggestRow = null;
       if (t.clickMode === 'trace') {
@@ -2098,11 +2900,22 @@
         lens.map((v) => h('option', { value: v, selected: v === cur || (!lens.includes(cur) && v === 5) || null }, v ? 'up to ' + fmtNum(v) + ' µm' : 'Off')));
         suggestRow = h('div', { class: 'row2' }, h('label', null, 'Suggestions'), sel);
       }
+      // Erase: the eraser's size (radius in screen px; Shift+scroll over a view changes it too)
+      let eraseRow = null;
+      this.eraseSlider = null;
+      if (t.clickMode === 'erase') {
+        this.eraseSlider = sliderRow({ label: 'Eraser radius (px)', min: 2, max: 80, step: 1, value: app.traceEraseR(), hint: 'How far from the mouse the eraser reaches, in screen pixels (the dashed circle). Shift+scroll over a view changes it too. Zoom in to erase finely.', onInput: (v) => app.traceSetEraseR(v) });
+        eraseRow = this.eraseSlider.el;
+      }
       // finishing the trace in progress, so that the next click (or number) starts a new one
       this.traceDoneBtn = h('button', { class: 'wide', style: { display: 'none' }, title: 'Finish the trace in progress (Esc, Enter or a right-click do the same). Then the number keys pick a chromosome again and the next click starts a new trace.', onclick: () => app.traceFinish() }, '✓ Done with this trace (Esc)');
+      // splitting the trace in progress into its two axes, and switching between them (filled in by refreshTraceSelection)
+      this.traceSplitRow = h('div', { class: 'btns', style: { display: 'none' } });
+      // Select mode: what the selected segment is (synapsed, axis a / b) and which rail an axis joined
+      this.traceAxisRow = h('div', { class: 'btns', style: { display: 'none' } });
       host.append(h('h2', null, 'Assemble & correct'), editBtn,
-        h('label', { class: 'sub' }, 'Click action'), modeSeg, moreModes, ...(traceOn ? [traceOn] : []), ...(suggestRow ? [suggestRow] : []),
-        h('label', { class: 'sub' }, keyLabel), keys, this.traceSelInfo, this.traceDoneBtn, ...(shared ? [shared] : []),
+        h('label', { class: 'sub' }, 'Click action'), modeSeg, moreModes, ...(traceOn ? [traceOn] : []), ...(axesOn ? [axesOn] : []), ...(suggestRow ? [suggestRow] : []), ...(eraseRow ? [eraseRow] : []),
+        h('label', { class: 'sub' }, keyLabel), keys, this.traceSelInfo, this.traceSplitRow, this.traceAxisRow, this.traceDoneBtn, ...(shared ? [shared] : []),
         h('div', { class: 'btns' },
           h('button', { onclick: () => app.traceToggleBridge(), title: 'Turn the selected gap bridge on or off (key B)' }, 'Gap on/off'),
           h('button', { onclick: () => app.traceUndo(), title: 'Ctrl+Z' }, 'Undo'),
@@ -2119,7 +2932,8 @@
         check('Save as… includes unassigned pieces', !!this.sntUnassigned, (v) => { this.sntUnassigned = v; }, 'Also save the pieces not assigned to a chromosome, as paths named "Unassigned piece N". (Save to the file the trace came from always includes them, so nothing is dropped from it.)'),
         h('div', { class: 'btns' },
           h('button', { onclick: () => this.exportTraceLengths(), title: 'Chromosome lengths as a CSV table (asks for a name and folder)' }, 'Lengths CSV…'),
-          h('button', { onclick: () => this.exportTraceCoords(), title: 'Every trace point (µm) as a CSV table (asks for a name and folder)' }, 'Trace coordinates CSV…')),
+          h('button', { onclick: () => this.exportTraceCoords(), title: 'Every trace point (µm) as a CSV table (asks for a name and folder)' }, 'Trace coordinates CSV…'),
+          h('button', { onclick: () => this.exportAxisLengths(), title: 'Each axis (homologue) followed through splits and joins: synapsed, unsynapsed and total length, and what it pairs with (asks for a name and folder)' }, 'Axis lengths CSV…')),
         h('p', { class: 'muted small' }, `Tip: Trace follows the image between clicks; where chromosomes are crowded, click every 2–3 µm and at sharp turns (clicks further apart may cut across to a neighbouring track: Ctrl+Z and click a point in between). On a single slice a click snaps to the track within ±0.2 µm of the slice; on the max projection it takes the brightest depth. Edit mode from 3D shows an XY max projection; switch to Ortho or 3D to check crossings in depth. Unassign (0) takes segments off their chromosome but keeps them in the trace (muted); Erase removes them from the trace altogether.` +
           (t.mode === 'imported' || t.mode === 'manual' ? '' : ` Settings used: max bend ${Math.round(t.params.maxBend * 180 / Math.PI)}°, max gap ${fmtNum(t.params.maxGap)} µm, pieces under ${fmtNum(t.params.minLen)} µm ignored` +
             (t.deconv && t.deconv.sigma ? `; sharpened along Z first (axial σ ${fmtNum(t.deconv.sigma)} µm, ${t.deconv.how}).` : t.deconv && t.deconv.skipped ? `; Z sharpening skipped (${t.deconv.skipped}).` : '; no Z sharpening.'))));
@@ -2174,21 +2988,47 @@
       this.syncSegMenus();
       const s = t.sel;
       if (this.traceDoneBtn) this.traceDoneBtn.style.display = app.tool === 'trace' && t.clickMode === 'trace' && t.tip ? '' : 'none';
+      // Trace: split the trace in progress into its axes (F), pair them up again, switch axis (Tab)
+      const row = this.traceSplitRow, at = app.traceTipAt();
+      if (row) {
+        row.innerHTML = '';
+        row.style.display = at && at.k > 0 ? '' : 'none';
+        if (at && at.k > 0) {
+          row.append(h('button', { title: at.x ? 'Pair this axis up again with its partner: the trace goes on synapsed from where the two meet (key F; or click its partner\'s end)' : 'The two axes part here (asynapsis, a partner switch): from here clicks trace axis a, then Tab for axis b (key F)', onclick: () => app.traceSplit() }, at.x ? '⇉ Pair up again (F)' : '⑂ Split into axes (F)'));
+          if (at.x) row.append(h('button', { title: 'Go on with the other axis (key Tab)', onclick: () => app.traceSwitchAxis() }, '⇄ Axis ' + otherAx(at.x) + ' (Tab)'));
+        }
+      }
+      // Select: mark the selected segment synapsed or as an axis; swap the rail an axis joined
+      const ar = this.traceAxisRow, se = s && s.type === 'edge' && app.tool === 'trace' && t.clickMode === 'select' ? t.edges[s.id] : null;
+      if (ar) {
+        ar.innerHTML = '';
+        ar.style.display = se && kOf(t, s.id) > 0 ? '' : 'none';
+        if (se && kOf(t, s.id) > 0) {
+          const x = axOf(se), mk = (v, l, tip) => h('button', { class: x === v ? 'on' : null, title: tip, onclick: () => { app.traceSetAxis(s.id, v); } }, l);
+          ar.append(mk(null, 'Synapsed', 'This segment is synapsed (both axes, the SC)'), mk('a', 'Axis a', 'This segment is unpaired axis a of its chromosome'), mk('b', 'Axis b', 'This segment is unpaired axis b of its chromosome'));
+          // the join at the end of this axis, if it ends on another trace's synapsed end
+          const k = kOf(t, s.id), j = x ? [s.id, ...walkAxis(t, k, se.a, x).edges, ...walkAxis(t, k, se.b, x).edges].find((i) => t.edges[i].to) : undefined;
+          if (j != null) ar.append(h('button', { title: 'This axis ends on another trace and goes on as one of its rails (for following each homologue): swap to the other rail', onclick: () => app.traceSwapRail(j) }, 'Swap rails (now ' + t.edges[j].to.r + ')'));
+        }
+      }
       if (app.tool !== 'trace') { this.traceSelInfo.textContent = ''; return; }
       if (t.clickMode === 'trace') {
         const tp = t.tip, name = (k) => (k ? 'chromosome ' + k : 'unassigned');
-        if (!tp) this.traceSelInfo.textContent = `Click along a chromosome to trace it (${name(Math.max(0, t.active))}); each click adds a stretch that follows the image (${(app.traceImage() || { name: '?' }).name}, see Trace on), also over existing traces. To extend or join a trace, click near one of its ends (the dots; Shift+click selects it anywhere along it), then a point to extend it, or another trace's end to join the two.` +
+        if (!tp) this.traceSelInfo.textContent = `Click along a chromosome to trace it (${name(Math.max(0, t.active))}); each click adds a stretch that follows the image (${(app.traceImage() || { name: '?' }).name}, see Trace on), also over existing traces. To extend or join a trace, click near one of its ends (the dots; Shift+click selects it anywhere along it), then a point to extend it, or another trace's end to join the two. A click on a junction (the bar across a ladder's end: a split, or where an axis joined a ladder) starts the strand it still lacks.` +
           (isProjected(app, 'xy') && app.view === 'xy' ? ' On the max projection the depth of each click is chosen by where the track continues; on a single slice clicks are a little more accurate (untick Max projection).' : '');
         else if (tp.kind === 'point') this.traceSelInfo.textContent = 'Start point set. Click the next point along the chromosome, or a trace to join it (Esc cancels).';
         else if (tp.kind === 'trace') this.traceSelInfo.textContent = `Trace selected (${name(tp.k)}, ends marked white). Click a point to extend it from its nearest end, or near another trace's end (Shift+click: anywhere on it) to join it on at the closest ends; it stays selected, so you can keep going. Esc, Enter or a right-click lets go.`;
-        else {
+        else if (tp.ax) {
+          const ai = app.traceAxisImage();
+          this.traceSelInfo.textContent = `Tracing unpaired axis ${tp.ax} of ${name(tp.k)}, on ${ai ? ai.name : (app.traceImage() || { name: '?' }).name + ' (pick the axis channel, e.g. ASY1, under Axes on)'}: click the next point. Tab: axis ${otherAx(tp.ax)}. F, or a click on its partner's end (white dot): the two pair up again there. A click near another trace's end: this axis joins it there (a partner switch). Esc finishes (the axis stays unpaired to its end).`;
+        } else {
           const len = tp.own.reduce((s2, i) => s2 + (t.edges[i] ? t.edges[i].length : 0), 0);
-          this.traceSelInfo.textContent = `Tracing (${name(tp.k)}, ${fmtNum(len)} µm so far): click the next point, or another trace to join it. Esc, Enter, a right-click or a click on the last point finishes; Ctrl+Z takes back the last stretch.`;
+          this.traceSelInfo.textContent = `Tracing (${name(tp.k)}, ${fmtNum(len)} µm so far): click the next point, or another trace to join it. ${tp.k > 0 ? 'F splits it into its two axes here (asynapsis, a partner switch). ' : ''}Esc, Enter, a right-click or a click on the last point finishes; Ctrl+Z takes back the last stretch.`;
         }
         if (tp) this.traceSelInfo.textContent += ' ' + app.traceSuggestInfo();
         return;
       }
-      if (t.clickMode === 'erase') { this.traceSelInfo.textContent = 'Drag over a trace to erase that part (a trace erased in the middle becomes two); click a trace to erase all of it. The brush is 10 screen pixels wide each side: zoom in to erase finely. On a single slice only traces near the slice are erased. Shift+drag pans; Ctrl+Z restores.'; return; }
+      if (t.clickMode === 'erase') { this.traceSelInfo.textContent = `Drag over a trace to erase that part (a trace erased in the middle becomes two); click a trace to erase all of it. The eraser reaches ${app.traceEraseR()} screen pixels from the mouse (the dashed circle; Eraser radius above, or Shift+scroll). On a single slice only traces near the slice are erased. Shift+drag pans; Ctrl+Z restores.`; return; }
       if (t.active === DEL && t.clickMode !== 'select' && t.clickMode !== 'link' && !s) {
         this.traceSelInfo.textContent = t.clickMode === 'paint' ? 'Delete: click a track to remove the whole piece from the trace (Alt+click = one segment), or click a gap/link to remove it. Ctrl+Z restores.'
           : t.clickMode === 'route' ? (t.anchor != null ? 'Delete: now click the other end of the stretch to remove.' : 'Delete: click the start, then the end of a stretch to remove it from the trace.')
@@ -2203,7 +3043,7 @@
       if (!s) { this.traceSelInfo.textContent = t.clickMode === 'select' ? 'Click a coloured segment or a dashed gap; then 1–9 assigns, 0 unassigns, Delete removes it.' : `Clicks go to ${t.active ? 'chromosome ' + t.active : 'Unassign (segments stay, muted)'}.`; return; }
       if (s.type === 'edge') {
         const e = t.edges[s.id], k = t.edgeChrom[s.id], k2 = t.edgeChrom2[s.id];
-        this.traceSelInfo.textContent = `Segment ${s.id + 1}: ${fmtNum(e.length)} µm → ${k ? 'chromosome ' + k : 'unassigned'}${k2 ? ' + shared with ' + k2 : ''}.` + (t.clickMode === 'select' ? ' Press 1–9 to reassign, 0 to unassign, Delete to remove it from the trace.' : ' To change it with the number keys, switch Click action to Select.');
+        this.traceSelInfo.textContent = `Segment ${s.id + 1}: ${fmtNum(e.length)} µm → ${k ? 'chromosome ' + k : 'unassigned'}${k2 ? ' + shared with ' + k2 : ''}${axOf(e) ? ', unpaired axis ' + e.ax : ''}.` + (t.clickMode === 'select' ? ' Press 1–9 to reassign, 0 to unassign, Delete to remove it from the trace.' : ' To change it with the number keys, switch Click action to Select.');
       } else {
         const b = t.bridges[s.id];
         this.traceSelInfo.textContent = `${b.user ? 'Hand-drawn link' : 'Gap bridge'}: ${fmtNum(b.length)} µm, ${b.on === false ? 'OFF' : 'on'}${b.forced ? ' (long/sharp)' : b.linked ? ' (longer gap, linked along a faint ridge)' : b.bright ? ' (linked: the image stays bright across the gap)' : ''}. Press B to toggle${t.clickMode === 'select' ? ', Delete to remove it' : ''}.`;
@@ -2256,16 +3096,26 @@
       const app = this.app, t = app.trace;
       if (!t) return;
       const rows = app.traceSummary().rows.filter((r) => r.nSeg);
-      const cols = [['id', 'chromosome'], ['length', 'length_um'], [(r) => r.rel * 100, 'percent_of_total'], ['nSeg', 'segments'], ['nGap', 'gaps_bridged'], ['gapLen', 'gap_length_um'], ['nEnds', 'ends'], ['status', 'status'], ['meanI', 'mean_intensity'],
+      // length_um is the synapsed part (the SC); where a trace splits, its unpaired axes are in their own columns
+      const cols = [['id', 'chromosome'], ['length', 'length_um'], ['unA', 'unsynapsed_axis_a_um'], ['unB', 'unsynapsed_axis_b_um'], [(r) => r.rel * 100, 'percent_of_total'], ['nSeg', 'segments'], ['nGap', 'gaps_bridged'], ['gapLen', 'gap_length_um'], ['nEnds', 'ends'], ['status', 'status'], ['meanI', 'mean_intensity'],
         [(r) => (r.ends[0] != null && t.nodes[r.ends[0]] ? t.nodes[r.ends[0]].map((v) => v.toFixed(3)).join(' ') : ''), 'end1_xyz_um'], [(r) => (r.ends[1] != null && t.nodes[r.ends[1]] ? t.nodes[r.ends[1]].map((v) => v.toFixed(3)).join(' ') : ''), 'end2_xyz_um']];
       this.saveCSV(toCSV(rows, cols), (app.vol ? app.vol.name : 'volume') + '_chromosome_lengths.csv');
+    },
+    /** Each axis (homologue) followed through splits and joins: synapsed, unsynapsed and total length, and its partners. */
+    exportAxisLengths() {
+      const app = this.app, t = app.trace;
+      if (!t) return;
+      const rows = homologs(t);
+      if (!rows.length) return app.toast('No chromosomes assigned yet');
+      const cols = [['name', 'axis'], [(r) => r.traces.join(' '), 'traces'], ['syn', 'synapsed_um'], ['un', 'unsynapsed_um'], ['total', 'total_um'], [(r) => r.partners.join(' '), 'paired_with']];
+      this.saveCSV(toCSV(rows, cols), (app.vol ? app.vol.name : 'volume') + '_axis_lengths.csv');
     },
     exportTraceCoords() {
       const app = this.app, t = app.trace;
       if (!t) return;
       const rows = [];
-      t.edges.forEach((e, i) => e.pts.forEach((p, j) => rows.push({ k: t.edgeChrom[i], k2: t.edgeChrom2[i], seg: i + 1, j, x: p[0], y: p[1], z: p[2] })));
-      this.saveCSV(toCSV(rows, [['k', 'chromosome'], ['k2', 'shared_with'], ['seg', 'segment'], ['j', 'point'], ['x', 'x_um'], ['y', 'y_um'], ['z', 'z_um']]), (app.vol ? app.vol.name : 'volume') + '_traces.csv');
+      t.edges.forEach((e, i) => e.pts.forEach((p, j) => rows.push({ k: t.edgeChrom[i], k2: t.edgeChrom2[i], ax: axOf(e) || '', seg: i + 1, j, x: p[0], y: p[1], z: p[2] })));
+      this.saveCSV(toCSV(rows, [['k', 'chromosome'], ['k2', 'shared_with'], ['ax', 'unpaired_axis'], ['seg', 'segment'], ['j', 'point'], ['x', 'x_um'], ['y', 'y_um'], ['z', 'z_um']]), (app.vol ? app.vol.name : 'volume') + '_traces.csv');
     },
   });
 })();

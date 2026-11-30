@@ -161,6 +161,36 @@
         joinTo.set(p.ix + ':' + end, { P, i });
       }
     }
+    // Unpaired axes ("Chromosome 3 axis a", as SynaptoSnap saves them). SNT stores only where an axis branches off;
+    // its other end lies exactly on the end of the path it continues into: the synapsed part where the two axes pair
+    // up again, or the trace named after "->" (a partner switch, "-> Chromosome 5 rail b"). Join them there again.
+    const AX = /\baxis\s*([ab])\b/i, TO = /->\s*(?:chr|chrom|chromosome|biv|bivalent|sc)\s*[#_.:-]?\s*(\d+)\s*(rail|axis)\s*([ab])\b/i;
+    for (const p of use) {
+      const head = (p.name || '').split('->')[0], m = AX.exec(head), j = TO.exec(p.name || '');
+      p.ax = m && chromOf.get(p) > 0 ? m[1].toLowerCase() : null;
+      p.toRail = p.ax && j && j[2].toLowerCase() === 'rail' ? j[3].toLowerCase() : null;
+    }
+    const same = (a, b) => Math.abs(a[0] - b[0]) < 1e-3 && Math.abs(a[1] - b[1]) < 1e-3 && Math.abs(a[2] - b[2]) < 1e-3;
+    for (const p of use) {
+      if (!p.ax) continue;
+      for (const end of [0, p.pts.length - 1]) {
+        if (joinTo.has(p.ix + ':' + end)) continue; // where it branches off
+        const q = p.w[end];
+        let hit = null;
+        for (const P of use) {
+          // another axis only if listed earlier, so two axis ends never wait on each other
+          if (P === p || (P.ax && P.ix > p.ix)) continue;
+          const last = P.pts.length - 1, i = same(P.w[0], q) ? 0 : same(P.w[last], q) ? last : P.w.findIndex((w) => same(w, q));
+          if (i < 0) continue;
+          const score = (i === 0 || i === last ? 2 : 0) + (chromOf.get(P) === chromOf.get(p) || nameChrom((p.name || '').split('->')[1] || '') === chromOf.get(P) ? 1 : 0);
+          if (!hit || score > hit.score) hit = { P, i, score };
+        }
+        if (!hit) continue;
+        splits.get(hit.P).add(hit.i);
+        joinTo.set(p.ix + ':' + end, { P: hit.P, i: hit.i });
+        p.joined = (p.joined || new Set()).add(end);
+      }
+    }
     const nodeId = new Map(), nodes = {};
     const nodeOf = (p, i) => {
       let P = p, k = i;
@@ -179,7 +209,15 @@
         // a branch that starts or ends a little away from its parent: draw the connection
         if (dist(nodes[na], pts[0]) > tol) pts = [nodes[na], ...pts];
         if (dist(nodes[nb], pts[pts.length - 1]) > tol) pts = [...pts, nodes[nb]];
-        edges.push({ a: na, b: nb, length: polyLen(pts), pts, vox: null, isum: 0, icnt: 0 });
+        const e = { a: na, b: nb, length: polyLen(pts), pts, vox: null, isum: 0, icnt: 0 };
+        if (p.ax) {
+          e.ax = p.ax;
+          // the rail of another chromosome's synapsed end this axis goes on as
+          const last = p.pts.length - 1;
+          if (p.toRail && p.joined && p.joined.has(last) && ib === last) e.to = { n: nb, r: p.toRail };
+          else if (p.toRail && p.joined && p.joined.has(0) && !p.joined.has(last) && ia === 0) e.to = { n: na, r: p.toRail };
+        }
+        edges.push(e);
         edgeChrom.push(chromOf.get(p));
         edgeChain.push(treeIx.get(rootOf(p)));
       }
@@ -325,9 +363,19 @@
     return out;
   }
 
+  /**
+   * The .traces XML of the trace. Each chromosome's synapsed part (the SC) is one path, "Chromosome N" (more if it is
+   * in pieces: "Chromosome N (part 2)"…), exactly as before splits existed. Where a trace splits into its two unpaired
+   * axes, each axis is a further path, "Chromosome N axis a" / "… axis b", stored as an SNT branch of the synapsed
+   * path it splits off (startson / startsindex), so SNT shows each chromosome as one tree. SNT keeps a single parent
+   * per path, so where an axis pairs up again, or ends on another chromosome's trace (a partner switch), that end
+   * is only placed exactly on the other path's end, and a partner switch is named after it: "Chromosome 3 axis a ->
+   * Chromosome 5 rail b". Reading the file back (toTrace) joins them again from that.
+   */
   function write(app, o = {}) {
     const t = app.trace, E = t.edges, sp = app.spacing, dims = app.dims;
     const has = (i, k) => t.edgeChrom[i] === k || t.edgeChrom2[i] === k;
+    const axOf = (e) => (e && (e.ax === 'a' || e.ax === 'b') ? e.ax : null);
     let K = 0;
     for (let i = 0; i < E.length; i++) K = Math.max(K, t.edgeChrom[i], t.edgeChrom2[i]);
     const groups = [];
@@ -341,25 +389,79 @@
     };
     for (let k = 1; k <= K; k++) {
       const es = E.map((_, i) => i).filter((i) => has(i, k));
-      if (es.length) groups.push({ name: 'Chromosome ' + k, color: chromHex(k), items: itemsOf(es, (i) => has(i, k)) });
+      if (!es.length) continue;
+      const kind = (x) => (i) => has(i, k) && axOf(E[i]) === x;
+      const axes = [];
+      for (const x of ['a', 'b']) { const ax = es.filter(kind(x)); if (ax.length) axes.push({ x, items: itemsOf(ax, kind(x)) }); }
+      groups.push({ k, name: 'Chromosome ' + k, color: chromHex(k), items: itemsOf(es.filter(kind(null)), kind(null)), axes });
     }
     if (o.unassigned) {
       const byChain = new Map();
       E.forEach((_, i) => { if (!t.edgeChrom[i] && !t.edgeChrom2[i]) { const c = t.edgeChain ? t.edgeChain[i] : i; if (!byChain.has(c)) byChain.set(c, []); byChain.get(c).push(i); } });
       let n = 0;
-      for (const es of byChain.values()) { const s = new Set(es); groups.push({ name: 'Unassigned piece ' + ++n, color: '#9aa0a6', items: itemsOf(es, (i) => s.has(i)) }); }
+      for (const es of byChain.values()) { const s = new Set(es); groups.push({ name: 'Unassigned piece ' + ++n, color: '#9aa0a6', items: itemsOf(es, (i) => s.has(i)), axes: [] }); }
     }
-    const lines = [];
+    // where an axis ends on another chromosome's trace: "Chromosome 5 rail b" (its synapsed end) or "Chromosome 5 axis a"
+    const key = (p) => p.map((v) => v.toFixed(4)).join(',');
+    const farJoin = new Map();
+    E.forEach((e, i) => {
+      const x = axOf(e), k = t.edgeChrom[i];
+      if (!x || !(k > 0)) return;
+      for (const n of [e.a, e.b]) {
+        if (!t.nodes[n]) continue;
+        // only where this axis ends on another trace (not where it leaves its own split: a synapsed part of it is there)
+        let ownSC = 0;
+        E.forEach((f, j) => { if ((f.a === n || f.b === n) && has(j, k) && !axOf(f)) ownSC++; });
+        if (ownSC) continue;
+        // other chromosomes' segments at that node: a synapsed end (or a split of it) means a rail, a lone axis end that axis
+        const at = new Map();
+        E.forEach((f, j) => {
+          const L = t.edgeChrom[j];
+          if (j === i || !(L > 0) || L === k || (f.a !== n && f.b !== n)) return;
+          if (!at.has(L)) at.set(L, { s: 0, a: 0, b: 0 });
+          at.get(L)[axOf(f) || 's']++;
+        });
+        for (const [L, c] of at) {
+          const label = c.s ? `Chromosome ${L} rail ${e.to && e.to.n === n ? e.to.r : c.a && !c.b ? 'b' : 'a'}` : `Chromosome ${L} axis ${c.a ? 'a' : 'b'}`;
+          if (!farJoin.has(k + x + '|' + key(t.nodes[n]))) farJoin.set(k + x + '|' + key(t.nodes[n]), label);
+        }
+      }
+    });
+    const lines = [], scPaths = [];
     let id = 1; // SNT numbers paths from 1
+    const emit = (name, color, pts, rel) => {
+      // attributes as SNT itself writes them: SNT reads spines with Integer.parseInt (spines="false" made
+      // SNT 5 refuse the file: "NumberFormatException: For input string: "false""), colours as #rrggbbaa
+      lines.push(`  <path id="${id}" swctype="0" color="${color}ff" channel="1" frame="1" spines="0" ${rel} usefitted="false" name="${esc(name)}" reallength="${fmt(polyLen(pts))}">`);
+      for (const p of pts) lines.push(`    <point x="${Math.round(p[0] / sp[0])}" y="${Math.round(p[1] / sp[1])}" z="${Math.round(p[2] / sp[2])}" xd="${fmt(p[0])}" yd="${fmt(p[1])}" zd="${fmt(p[2])}"/>`);
+      lines.push('  </path>');
+      return id++;
+    };
     for (const g of groups) {
       trails(g.items).forEach((pts, j) => {
-        const name = j ? `${g.name} (part ${j + 1})` : g.name;
-        // attributes as SNT itself writes them: SNT reads spines with Integer.parseInt (spines="false" made
-        // SNT 5 refuse the file: "NumberFormatException: For input string: "false""), colours as #rrggbbaa
-        lines.push(`  <path id="${id++}" swctype="0" color="${g.color}ff" channel="1" frame="1" spines="0" primary="true" usefitted="false" name="${esc(name)}" reallength="${fmt(polyLen(pts))}">`);
-        for (const p of pts) lines.push(`    <point x="${Math.round(p[0] / sp[0])}" y="${Math.round(p[1] / sp[1])}" z="${Math.round(p[2] / sp[2])}" xd="${fmt(p[0])}" yd="${fmt(p[1])}" zd="${fmt(p[2])}"/>`);
-        lines.push('  </path>');
+        const pid = emit(j ? `${g.name} (part ${j + 1})` : g.name, g.color, pts, 'primary="true"');
+        if (g.k) scPaths.push({ id: pid, k: g.k, pts });
       });
+    }
+    // the unpaired axes, each a branch of the synapsed path it splits off
+    const onSC = (k, p) => {
+      for (const s of scPaths) if (s.k === k) for (let i = 0; i < s.pts.length; i++) if (Math.abs(s.pts[i][0] - p[0]) < 1e-4 && Math.abs(s.pts[i][1] - p[1]) < 1e-4 && Math.abs(s.pts[i][2] - p[2]) < 1e-4) return { id: s.id, i };
+      return null;
+    };
+    for (const g of groups) {
+      for (const A of g.axes) {
+        const tr = trails(A.items);
+        tr.forEach((pts0, j) => {
+          let pts = pts0, on = onSC(g.k, pts[0]);
+          const onEnd = onSC(g.k, pts[pts.length - 1]);
+          // start where it splits off (the first synapsed part, if it pairs up again with a later one)
+          if (onEnd && (!on || onEnd.id < on.id)) { pts = pts.slice().reverse(); on = onEnd; }
+          let far = farJoin.get(g.k + A.x + '|' + key(pts[pts.length - 1]));
+          if (!far && !on && farJoin.get(g.k + A.x + '|' + key(pts[0]))) { pts = pts.slice().reverse(); far = farJoin.get(g.k + A.x + '|' + key(pts[pts.length - 1])); }
+          const name = `${g.name} axis ${A.x}` + (tr.length > 1 ? ` (part ${j + 1})` : '') + (far ? ' -> ' + far : '');
+          emit(name, g.color, pts, on ? `startson="${on.id}" startsindex="${on.i}"` : 'primary="true"');
+        });
+      }
     }
     const xml = `<?xml version="1.0" encoding="UTF-8"?>\n${DTD}\n<tracings>\n  <samplespacing x="${fmt(sp[0])}" y="${fmt(sp[1])}" z="${fmt(sp[2])}" units="µm"/>\n  <imagesize width="${dims[0]}" height="${dims[1]}" depth="${dims[2]}"/>\n${lines.join('\n')}\n</tracings>\n`;
     return { xml, nPaths: id - 1, nGroups: groups.length };
@@ -401,6 +503,7 @@
         file: { handle, name: file.name, gzip: info.gzip, fromImport: true }, edits: 0, savedEdits: 0,
       };
       this.selectedLabel = 0;
+      this.traceLabelsInit();   // the labels were just filled from these paths: edits refresh only what they change
       this.traceSummary();
       this.layersChanged();
       this.ui.showTab('analyze');
@@ -425,7 +528,7 @@
       const f = t.file;
       if (!f || !f.handle) return this.saveTracesAs({ unassigned: true });
       if (f.fromImport && !f.confirmed && !(await this.ui.confirmDialog('Replace ' + f.name + '?',
-        `Save writes the traces as they are now in SynaptoSnap into ${f.name}: one path per chromosome ("Chromosome N") and the unassigned pieces ("Unassigned piece N").\n\nOther things SNT may have stored in that file (its own path names, tags, fitted paths) are not kept. To keep the original as it is, cancel and use Save as… instead.`, 'Replace'))) return;
+        `Save writes the traces as they are now in SynaptoSnap into ${f.name}: one path per chromosome ("Chromosome N"), its unpaired axes where it splits as branches of it ("Chromosome N axis a"), and the unassigned pieces ("Unassigned piece N").\n\nOther things SNT may have stored in that file (its own path names, tags, fitted paths) are not kept. To keep the original as it is, cancel and use Save as… instead.`, 'Replace'))) return;
       try {
         // asked on the click (the browser shows "Save changes to …?" once per file)
         if ((await f.handle.queryPermission({ mode: 'readwrite' })) !== 'granted' && (await f.handle.requestPermission({ mode: 'readwrite' })) !== 'granted') {

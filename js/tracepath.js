@@ -14,10 +14,15 @@
     let ks = 0;
     for (let i = -r; i <= r; i++) { const v = Math.exp(-(i * i) / (2 * s * s)); k.push(v); ks += v; }
     for (let i = 0; i < k.length; i++) k[i] /= ks;
-    let mx = 0;
-    for (let i = 0; i < I.length; i += 7) if (I[i] > mx) mx = I[i];
+    // the brightest value: the channel's range where it is known (a pass over a 3 GB stack is slow)
+    let mx = img.range && isFinite(img.range[1]) ? img.range[1] : 0;
+    if (!mx) for (let i = 0; i < I.length; i += 7) if (I[i] > mx) mx = I[i];
     const bg = 0.01 * mx + 1e-6;
-    const J = new Float32Array(P * D), done = new Uint8Array(P);
+    // Sharpened columns are kept only for the columns searched, in blocks of 65536 columns (slot[c]: 1 + where column c
+    // is): a whole-volume Float32Array was 1.6 GB per channel on a 2560 × 2560 × 61 stack (allocated at the first
+    // click, and once more for the axis channel).
+    const slot = new Int32Array(P), blocks = [];
+    let used = 0;
     const d = new Float64Array(D), est = new Float64Array(D), b = new Float64Array(D), q = new Float64Array(D);
     const blur = (src, dst) => {
       for (let z = 0; z < D; z++) {
@@ -35,11 +40,19 @@
         blur(q, b);
         for (let z = 0; z < D; z++) est[z] *= b[z];
       }
-      for (let z = 0; z < D; z++) J[z * P + c] = Math.max(0, est[z] - bg);
-      done[c] = 1;
+      const s = used++, bi = s >> 16, o = (s & 0xffff) * D;
+      if (!blocks[bi]) blocks[bi] = new Float32Array(65536 * D);
+      const J = blocks[bi];
+      for (let z = 0; z < D; z++) J[o + z] = Math.max(0, est[z] - bg);
+      slot[c] = s + 1;
     };
-    C.J = J; C.done = done; C.col = col;
-    C.at = (qq) => { const c = qq % P; if (!done[c]) col(c); return J[qq]; };
+    C.col = col;
+    C.at = (qq) => {
+      const c = qq % P;
+      if (!slot[c]) col(c);
+      const s = slot[c] - 1;
+      return blocks[s >> 16][(s & 0xffff) * D + ((qq / P) | 0)];
+    };
     return C;
   }
 
