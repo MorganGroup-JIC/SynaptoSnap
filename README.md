@@ -94,7 +94,7 @@ Pick the chromosome you are working on with the number buttons or keys `1`–`9`
 | Click action | What it does |
 |---|---|
 | **Trace** (default) | Click points along a chromosome; the stretch between clicks follows the image. See below. |
-| **Erase** | Drag to erase the part of a trace under the brush, or click to erase a whole trace. The `Delete` key picks Erase. |
+| **Erase** | Drag to erase the part of a trace under the brush, or click to erase a whole trace. A dashed circle shows the brush. Set its size with *Eraser radius* or `Shift`+scroll; it is remembered. The `Delete` key picks Erase. |
 | **Paint** | Gives a whole automatic piece to the current chromosome (`Alt`+click: one segment only). |
 | **Select** | Selects a segment or gap: `1`–`9` assigns it, `0` unassigns it, `Delete` removes it, `B` turns a gap link on or off. |
 | **Route** (More tools) | Click along a chromosome every few µm; the straightest path through crossings between clicks is assigned. |
@@ -121,6 +121,22 @@ Pick the chromosome you are working on with the number buttons or keys `1`–`9`
 - If you haven't run the automatic trace, one is made in the background (about 10 s); the hint at the bottom of the view says *suggestions: preparing* until then.
 - While a trace is in progress, the number keys only take suggestions. Finish the trace before picking another chromosome. The line at the bottom of the XY view always says what the keys do.
 
+**Asynapsis and partner switches (splitting a trace).** A chromosome's trace is a synaptonemal complex: two homologous axes running together, drawn as a ladder (two rails with rungs). Where the axes part, split the trace:
+
+- **Split:** trace up to where the axes part and press `F` (or **⑂ Split into axes**). Clicks now trace *axis a* as a single thin line; `Tab` switches to *axis b*. Unpaired axes follow the channel chosen under **Axes on** (the axis marker, e.g. ASY1). SynaptoSnap remembers it by channel name for the next file. Suggestions are off along axes.
+- **Junctions are points you can click, like ends.** A junction is a split, a place where the axes pair up again, or a rejoin point where an axis joined another ladder's end. Each is marked by a bar closing the ladder. The axes leave from its two corners, one from each rail, and ease onto their own course. (With ladders off it is a ring.)
+  - If a strand is still missing there, clicking the junction starts tracing it. That covers the other axis of a split (after `Esc`, or after its partner joined another trace), and the other rail of a ladder that an axis joined.
+  - Once both rails go on as axes, the junction is complete; go on from an axis's end instead.
+- **Pair up again (a bubble):** trace both axes to where they meet, then press `F` (or click the partner axis's end, the white dot). The trace goes on synapsed from there.
+  - If the part after the bubble is already traced, take each axis to its end: click that ladder end while tracing the axis, or press `F` once the partner is there. The order doesn't matter.
+  - While tracing an axis, a click on any ladder end with a rail free connects the axis there. That covers your own chromosome's ladder and another chromosome's (a partner switch). It wins over the axis's own last point when the ladder end is nearer the click.
+  - After one axis connects, the tool goes straight on with its partner from the split, if that isn't traced yet.
+- **Partner switch:** while tracing an axis, click near the end of another chromosome's trace. The axis ends there and goes on as one of that trace's rails. Each keeps its own number. This works the other way round too: start a new trace on a loose axis end. If the axis should be the other rail, select it (Select) and press **Swap rails**.
+- An axis can only join a trace at one of its ends, not in the middle. It can also join another chromosome's split that still has an axis to trace: it then becomes that axis.
+- An axis can also just stop (`Esc`): the stretch stays unpaired to its end.
+- In Select mode, **Synapsed / Axis a / Axis b** change what a selected segment is.
+- **Lengths:** the table gives each chromosome's synapsed length and its unpaired axis a and b. The **Axes** table below it follows each homologue through splits and joins (3a = chromosome 3, axis a). It shows the synapsed, unsynapsed and total length of each, and what it pairs with. **Axis lengths CSV…** saves that table. The status says *one axis not traced* where a split has only one axis so far.
+
 **Unassign or delete?**
 
 - **Unassign** (`0`): takes a segment off its chromosome but keeps it in the trace, muted, so you can use it later. Use it for real SC you haven't sorted out yet.
@@ -137,7 +153,12 @@ Pick the chromosome you are working on with the number buttons or keys `1`–`9`
 
 ### Saving traces
 
-Traces are saved as SNT `.traces` files, which open in Fiji: start SNT on the same `.czi` and use *File › Load Tracings*. Each chromosome is one path, named `Chromosome N`.
+Traces are saved as SNT `.traces` files, which open in Fiji: start SNT on the same `.czi` and use *File › Load Tracings*. Each chromosome's synapsed part is one path, named `Chromosome N`, as before.
+
+- **Split traces:** each unpaired axis is a further path, `Chromosome N axis a` / `axis b`, stored in SNT as a branch of the synapsed path it splits off. In SNT each chromosome is therefore one tree.
+- Filter on `axis` in the path names to separate unsynapsed from synapsed lengths.
+- If the axes pair up again, the synapsed part after that is `Chromosome N (part 2)`.
+- SNT allows only one parent per path, so an axis's far end is stored by position only: exactly on the end of the path it continues into. A partner switch is also written into the name, e.g. `Chromosome 3 axis a -> Chromosome 5 rail b`. Opening the file here joins them up again.
 
 - **Save as…** creates a new file. In Chrome and Edge you choose its name and folder; afterwards **Save** keeps writing to that file. Tick *Save as… includes unassigned pieces* to save the pieces without a chromosome too.
 - **Save** writes your changes back into the file the trace came from. This works for a `.traces` file you opened in Chrome or Edge, with **Open**, **Import .traces (SNT)…**, or by dropping it on the window. Save always includes the unassigned pieces, so nothing still in the trace is dropped from the file.
@@ -146,7 +167,7 @@ Traces are saved as SNT `.traces` files, which open in Fiji: start SNT on the sa
 - **Keys:** `Ctrl+S` saves (as the Save button) and `Ctrl+Shift+S` is Save as…; on a Mac, `Cmd+S` and `Cmd+Shift+S`. Without a trace, `Ctrl+S` opens the Export tab.
 - The line above the buttons names the file the trace is saved to and shows **● unsaved changes** when there are edits since the last save. Closing the window with unsaved changes asks first.
 - **Safari and Firefox** don't let web pages write to files. There, Save and Save as… ask for a file name, and the file goes to your downloads.
-- **CSV:** **Lengths CSV…** and **Trace coordinates CSV…** (µm) also ask where to save, in the same way.
+- **CSV:** **Lengths CSV…**, **Trace coordinates CSV…** (µm) and **Axis lengths CSV…** also ask where to save, in the same way. In Lengths CSV, `length_um` is the synapsed length; split traces add `unsynapsed_axis_a_um` and `unsynapsed_axis_b_um`.
 - **Labels:** the *Chromosomes* labels layer can be exported as a channel of a new `.czi` (Export tab).
 - **Opening SNT traces:** path names such as `Chr 2`, `Chromosome 2` or `SC2` set the chromosome number. The file must come from the same image (same crop); a warning says if the sizes differ.
 - `.traces` files exported before 2026-11-25 don't open in SNT 5. Open them here and save them again.

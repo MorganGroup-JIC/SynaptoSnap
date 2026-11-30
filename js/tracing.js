@@ -968,9 +968,14 @@ function TracingFactory(Proc) {
     return out;
   }
 
-  /** Per-chromosome statistics from the (possibly hand-edited) assignment. */
+  /**
+   * Per-chromosome statistics from the (possibly hand-edited) assignment. A chromosome's trace may split into its two
+   * unpaired axes (segments with e.ax 'a' / 'b'): length is then the synapsed part only (the SC), unA / unB the
+   * unpaired axes; without splits length is the whole trace, as before.
+   */
   function summarize(tr) {
     const E = tr.edges, ec = tr.edgeChrom, ec2 = tr.edgeChrom2;
+    const axOf = (e) => (e && (e.ax === 'a' || e.ax === 'b') ? e.ax : null);
     let K = tr.n || 0;
     for (let i = 0; i < E.length; i++) K = Math.max(K, ec[i], ec2[i]);
     const has = (i, k) => ec[i] === k || ec2[i] === k;
@@ -982,26 +987,41 @@ function TracingFactory(Proc) {
       const touch = new Set();
       for (const i of es) { touch.add(E[i].a); touch.add(E[i].b); }
       const brs = tr.bridges.filter((b) => b.on !== false && (b.user ? touch.has(b.a) && touch.has(b.b) : has(b.ea, k) && has(b.eb, k)));
-      const deg = new Map(), parent = new Map();
+      const deg = new Map(), parent = new Map(), kinds = new Map(); // kinds: node -> segments there by kind (s = synapsed, a, b)
       const find = (a) => { while (parent.get(a) !== a) { parent.set(a, parent.get(parent.get(a))); a = parent.get(a); } return a; };
       const addNode = (a) => { if (!parent.has(a)) parent.set(a, a); };
       const join = (a, b) => { addNode(a); addNode(b); const ra = find(a), rb = find(b); if (ra !== rb) parent.set(ra, rb); };
       const bump = (a) => deg.set(a, (deg.get(a) || 0) + 1);
-      let length = 0, isum = 0, icnt = 0;
-      for (const i of es) { const e = E[i]; length += e.length; bump(e.a); bump(e.b); join(e.a, e.b); isum += e.isum || 0; icnt += e.icnt || 0; }
+      const kind = (a, x) => { if (!kinds.has(a)) kinds.set(a, { s: 0, a: 0, b: 0 }); kinds.get(a)[x || 's']++; };
+      let syn = 0, unA = 0, unB = 0, isum = 0, icnt = 0;
+      const addLen = (x, l) => { if (x === 'a') unA += l; else if (x === 'b') unB += l; else syn += l; };
+      for (const i of es) { const e = E[i], x = axOf(e); addLen(x, e.length); bump(e.a); bump(e.b); join(e.a, e.b); kind(e.a, x); kind(e.b, x); isum += e.isum || 0; icnt += e.icnt || 0; }
+      // a link between two ends of the same unpaired axis counts for that axis, otherwise as synapsed
+      const axisAt = (n) => { const c = kinds.get(n); return c && !c.s ? (c.a && !c.b ? 'a' : c.b && !c.a ? 'b' : null) : null; };
       let gapLen = 0;
-      for (const b of brs) { gapLen += b.length; bump(b.a); bump(b.b); join(b.a, b.b); }
-      length += gapLen;
+      for (const b of brs) { gapLen += b.length; const x = axisAt(b.a) || axisAt(b.b); addLen(x, b.length); bump(b.a); bump(b.b); join(b.a, b.b); kind(b.a, x); kind(b.b, x); }
+      // another chromosome's axis joined at a split of this one goes on as the axis (rail) it was joined as
+      const own = new Map([...kinds].map(([n, c]) => [n, c.a + c.b]));
+      for (let i = 0; i < E.length; i++) { const e = E[i]; if (e.to && axOf(e) && !has(i, k) && kinds.has(e.to.n) && kinds.get(e.to.n).s && own.get(e.to.n)) kinds.get(e.to.n)[e.to.r === 'b' ? 'b' : 'a']++; }
+      const split = unA > 0 || unB > 0;
       const ends = [], roots = new Set();
-      let branch = 0;
-      for (const [a, d] of deg) { if (d === 1) ends.push(a); if (d >= 3) branch++; roots.add(find(a)); }
+      let branch = 0, half = 0;
+      for (const [a, d] of deg) {
+        if (d === 1) ends.push(a);
+        const c = kinds.get(a) || { s: 0, a: 0, b: 0 };
+        // where a trace splits (or its axes pair up again) one synapsed stretch meets one of each axis: not a branch
+        if (d >= 3 && !(c.s <= 1 && c.a <= 1 && c.b <= 1)) branch++;
+        if (c.s && (c.a ? 1 : 0) + (c.b ? 1 : 0) === 1) half++; // a split with only one of its axes traced
+        roots.add(find(a));
+      }
       const pieces = roots.size;
       let status = 'ok';
       if (!es.length) status = 'empty';
       else if (pieces > 1) status = pieces + ' pieces';
       else if (branch) status = 'branched';
       else if (!ends.length) status = 'loop';
-      rows.push({ id: k, length, nSeg: es.length, nGap: brs.length, gapLen, ends, nEnds: ends.length, pieces, branch, status, meanI: icnt ? isum / icnt : null });
+      else if (half) status = half > 1 ? half + ' splits with one axis' : 'one axis not traced';
+      rows.push({ id: k, length: syn, syn, unA, unB, split, nSeg: es.length, nGap: brs.length, gapLen, ends, nEnds: ends.length, pieces, branch, status, meanI: icnt ? isum / icnt : null });
     }
     const total = rows.reduce((s, r) => s + r.length, 0);
     rows.forEach((r) => { r.rel = total ? r.length / total : 0; });

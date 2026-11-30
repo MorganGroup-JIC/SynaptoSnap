@@ -41,13 +41,26 @@ function sliceGeometry(app, axis, index) {
 /* Maximum projection along Z of a layer over slices z0 … z1-1. Cached per data array and range; for masks and
    labels also per version, since their data can be edited in place. Opened channels come with one already
    (made by the loader). Contrast changes no longer re-project intensity layers. */
-function projectedXY(app, L, z0 = 0, z1 = app.dims[2]) {
-  const key = z0 + '|' + z1 + (L.kind === 'intensity' ? '' : '|' + L.version);
-  if (L._proj && L._projSrc === L.data && L._projKey === key) return L._proj;
+function projectedXY(app, L, z0 = 0, z1 = app.dims[2], rect = null) {
+  // rect { x0, y0, x1, y1 }: only that part is projected (the clipping box; the rest stays 0, and is not shown). A
+  // whole projection already made for the same slices serves any rect.
+  const zk = z0 + '|' + z1 + (L.kind === 'intensity' ? '' : '|' + L.version);
+  if (L._proj && L._projSrc === L.data && (L._projKey === zk || (rect && L._projKey === zk + '|' + rect.x0 + ',' + rect.y0 + ',' + rect.x1 + ',' + rect.y1))) return L._proj;
   const [W, H] = app.dims, P = W * H, a = L.data, out = new a.constructor(P);
-  out.set(a.subarray(z0 * P, (z0 + 1) * P));
-  for (let z = z0 + 1; z < z1; z++) { const o = z * P; for (let i = 0; i < P; i++) if (a[o + i] > out[i]) out[i] = a[o + i]; }
-  L._proj = out; L._projSrc = L.data; L._projKey = key;
+  if (!rect || (rect.x0 <= 0 && rect.y0 <= 0 && rect.x1 >= W && rect.y1 >= H)) {
+    out.set(a.subarray(z0 * P, (z0 + 1) * P));
+    for (let z = z0 + 1; z < z1; z++) { const o = z * P; for (let i = 0; i < P; i++) if (a[o + i] > out[i]) out[i] = a[o + i]; }
+    L._projKey = zk;
+  } else {
+    const X0 = Math.max(0, rect.x0), X1 = Math.min(W, rect.x1), Y0 = Math.max(0, rect.y0), Y1 = Math.min(H, rect.y1);
+    for (let y = Y0; y < Y1; y++) {
+      const r = y * W;
+      out.set(a.subarray(z0 * P + r + X0, z0 * P + r + X1), r + X0);
+      for (let z = z0 + 1; z < z1; z++) { const o = z * P + r; for (let x = X0; x < X1; x++) if (a[o + x] > out[r + x]) out[r + x] = a[o + x]; }
+    }
+    L._projKey = zk + '|' + rect.x0 + ',' + rect.y0 + ',' + rect.x1 + ',' + rect.y1;
+  }
+  L._proj = out; L._projSrc = L.data;
   return out;
 }
 
@@ -68,28 +81,31 @@ function compositeSlice(app, axis, index, preview) {
   const clip = sliceClip(app, axis, index, proj);
   if (clip && clip.out) return new ImageData(g0.w, g0.h);   // the slice is outside the clipping box: transparent
   const g = proj ? Object.assign({}, g0, { base: 0 }) : g0;
-  const src = (L) => (proj ? (clip ? projectedXY(app, L, clip.z0, clip.z1) : projectedXY(app, L)) : L.data);
   const { w, h, base, du, dv } = g, n = w * h;
+  // With a clipping box only its part of the slice is made (the rest stays transparent, so the view's background
+  // shows): on a 2560 × 2560 image, making every pixel of every layer took most of a second after each edit.
+  const U0 = clip ? Math.max(0, clip.u0) : 0, U1 = clip ? Math.min(w, clip.u1) : w, V0 = clip ? Math.max(0, clip.v0) : 0, V1 = clip ? Math.min(h, clip.v1) : h;
+  const rect = clip ? { x0: clip.u0, y0: clip.v0, x1: clip.u1, y1: clip.v1 } : null; // for the XY projection, u / v are x / y
+  const src = (L) => (proj ? (clip ? projectedXY(app, L, clip.z0, clip.z1, rect) : projectedXY(app, L)) : L.data);
   const acc = new Uint16Array(n * 3);
   const layers = app.layers.slice().reverse().filter((L) => L.disp.visible);
   // intensity layers: additive
   for (const L of layers) {
     if (L.kind !== 'intensity') continue;
     const lut = layerLUT(L), t = lut.tab, a = src(L);
-    let p = 0;
     if (lut.mode === 'direct') {
-      for (let v = 0; v < h; v++) {
-        let vi = base + v * dv;
-        for (let u = 0; u < w; u++, vi += du, p += 3) {
+      for (let v = V0; v < V1; v++) {
+        let vi = base + v * dv + U0 * du, p = (v * w + U0) * 3;
+        for (let u = U0; u < U1; u++, vi += du, p += 3) {
           const k = a[vi] * 3;
           acc[p] += t[k]; acc[p + 1] += t[k + 1]; acc[p + 2] += t[k + 2];
         }
       }
     } else {
       const sc = lut.scale, off = lut.offset, mx = 4095;
-      for (let v = 0; v < h; v++) {
-        let vi = base + v * dv;
-        for (let u = 0; u < w; u++, vi += du, p += 3) {
+      for (let v = V0; v < V1; v++) {
+        let vi = base + v * dv + U0 * du, p = (v * w + U0) * 3;
+        for (let u = U0; u < U1; u++, vi += du, p += 3) {
           let k = ((a[vi] - off) * sc) | 0;
           k = (k < 0 ? 0 : k > mx ? mx : k) * 3;
           acc[p] += t[k]; acc[p + 1] += t[k + 1]; acc[p + 2] += t[k + 2];
@@ -99,11 +115,13 @@ function compositeSlice(app, axis, index, preview) {
   }
   const img = new ImageData(w, h);
   const out = img.data;
-  for (let i = 0, j = 0; i < n; i++, j += 3) {
-    out[i * 4] = acc[j] > 255 ? 255 : acc[j];
-    out[i * 4 + 1] = acc[j + 1] > 255 ? 255 : acc[j + 1];
-    out[i * 4 + 2] = acc[j + 2] > 255 ? 255 : acc[j + 2];
-    out[i * 4 + 3] = 255;
+  for (let v = V0; v < V1; v++) {
+    for (let i = v * w + U0, j = i * 3, e = v * w + U1; i < e; i++, j += 3) {
+      out[i * 4] = acc[j] > 255 ? 255 : acc[j];
+      out[i * 4 + 1] = acc[j + 1] > 255 ? 255 : acc[j + 1];
+      out[i * 4 + 2] = acc[j + 2] > 255 ? 255 : acc[j + 2];
+      out[i * 4 + 3] = 255;
+    }
   }
   // masks and labels: alpha-blended on top
   const blend = (i, r, gg, b, al) => {
@@ -115,19 +133,17 @@ function compositeSlice(app, axis, index, preview) {
     const a = src(L), al = L.disp.opacity;
     if (L.kind === 'mask') {
       const c = Colormaps.hexToRgb(L.disp.color).map((x) => x * 255);
-      let p = 0;
-      for (let v = 0; v < h; v++) {
-        let vi = base + v * dv;
-        for (let u = 0; u < w; u++, vi += du, p++) if (a[vi]) blend(p, c[0], c[1], c[2], al);
+      for (let v = V0; v < V1; v++) {
+        let vi = base + v * dv + U0 * du, p = v * w + U0;
+        for (let u = U0; u < U1; u++, vi += du, p++) if (a[vi]) blend(p, c[0], c[1], c[2], al);
       }
     } else if (L.kind === 'labels') {
       const sel = app.selectedLabel, outline = L.disp.outline, only = L.disp.onlySelected && sel;
       const hid = app.traceHiddenFor ? app.traceHiddenFor(L) : null; // chromosomes hidden in the trace panel
       const cache = new Map();
-      let p = 0;
-      for (let v = 0; v < h; v++) {
-        let vi = base + v * dv;
-        for (let u = 0; u < w; u++, vi += du, p++) {
+      for (let v = V0; v < V1; v++) {
+        let vi = base + v * dv + U0 * du, p = v * w + U0;
+        for (let u = U0; u < U1; u++, vi += du, p++) {
           const id = a[vi];
           if (!id || (only && id !== sel) || (hid && hid.has(id))) continue;
           if (outline) {
@@ -145,10 +161,9 @@ function compositeSlice(app, axis, index, preview) {
   // threshold preview
   if (preview && preview.layer) {
     const a = src(preview.layer);
-    let p = 0;
-    for (let v = 0; v < h; v++) {
-      let vi = base + v * dv;
-      for (let u = 0; u < w; u++, vi += du, p++) {
+    for (let v = V0; v < V1; v++) {
+      let vi = base + v * dv + U0 * du, p = v * w + U0;
+      for (let u = U0; u < U1; u++, vi += du, p++) {
         const x = a[vi];
         if (preview.high != null) {
           if (x >= preview.high) blend(p, 255, 40, 40, 0.55);
@@ -157,13 +172,7 @@ function compositeSlice(app, axis, index, preview) {
       }
     }
   }
-  // outside the clipping box: transparent, so the view's background shows
-  if (clip) {
-    for (let v = 0; v < h; v++) {
-      const inV = v >= clip.v0 && v < clip.v1;
-      for (let u = 0; u < w; u++) if (!inV || u < clip.u0 || u >= clip.u1) out[(v * w + u) * 4 + 3] = 0;
-    }
-  }
+  // outside the clipping box nothing was drawn: transparent (alpha 0), so the view's background shows
   return img;
 }
 
@@ -342,6 +351,12 @@ class SliceView {
         if (d) this.app.traceSuggestScroll(Math.max(-2, Math.min(2, -d / 100)), { view: this, x: e.clientX - r.left, y: e.clientY - r.top });
         return;
       }
+      // Erase: Shift+scroll makes the eraser bigger (forward) or smaller
+      if (e.shiftKey && !e.ctrlKey && !e.metaKey && this.app.tool === 'trace' && this.app.trace && this.app.trace.clickMode === 'erase' && this.app.traceSetEraseR) {
+        const d = e.deltaY || e.deltaX;
+        if (d) { const r = this.app.traceEraseR(); this.app.traceSetEraseR(r * Math.exp(-Math.sign(d) * 0.12) + (d < 0 ? 0.5 : -0.5)); }
+        return;
+      }
       if (e.ctrlKey || e.metaKey) {
         const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
         const [px, py] = this.pxSize();
@@ -394,6 +409,8 @@ class SliceView {
       // Trace tool: a dashed line from where the next stretch starts follows the mouse
       const tr = this.app.trace;
       if (this.app.tool === 'trace' && tr && tr.clickMode === 'trace' && tr.tip && !(this.drag && this.drag.moved)) { this.app.traceHoverAt = { view: this, u, v }; this.draw(); }
+      // Erase: the eraser's circle follows the mouse (while dragging, the stroke redraws the view anyway)
+      else if (this.app.tool === 'trace' && tr && tr.clickMode === 'erase') { this.app.traceHoverAt = { view: this, u, v }; if (!this.drag) this.draw(); }
       else if (this.app.traceHoverAt) { this.app.traceHoverAt = null; this.draw(); }
       if (!this.drag) return;
       if (this.drag.line) {
