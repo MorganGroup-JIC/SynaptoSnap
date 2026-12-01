@@ -376,8 +376,24 @@ The data model could already hold this: each node has one synapsed segment and o
 **Colours** (`railColor`, `strokeLadder(…, rails)`, `traceAttach`):
 - Each chromosome's homologues get two shades of its label colour: a = mixed 50% towards white, b = × 0.68. Rungs stay in the base colour.
 - Unpaired axes are drawn in their letter's shade. In the Axes table each homologue's swatch is its shade.
-- A ladder's rail a is drawn on its +normal side unless `traceAttach` flips it. It flips when most axes at its ends head to the other side (each axis votes with its letter and the side it heads to). An axis then leaves from its own letter's rail.
-- Where the two ends of a ladder disagree (the SC turned over), one end's axes cross. Before this, sides were picked by heading alone, and rails had no letter.
+- **Stretches, not segments** (fixed 2026-12-01, reported). A synapsed stretch is drawn one segment per click. Sides used to be decided per segment, which caused two bugs:
+  - adding an axis flipped only the segment touching the split, so colours changed partway along the ladder;
+  - a segment extended from the trace's other end runs the opposite way, so its colours switched where it joined.
+- **How sides are kept now.** `traceLines` groups ladder segments into stretches: segments meeting two to a node, or across a gap link.
+  - A union-find with parity walks each stretch one way, from its lowest-numbered segment. `L.rev` marks segments whose points run against the walk.
+  - `traceAttach` flips whole stretches (`L.flip` = stretch flip XOR `L.rev`).
+  - A stretch with no axes keeps rail a on the walk's +normal side.
+- **Votes.** A stretch flips when most axes at its ends head to the other side. Each axis votes by its letter and the side it heads to itself. The ranking that places two axes on opposite rails would turn the first axis's vote round when the second one heads the same way, and the whole ladder with it.
+- **Letters chosen so ladders keep their colours** (`traceRailLetter`).
+  - A fresh split's first axis takes the letter of the rail on the side it leaves from, as drawn in the XY view with its own vote left out. Its partner gets the other letter.
+  - An axis joining another chromosome's ladder end with both rails free joins as the rail on its side.
+  - Adding axes therefore never recolours a ladder. Where both axes of a split head the same way, the second crosses over to its own rail.
+- Where the two ends of a stretch disagree (the SC turned over), one end's axes cross.
+- **Tested** (scratch rail_test.js, 3 chromosomes, each traced in 3 clicks):
+  - each was extended twice from its start end, then from its far end, split, with one axis traced to each side;
+  - every node inside a stretch kept rail a on the same side of the line (12 of 12);
+  - no ladder changed colour when an axis was added (30 of 30 segment ends), nor when another chromosome's axis joined one;
+  - inv_test.js and the earlier split tests give the same statuses and lengths as before; split letters can come out the other way round.
 
 **Tested** (scratch inv_test.js, sparse demo, Trace tool driven through its click handler):
 

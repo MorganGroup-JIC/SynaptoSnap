@@ -539,8 +539,8 @@
    * Sets L.o0 / L.o1: the screen offset of the line's first / last point.
    */
   window.traceAttach = function (junctions, proj) {
-    const done = [];
-    for (const J of junctions || []) J.scL._vote = 0;
+    const done = [], chains = new Set();
+    for (const J of junctions || []) { const c = J.scL.chain; if (c) { c.vote = 0; chains.add(c); } else J.scL._vote = 0; }
     for (const J of junctions || []) {
       // the ladder's end there, projected as it is drawn: its direction over the last few px and its rail spacing
       const pts = J.scL.pts, cnt = Math.min(pts.length, 60);
@@ -559,12 +559,24 @@
         return { x, s: Math.atan2(vx * nx + vy * ny, vx * fx + vy * fy) };
       }).sort((p, q) => q.s - p.s);
       // the side each heads to: one axis, the rail on that side; two, the one turning more to the +n side takes that rail
-      m.forEach((y, i) => { y.geo = m.length === 1 ? (y.s >= 0 ? 1 : -1) : i === 0 ? 1 : i === m.length - 1 ? -1 : 0; if (y.x.r) J.scL._vote += y.x.r === 'a' ? y.geo : -y.geo; });
+      // Each axis votes for rail a on the +n side or not, by the side it heads to itself, in the walk's direction along
+      // its stretch (kept for traceRailLetter). The ranking (geo) only places axes without a letter; with two axes
+      // heading the same way it would turn the first one's vote round, and the ladder's colours with it.
+      m.forEach((y, i) => {
+        y.geo = m.length === 1 ? (y.s >= 0 ? 1 : -1) : i === 0 ? 1 : i === m.length - 1 ? -1 : 0;
+        const hd = y.s >= 0 ? 1 : -1;
+        y.x.geo = hd; y.x.contrib = 0;
+        if (!y.x.r) return;
+        y.x.contrib = (y.x.r === 'a' ? hd : -hd) * (J.scL.rev ? -1 : 1);
+        if (J.scL.chain) J.scL.chain.vote += y.x.contrib; else J.scL._vote += y.x.contrib;
+      });
       done.push({ J, m, nx, ny, g, P });
     }
-    // Each rail is one homologue (rail a lighter, b darker), so an axis leaves from its own rail. A ladder's rail a is
-    // drawn on the side most of the axes at its ends head to (its ends can disagree: the SC turned over, and one crosses).
-    for (const { J } of done) if (J.scL.colA) J.scL.flip = J.scL._vote < 0;
+    // Each rail is one homologue (rail a lighter, b darker), so an axis leaves from its own rail. A synapsed stretch's
+    // rail a is drawn on the side most of the axes at its ends head to, all along it (its ends can disagree: the SC
+    // turned over, and one crosses). Stretches with no axes keep rail a on the walk's +n side (L.flip = L.rev).
+    for (const c of chains) { const f = c.vote < 0; for (const L of c.lines) L.flip = f !== !!L.rev; }
+    for (const { J } of done) if (J.scL.colA && !J.scL.chain) J.scL.flip = J.scL._vote < 0;
     for (const { J, m, nx, ny, g, P } of done) {
       const L = J.scL;
       m.forEach((y) => {
@@ -1456,6 +1468,13 @@
       if (from == null) from = newNode(t, G.pts[0]);
       const nb = newNode(t, G.pts[G.pts.length - 1]);
       const E = addEdge(t, from, nb, G, k, chain, ax);
+      // The first stretch of an axis leaving a split whose other rail is still free: which axis is a and which b is open
+      // there, so it takes the letter of the rail on the side it leaves from. The ladder keeps its colours (before, it
+      // could swap them), and the axis does not cross over its end. The other axis then gets the other letter.
+      if (ax && k > 0 && kindsAt(t, from, k).s === 1 && railsAt(t, from, k).size === 1 && kEdgesAt(t, from, k).filter((i) => axOf(t.edges[i])).length === 1) {
+        const y = this.traceRailLetter(E, from);
+        if (y && y !== ax) { t.edges[E] = Object.assign({}, t.edges[E], { ax: y }); ax = y; }
+      }
       if (chain == null && t.edgeChain) chain = t.edgeChain[E];
       t.tip = { kind: 'node', node: nb, k, chain, own: [...own, E], fresh, sid: tip.sid, ax };
       t.sel = null;
@@ -1563,6 +1582,24 @@
       });
       return out;
     },
+    /**
+     * The letter of the rail that the ladder ending at node n has on the side that axis segment E heads to from there, as
+     * it is drawn in the XY view with E's own pull on the ladder's sides left out; null if there is none to tell. A fresh
+     * split's first axis, or an axis joining another chromosome's ladder with both rails free, takes that letter: the
+     * ladder then keeps its colours, and the axis leaves from its own rail.
+     */
+    traceRailLetter(E, n) {
+      const t = this.trace, e = t.edges[E], v = this.sliceViews && this.sliceViews.xy, [sx, sy] = this.spacing;
+      if (!e || !t.nodes[n]) return null;
+      const proj = v && v.host && v.host.clientWidth ? (p) => v.toScreen(p[0] / sx + 0.5, p[1] / sy + 0.5) : (p) => [p[0] * 60, p[1] * 60];
+      const lines = this.traceLines();
+      if (!lines.junctions) return null;
+      traceAttach(lines.junctions, proj);
+      const J = lines.junctions.find((j) => j.p === t.nodes[n]), y = J && J.members.find((m) => m.L.pts === e.pts);
+      if (!y || !y.geo) return null;
+      const c = J.scL.chain, vote = (c ? c.vote : J.scL._vote) - (y.contrib || 0);
+      return y.geo * (J.scL.rev ? -1 : 1) === (vote < 0 ? -1 : 1) ? 'a' : 'b';
+    },
     /** Start tracing unpaired axis x of chromosome k from junction node n (the strand a split or a joined ladder still lacks). */
     traceStartAxis(n, k, x) {
       const t = this.trace;
@@ -1589,13 +1626,14 @@
     traceAxisJoin(from, to) {
       const t = this.trace;
       const y = to.n != null && to.k > 0 ? endAx(t, to.n, to.k) : null;
-      let r = null;
+      let r = null, free = false;
       if (!y) {
         // rails already taken at that end: by other axes joined there, and (at a split) by the trace's own axes
         const taken = new Set();
         if (to.n != null) t.edges.forEach((e, i) => { if ((e.a === to.n || e.b === to.n) && axOf(e)) { if (e.to && e.to.n === to.n) taken.add(e.to.r); else if (to.k > 0 && inK(t, i, to.k)) taken.add(e.ax); } });
         if (taken.size >= 2) { this.toast(`Both rails of ${to.k ? 'chromosome ' + to.k : 'that trace'} already go on as other axes there`, 'warn'); return null; }
         r = taken.has('a') ? 'b' : 'a';
+        free = !taken.size;
       }
       const G = this.tracePathVox([this.traceVox(t.nodes[from.n])], to.n != null ? [this.traceVox(t.nodes[to.n])] : to.src, this.traceImageFor(from.x));
       if (!G) return null;
@@ -1604,6 +1642,8 @@
       const at = kEdgesAt(t, from.n, from.k)[0], chain = t.edgeChain && at != null ? t.edgeChain[at] : null;
       const E = addEdge(t, from.n, nb, G, from.k, chain, from.x);
       if (r) t.edges[E].to = { n: nb, r };
+      // both rails free there: it joins as the one on the side it comes from (that ladder keeps its colours)
+      if (r && free && to.k > 0) { const q = this.traceRailLetter(E, nb); if (q && q !== r) { r = q; t.edges[E].to = { n: nb, r }; } }
       if (this.traceReveal(from.k)) this.displayVersion++;
       return { E, nb, r, y };
     },
@@ -1632,8 +1672,8 @@
           return;
         }
         t.tip = { kind: 'node', node: at.n, k, chain, own, fresh: false, ax: 'a', sid: tp.sid };
-        this.toast(`Split: clicks now trace axis a of chromosome ${k}` + (axisImg ? ` on ${axisImg.name}` : ' (pick its channel, e.g. ASY1, under "Axes on")') +
-          '. Tab: axis b · F where the two meet again: they pair up · a click near another trace\'s end: the axis joins it there.', axisImg ? null : 'warn');
+        this.toast(`Split: clicks now trace one axis of chromosome ${k}` + (axisImg ? ` on ${axisImg.name}` : ' (pick its channel, e.g. ASY1, under "Axes on")') +
+          ' (it takes the letter, a or b, of the rail it leaves from). Tab: the other axis · F where the two meet again: they pair up · a click near another trace\'s end: the axis joins it there.', axisImg ? null : 'warn');
         this.ui.refreshTrace(); this.requestRender();
         return;
       }
@@ -2672,6 +2712,31 @@
       const lines = low.concat(high, top);
       // where unpaired axes meet the end of a ladder: drawn from its sides (traceAttach)
       if (this.traceLadders !== false) {
+        // A synapsed stretch is drawn segment by segment (one per click), and each segment's sides follow its own point
+        // order. Rail a has to stay on one side all along the stretch: the segments meeting end to end (or across a gap
+        // link) are walked one way, starting from its lowest-numbered segment, and L.rev marks those whose points run
+        // against the walk. traceAttach then flips whole stretches (L.chain), never single segments.
+        const up = new Map(), par = new Map();
+        const find = (x) => { let p = 0; while (up.get(x) !== x) { p ^= par.get(x); x = up.get(x); } return [x, p]; };
+        const unite = (x, y, d) => { const [rx, px] = find(x), [ry, py] = find(y); if (rx === ry) return; const lo = Math.min(rx, ry), hi = Math.max(rx, ry); up.set(hi, lo); par.set(hi, px ^ py ^ d); };
+        const ends = new Map(); // node|chromosome -> [[item, 0 if it starts there / 1 if it ends there]]
+        const addEnd = (n, k, item, e) => { const key = n + '|' + k; if (!ends.has(key)) ends.set(key, []); ends.get(key).push([item, e]); };
+        lineOf.forEach((L, i) => { const e = t.edges[i]; if (!L.ladder || e.a === e.b) return; up.set(i, i); par.set(i, 0); addEnd(e.a, t.edgeChrom[i], i, 0); addEnd(e.b, t.edgeChrom[i], i, 1); });
+        if (up.size) t.bridges.forEach((b, bi) => {
+          if (b.on === false || b.a === b.b) return;
+          const [ka, kb] = bridgeChroms(t, b, atNode);
+          if (!(ka > 0) || ka !== kb) return;
+          const item = 1e9 + bi; up.set(item, item); par.set(item, 0); addEnd(b.a, ka, item, 0); addEnd(b.b, ka, item, 1);
+        });
+        // two pieces meeting at a node: one running in and one out keep the walk's direction, two in (or out) do not
+        for (const list of ends.values()) if (list.length === 2) unite(list[0][0], list[1][0], list[0][1] === list[1][1] ? 1 : 0);
+        const chains = new Map();
+        lineOf.forEach((L, i) => {
+          if (!up.has(i)) return;
+          const [r, p] = find(i);
+          if (!chains.has(r)) chains.set(r, { vote: 0, lines: [] });
+          L.chain = chains.get(r); L.rev = !!p; L.flip = L.rev; L.chain.lines.push(L);
+        });
         const at = new Map();
         lineOf.forEach((L, i) => {
           const e = t.edges[i];
