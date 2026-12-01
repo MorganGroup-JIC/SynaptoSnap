@@ -161,8 +161,10 @@ Pick the chromosome you are working on with the number buttons or keys `1`–`9`
 
 **Asynapsis and partner switches (splitting a trace).** A chromosome's trace is a synaptonemal complex: two homologous axes running together, drawn as a ladder (two rails with rungs). Where the axes part, split the trace:
 
-- **Split:** trace up to where the axes part and press `F` (or **⑂ Split into axes**). Clicks now trace *axis a* as a single thin line; `Tab` switches to *axis b*. Unpaired axes follow the channel chosen under **Axes on** (the axis marker, e.g. ASY1). SynaptoSnap remembers it by channel name for the next file. Suggestions are off along axes.
+- **Split:** trace up to where the axes part and press `F` (or **⑂ Split into axes**). Clicks now trace one axis as a single thin line. It takes the letter (a or b) of the rail it leaves from, so the ladder keeps its colours. `Tab` switches to the other axis. Unpaired axes follow the channel chosen under **Axes on** (the axis marker, e.g. ASY1). SynaptoSnap remembers it by channel name for the next file. Suggestions are off along axes.
 - **Colours:** each chromosome's two homologues are drawn in two shades of its colour: axis a and rail a lighter, axis b and rail b darker. The rungs keep the chromosome's own colour. You can follow each homologue through the ladder and see which rail an axis joins.
+  - Each rail stays on one side all along a synapsed stretch, however many clicks it took and whichever end you extended it from.
+  - Adding an axis never recolours the ladder. If both axes of a split head the same way, the second one crosses over to its own rail.
 - **Junctions are points you can click, like ends.** A junction is a split, a place where the axes pair up again, or a rejoin point where an axis joined another ladder's end. Each is marked by a bar closing the ladder. The axes leave from its two corners, one from each rail, and ease onto their own course. (With ladders off it is a ring.)
   - If a strand is still missing there, clicking the junction starts tracing it. That covers the other axis of a split (after `Esc`, or after its partner joined another trace), and the other rail of a ladder that an axis joined.
   - Once both rails go on as axes, the junction is complete; go on from an axis's end instead.
@@ -176,7 +178,7 @@ Pick the chromosome you are working on with the number buttons or keys `1`–`9`
   - The trace goes on synapsed from there. The other rail at that point is left open for another axis to join, e.g. the other homologue coming back round the loop.
   - `F` does the same when the partner isn't traced yet, or ended where this axis has no place. `F` again straight away goes back to the axis.
 - **Tracing an inversion** (both homologues run round the loop in opposite directions; only the crossing stays unsynapsed):
-  1. Trace one arm synapsed up to the crossing, `F`, then trace axis a to where the loop's synapsis starts, and `Shift+F`.
+  1. Trace one arm synapsed up to the crossing, `F`, then trace the axis to where the loop's synapsis starts, and `Shift+F`.
   2. Trace round the loop. At its other end press `F`, and take the first axis to wherever it goes: back to the first arm's split, or on to the other arm.
   3. If its letter's rail is taken where it ends, it becomes the other axis, as long as its partner isn't traced yet. Then trace the partner on, and `Shift+F` where the second arm starts. Trace that arm synapsed.
   4. Finally click each junction that still lacks a strand, and take that axis to the ladder end with that rail free.
