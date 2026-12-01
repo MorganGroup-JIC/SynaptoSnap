@@ -662,7 +662,7 @@ class UI {
     const pAxis = selectEl([['x', 'X'], ['y', 'Y'], ['z', 'Z'], ['view', 'Facing camera']], plane.axis, (v) => { plane.axis = v; R(); });
     const pPos = sliderRow({ label: 'Position', min: 0, max: 1, step: 0.001, value: plane.pos, onInput: (v) => { plane.pos = v; R(); } });
     host.append(h('h2', null, 'Clipping box'), this.clipHost,
-      h('div', { class: 'btns' }, h('button', { onclick: () => { rs.box = [0, 0, 0, 1, 1, 1]; this.refreshRender(); app.boxChanged(); } }, 'Reset box'), h('button', { onclick: () => { this.showTab('process'); app.cropToBox(); } , title: 'Permanently crop every layer to the box' }, 'Crop data to box')),
+      h('div', { class: 'btns' }, h('button', { onclick: () => { if (app.nucActive && app.nucActive()) return app.nucSelect(null); rs.box = [0, 0, 0, 1, 1, 1]; this.refreshRender(); app.boxChanged(); } }, 'Reset box'), h('button', { onclick: () => { this.showTab('process'); app.cropToBox(); } , title: 'Permanently crop every layer to the box' }, 'Crop data to box')),
       h('h2', null, 'Clipping plane'), check('Enable clipping plane', plane.on, (v) => { plane.on = v; R(); }), row2('Normal', pAxis), pPos.el, check('Flip side', plane.flip, (v) => { plane.flip = v; R(); }));
     // camera
     const view = (v) => app.resetCamera(v);
@@ -680,8 +680,9 @@ class UI {
     if (!app.dims) { host.append(h('p', { class: 'muted small' }, 'Load data to set clipping.')); return; }
     ['X', 'Y', 'Z'].forEach((ax, k) => {
       const n = app.dims[k];
-      const a = sliderRow({ label: ax + ' min', min: 0, max: n, step: 1, value: Math.round(rs.box[k] * n), onInput: (v) => { rs.box[k] = Math.min(v / n, rs.box[k + 3] - 1 / n); app.boxChanged(); this.refreshRoiNote(); } });
-      const b = sliderRow({ label: ax + ' max', min: 0, max: n, step: 1, value: Math.round(rs.box[k + 3] * n), onInput: (v) => { rs.box[k + 3] = Math.max(v / n, rs.box[k] + 1 / n); app.boxChanged(); this.refreshRoiNote(); } });
+      // with a nucleus selected (Analyze › Nuclei), these edit its region
+      const a = sliderRow({ label: ax + ' min', min: 0, max: n, step: 1, value: Math.round(rs.box[k] * n), onInput: (v) => { rs.box[k] = Math.min(v / n, rs.box[k + 3] - 1 / n); app.boxChanged(); if (app.nucBoxEdited) app.nucBoxEdited(); this.refreshRoiNote(); } });
+      const b = sliderRow({ label: ax + ' max', min: 0, max: n, step: 1, value: Math.round(rs.box[k + 3] * n), onInput: (v) => { rs.box[k + 3] = Math.max(v / n, rs.box[k] + 1 / n); app.boxChanged(); if (app.nucBoxEdited) app.nucBoxEdited(); this.refreshRoiNote(); } });
       host.append(a.el, b.el);
     });
     host.append(h('p', { class: 'muted small' }, 'Every view (3D, Slice, Ortho, max projection) hides what lies outside the box. Tracing, spots, measurements and the pattern spectrum (Analyze tab) also look only inside it; their results stay in whole-image coordinates.'));
@@ -697,8 +698,9 @@ class UI {
     const part = app.roiPart();
     if (part === false) { el.append('Region: the clipping box is empty.'); return; }
     if (!part) { el.append('Region: the whole image. Set a clipping box (Render tab) to analyse only part of it.'); return; }
-    el.append(h('b', null, 'Region: clipping box '), app.roiText(part) + ` (${part.w}×${part.h}×${part.d} of ${part.W}×${part.H}×${part.D}). Results stay in whole-image coordinates. `,
-      h('button', { onclick: () => { app.rs.box = [0, 0, 0, 1, 1, 1]; this.refreshRender(); app.boxChanged(); }, title: 'Reset the clipping box, so analyses use the whole image' }, 'Use whole image'));
+    const nuc = app.nucActive && app.nucActive();
+    el.append(h('b', null, nuc ? nuc.name + ' — clipping box ' : 'Region: clipping box '), app.roiText(part) + ` (${part.w}×${part.h}×${part.d} of ${part.W}×${part.H}×${part.D}). Results stay in whole-image coordinates. `,
+      h('button', { onclick: () => { if (app.nucActive && app.nucActive()) return app.nucSelect(null); app.rs.box = [0, 0, 0, 1, 1, 1]; this.refreshRender(); app.boxChanged(); }, title: 'Reset the clipping box, so analyses use the whole image' }, 'Use whole image'));
   }
   refreshRenderInfo() {
     if (!this.gpuInfo) return;
@@ -767,6 +769,7 @@ class UI {
     this.roiNote = h('p', { class: 'small roi-note' });
     host.append(
       this.roiNote,
+      this.buildNucleiSection ? this.buildNucleiSection() : '',   // several nuclei, one region and trace each (nuclei.js)
       this.buildTraceSection(),
       sec('Spot detection', 'Finds bright, roughly round spots (LoG detector with sub-voxel refinement). Reports spacing statistics useful for periodic patterns.', this.anaForms.spots, this.spotsRes),
       sec('Object measurements', 'Volume, surface, shape and intensity for every labelled object. A mask is labelled automatically.', this.anaForms.measure, this.measureRes),
@@ -1064,6 +1067,11 @@ class UI {
         k('Space', 'Auto-rotate (3D)'),
         k('R', 'Reset the 3D view'),
         k('T', 'Show / hide all traces'),
+        sec('Nuclei (Analyze › Nuclei)'),
+        k('N · Shift+N', 'Next / previous nucleus: frames it and switches to its trace'),
+        k('Drag (✎ Edit regions)', 'On the XY view: draw a new region · drag a region to move it, its edges or corners to resize it · click one to select it'),
+        k('Delete · Ctrl+Z (✎ Edit regions)', 'Delete the selected region · undo a region change'),
+        k('Esc (✎ Edit regions)', 'Done editing: back to the selected nucleus'),
         sec('Editing traces (✎ Edit traces)'),
         k('Click · click', 'Trace: points along a chromosome; the stretch between follows the image · near a trace\'s end, then a point: extend it · near two traces\' ends: join them'),
         k('Shift+click', 'Trace: select a trace anywhere along it · Paint, Route, Select: add as a shared stretch'),
@@ -1074,7 +1082,8 @@ class UI {
         k('1–9 · 0', 'Chromosome for new traces · Unassign. Select mode: assign / unassign the selected segment (Shift: as a shared stretch)'),
         k('1 (trace in progress)', 'Take the suggested way on (dashed yellow line). While a trace is in progress the number keys only take suggestions; finish it to pick another chromosome'),
         k('Shift+wheel · click on it', 'Make the suggestion longer / shorter · take it up to the place clicked'),
-        k('F', 'Trace: split the trace in progress into its two axes here (asynapsis, partner switch); clicks then trace axis a · while tracing an axis: pair it up with its partner again · a click on a junction (the bar across a ladder\'s end: a split, or where an axis joined a ladder) starts the strand it still lacks'),
+        k('F', 'Trace: split the trace in progress into its two axes here (asynapsis, partner switch); clicks then trace axis a · while tracing an axis: pair it up with its partner again (where that cannot be: as Shift+F) · a click on a junction (the bar across a ladder\'s end: a split, or where an axis joined a ladder) starts the strand it still lacks'),
+        k('Shift+F', 'Trace, while tracing an axis: it synapses again here with a new partner (an inversion loop): clicks go on synapsed, and the other rail here is left for another axis to join. Rails and axes a / b are drawn in a lighter / darker shade of the chromosome\'s colour'),
         k('Tab', 'Trace, after a split: go on with the other axis'),
         k('Shift+wheel (Erase)', 'Make the eraser bigger / smaller (also the Eraser radius slider)'),
         k('Delete', 'Erase tool · Select mode: delete the selected segment'),

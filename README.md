@@ -60,6 +60,7 @@ Long operations show a progress bar; **Esc** or **Cancel** stops them.
 
 **Region:** analyses look only inside the clipping box, and their results stay in whole-image coordinates. The top of the Analyze tab shows which region is in use; **Use whole image** resets the box. (Process › **Crop to clipping box** is different: it cuts every layer down to the box for good.)
 
+- **Several nuclei in one image:** see [Several nuclei in one image](#several-nuclei-in-one-image).
 - **Chromosome tracing:** see [Tracing chromosomes](#tracing-chromosomes).
 - **Spot detection:** finds bright, roughly round spots. Reports the count, nearest-neighbour distances and the Clark–Evans regularity index R (≈ 1 random, > 1 regular). Can also make a labels layer of spheres.
 - **Object measurements:** volume, surface, size, shape, centroid, bounding box, edge contact, nearest-neighbour distance and intensity statistics for every labelled object. Sort and filter the table, click a row to go to the object, and keep only the filtered objects as a new layer.
@@ -67,6 +68,43 @@ Long operations show a progress bar; **Esc** or **Cancel** stops them.
 - **Line profile:** drag on the XY slice (`Shift` for a straight line) to sample every visible channel.
 
 Every result table exports as CSV.
+
+## Several nuclei in one image
+
+A field with many nuclei gets **one region per nucleus**, each with its own trace and its own `.traces` file. Everything is in **Analyze › Nuclei**.
+
+- **Channels:** say which channel shows what (ZYP1, ASY1, HEI10, DAPI), or click **Guess the channels**.
+  - The guess uses the excitation wavelength for DAPI (405 nm) and the images for the rest: ZYP1 is the most line-like channel, HEI10 the most spot-like, and ASY1 the next most line-like.
+  - Check the guess. Roles you set are remembered by channel name for the next file.
+  - Chromosomes are traced on the ZYP1 channel, and unpaired axes after a split follow ASY1.
+- **Find nuclei** proposes a region around each whole, clean nucleus, from the ZYP1 max projection. It takes 1–3 s on a 2048 × 2048 × 111 stack. Its depth is set from where the nucleus's signal is.
+  - Each region holds one nucleus only. Its margin (up to 0.6 µm) is cut back on any side where it would take in another nucleus's tracks.
+  - It is conservative, so it leaves out:
+    - nuclei cut by the image edge;
+    - smeared or damaged ones (tracks spilling out, tails sticking out);
+    - fragments, and touching nuclei it cannot tell apart;
+    - nuclei whose box can't be cut down to them alone, because part of a neighbour lies inside their own outline's box (touching or interlocking nuclei).
+  - What it left out is shown dashed red in Edit regions, with the reason. Draw a region there yourself if you want one.
+  - Running it again replaces only earlier proposals you have not changed or traced.
+- **✎ Edit regions** shows the whole image with every region:
+  - drag on the XY view to draw a new one, which gets its depth automatically;
+  - drag a region to move it, or its edges and corners to resize it;
+  - click one to select it;
+  - `Delete` removes the selected region, `Ctrl+Z` undoes, and `Esc` (or the button) is done.
+- **Pick a nucleus** by clicking its row, or with `N` / `Shift+N`.
+  - The clipping box moves smoothly to it, and its trace becomes the one shown and edited. The trace of the nucleus you left is kept with it.
+  - With a nucleus selected, the clipping box sliders (Render tab) change its region. Double-click a name to rename it.
+- **Tracing in a nucleus:** the automatic trace and tracing by hand both work inside the selected nucleus's region.
+  - All nuclei's chromosome labels share one layer, *Chromosomes · nuclei*, each in its own region, so a big stack does not get a whole-image layer per nucleus.
+  - Overlapping regions keep each other's labels.
+- **Save all traces…** writes each nucleus's trace to its own file, `<image>_<nucleus>.traces`, in a folder you pick. Each trace is then linked to its file, so **Save** (`Ctrl+S`) on a nucleus writes back to it. The files are ordinary SNT files.
+- **Open trace files…** opens several `.traces` files at once.
+  - Each goes to the nucleus whose region holds its paths; a region is made around a file's paths where there is none.
+  - A nucleus with unsaved changes is not overwritten.
+- **Export… / Import…** save and load the regions as a small `.json` file: names, boxes in voxels and µm, the channel roles, and each region's trace file.
+  - Importing replaces the regions; traces stay with regions of the same name.
+  - Regions from an image of a different size are placed by their position in µm.
+- Closing the window asks first if any nucleus's trace has unsaved changes.
 
 ## Tracing chromosomes
 
@@ -124,6 +162,7 @@ Pick the chromosome you are working on with the number buttons or keys `1`–`9`
 **Asynapsis and partner switches (splitting a trace).** A chromosome's trace is a synaptonemal complex: two homologous axes running together, drawn as a ladder (two rails with rungs). Where the axes part, split the trace:
 
 - **Split:** trace up to where the axes part and press `F` (or **⑂ Split into axes**). Clicks now trace *axis a* as a single thin line; `Tab` switches to *axis b*. Unpaired axes follow the channel chosen under **Axes on** (the axis marker, e.g. ASY1). SynaptoSnap remembers it by channel name for the next file. Suggestions are off along axes.
+- **Colours:** each chromosome's two homologues are drawn in two shades of its colour: axis a and rail a lighter, axis b and rail b darker. The rungs keep the chromosome's own colour. You can follow each homologue through the ladder and see which rail an axis joins.
 - **Junctions are points you can click, like ends.** A junction is a split, a place where the axes pair up again, or a rejoin point where an axis joined another ladder's end. Each is marked by a bar closing the ladder. The axes leave from its two corners, one from each rail, and ease onto their own course. (With ladders off it is a ring.)
   - If a strand is still missing there, clicking the junction starts tracing it. That covers the other axis of a split (after `Esc`, or after its partner joined another trace), and the other rail of a ladder that an axis joined.
   - Once both rails go on as axes, the junction is complete; go on from an axis's end instead.
@@ -133,6 +172,20 @@ Pick the chromosome you are working on with the number buttons or keys `1`–`9`
   - After one axis connects, the tool goes straight on with its partner from the split, if that isn't traced yet.
 - **Partner switch:** while tracing an axis, click near the end of another chromosome's trace. The axis ends there and goes on as one of that trace's rails. Each keeps its own number. This works the other way round too: start a new trace on a loose axis end. If the axis should be the other rail, select it (Select) and press **Swap rails**.
 - An axis can only join a trace at one of its ends, not in the middle. It can also join another chromosome's split that still has an axis to trace: it then becomes that axis.
+- **Synapse again with a new partner (an inversion loop):** while tracing an axis, press `Shift+F` (or **⤳ Synapse here**) where it pairs with something other than its partner from the split.
+  - The trace goes on synapsed from there. The other rail at that point is left open for another axis to join, e.g. the other homologue coming back round the loop.
+  - `F` does the same when the partner isn't traced yet, or ended where this axis has no place. `F` again straight away goes back to the axis.
+- **Tracing an inversion** (both homologues run round the loop in opposite directions; only the crossing stays unsynapsed):
+  1. Trace one arm synapsed up to the crossing, `F`, then trace axis a to where the loop's synapsis starts, and `Shift+F`.
+  2. Trace round the loop. At its other end press `F`, and take the first axis to wherever it goes: back to the first arm's split, or on to the other arm.
+  3. If its letter's rail is taken where it ends, it becomes the other axis, as long as its partner isn't traced yet. Then trace the partner on, and `Shift+F` where the second arm starts. Trace that arm synapsed.
+  4. Finally click each junction that still lacks a strand, and take that axis to the ladder end with that rail free.
+
+  Every junction then has one ladder and both axes, the status is *ok*, and the Axes table shows the two homologues paired with each other.
+- **Joining loose ends within one trace:**
+  - While tracing a synapsed stretch, a click on a loose axis end of the same trace runs the ladder up to it. That axis joins it as its rail, and the tool goes on with the other rail's axis.
+  - While tracing an axis, a click on another loose axis end of the same trace joins them. With the same letter they become one axis; with the other letter the two homologues meet and pair up there.
+- **Two pieces of one chromosome** traced separately, each split: join a loose axis of one to a loose axis of the other by clicking its end, then the other end. Which axis is called a and which b was up to each piece, so the piece joined on swaps its letters to match where needed. The message says so.
 - An axis can also just stop (`Esc`): the stretch stays unpaired to its end.
 - In Select mode, **Synapsed / Axis a / Axis b** change what a selected segment is.
 - **Lengths:** the table gives each chromosome's synapsed length and its unpaired axis a and b. The **Axes** table below it follows each homologue through splits and joins (3a = chromosome 3, axis a). It shows the synapsed, unsynapsed and total length of each, and what it pairs with. **Axis lengths CSV…** saves that table. The status says *one axis not traced* where a split has only one axis so far.

@@ -22,6 +22,7 @@ js/tracing.js              3D skeletonisation, skeleton graph, chromosome tracin
 js/tracer-ui.js            tracing results panel, overlays, manual correction
 js/tracepath.js            click-to-click path search through the image (Trace tool)
 js/traces-io.js            SNT (Fiji) .traces import and export
+js/nuclei.js               several nuclei in one image: channel roles, nucleus proposals, regions (one trace each)
 js/renderer.js             WebGL2 volume ray-marcher and camera
 js/slices.js               2D slice compositing and views
 js/ops.js                  processing catalogue (parameters, defaults, help text)
@@ -338,6 +339,156 @@ Tested with two files written by SNT (hand traces of the two real nuclei below, 
 - **SNT 5** loads that file: 8 paths, each axis a branch of its own synapsed path.
 - **Drawing:** the two axes at a split leave from opposite rails.
 - **Homologue bookkeeping:** only the end of an axis joins it to another chromosome, not the place where it leaves its own split. Before this fix, an axis leaving a split that another chromosome's axis had joined was counted as joined too, and was flagged as paired with itself.
+
+### Inversion loops (2026-12-01)
+
+**What was missing.** In an inversion heterozygote the two homologues fold into a loop and run round it in opposite directions. Only the crossing stays unsynapsed. The trace has four ladder ends at the crossing: the two arms and the two ends of the loop. Each one's axes go to two *different* ladder ends:
+- arm A, rail a → loop start;
+- arm A, rail b → loop end;
+- loop start, rail b → arm E;
+- loop end, rail a → arm E.
+
+The data model could already hold this: each node has one synapsed segment and one of each axis, and the homologue union-find gives two homologues paired with each other. The tools could not build it:
+- F, while tracing an axis whose partner wasn't traced, only said "trace axis b too". Once the partner had ended, F always followed it, giving a bubble, not a loop.
+- A ladder being drawn could not end on a loose axis end of its own trace. Clicks on its own trace place points.
+- An axis reaching its own ladder end where its letter's rail was taken wasn't offered as a connection.
+- Two loose axis ends of one trace could not be joined. With the trace selected, a click on its other end did nothing.
+- Joining two separately traced pieces of one chromosome took their closest ends, not the clicked ones. It did not reconcile their a/b letters: axis a meeting axis b of the other piece lost the link in the homologue bookkeeping.
+
+**Now** (`traceSplit(here)`, `traceResynapse`, `traceLadderTo`, `traceAxisMeet`, `traceAxisTo`, `traceJoin` in tracer-ui.js):
+- **`Shift+F` (⤳ Synapse here): an axis synapses again with a new partner.**
+  - The tip becomes synapsed at the axis's end (`tip.resyn` remembers the axis, so `F` straight after goes back to it).
+  - The first synapsed stretch makes that node a junction: one ladder, plus axis x arriving. Its other rail is open, so a click there starts that axis (`startsAt`), or another axis can end there.
+  - `F` does the same when it cannot follow the partner: partner not traced, partner ended where rail x is taken, or no split at all. Before this, all three were refusals.
+- **A ladder reaching a loose axis end of the same trace.** While a synapsed stretch is being drawn, a click within 9 px of the loose end of an unpaired axis of the same connected trace does three things:
+  - the ladder runs to it;
+  - that axis joins it as its rail;
+  - tracing goes on with the other rail's axis from there.
+- **Relabelling.** An axis x reaching its own chromosome's ladder end where rail x is taken but y is free becomes axis y, back to its split, if its split's rail y is still free (`canRelabel`, `relabelAxis`). The toast says so.
+  - At the loop's far end, the first axis traced back to arm A's split must be b, because arm A's axis a already left there. The user doesn't need to know which letter it got.
+- **Two loose axis ends of one trace meet** (while drawing an axis, or with one end selected and the other clicked).
+  - The same letter makes one axis.
+  - The other letter means two different homologues meet, so they pair up there, as at a partner's loose end. Joining them into one axis would pair a homologue with itself.
+- **Two pieces of one chromosome** (`traceJoin`):
+  - Joins involving an axis take the clicked ends, as joins between chromosomes already did.
+  - Where the axis being joined has a different letter from the end it meets, the piece joined on swaps a and b throughout (`swapRails`). That covers its axes' letters and the rails other chromosomes' axes joined it as. Each piece's letters were picked on their own, so this changes no topology.
+
+**Colours** (`railColor`, `strokeLadder(…, rails)`, `traceAttach`):
+- Each chromosome's homologues get two shades of its label colour: a = mixed 50% towards white, b = × 0.68. Rungs stay in the base colour.
+- Unpaired axes are drawn in their letter's shade. In the Axes table each homologue's swatch is its shade.
+- A ladder's rail a is drawn on its +normal side unless `traceAttach` flips it. It flips when most axes at its ends head to the other side (each axis votes with its letter and the side it heads to). An axis then leaves from its own letter's rail.
+- Where the two ends of a ladder disagree (the SC turned over), one end's axes cross. Before this, sides were picked by heading alone, and rails had no letter.
+
+**Tested** (scratch inv_test.js, sparse demo, Trace tool driven through its click handler):
+
+| Chromosome | Built how | Result |
+|---|---|---|
+| 1 | Inversion traced in one pass. Arm A, `F`, axis a, `Shift+F` (`F` toggled back to the axis and `Shift+F` again), loop, `F`. Axis a was taken back to arm A's split and became b (rail a was taken). The partner went on to arm E; `F` there could not follow the partner, so it synapsed again. Then arm E, and finally the loop start's open rail b was taken to arm E. | All 4 junctions have one ladder and one of each axis; status ok; homologues 1a / 1b paired with each other |
+| 2 | Both axes left loose first. `Shift+F` on axis a's end, then the loop ran up to axis b's loose end, then the rest. | The same |
+| 3 | Two pieces, each split, joined crosswise: P's axis a to Q's axis b (Q swapped its letters), then P's b to Q's other end (with the trace selected). | One piece, status ok, 3a / 3b paired |
+| 4 | Two pieces, each split. Axis a to axis a, then axis b drawn from P to Q's loose b end. | One piece, status ok, 4a / 4b paired |
+
+- **SNT round trip:** each synapsed part is a primary path and each axis a branch (e.g. `Chromosome 1 axis a (part 1)`). Save → reopen gives identical length rows and Axes tables.
+- **No regressions:** the four earlier split tests (splittest*.js) give the same results as before: bubble 5.27 / 2.09 / 2.14 µm ok, partner switches, rejoin points, both axes joining one ladder.
+- **Drawing:** junction axes leave from their own letter's rail.
+- **Demo pitfall for tests:** the demo has one bright track per chromosome. Clicks 0.15 µm either side of it snap both axes onto the same line, and the end clicked may then be the other axis's. Use offsets of at least 0.45 µm, or Alt+click.
+
+## Several nuclei in one image (2026-11-30)
+
+**Model** (`js/nuclei.js`). Regions are `{ id, name, box: [x0, y0, z0, x1, y1, z1] (voxels, end exclusive), source: 'proposed' | 'drawn' | 'imported', trace, traceRef }`.
+- The selected region's trace is `app.trace`, as before, so every tracing tool works unchanged.
+- Selecting another region parks `app.trace` and `app.traceRef` (the suggestions reference) in the region it belonged to, or in `imageTrace` for the whole image, and loads the new one.
+- The clipping box is animated to the region over 450 ms (ease in-out). It spans the whole depth while moving, so the slice views reuse their max projections; the region's own depth is set at the end.
+- While a region is selected, editing the clipping box sliders edits the region.
+
+**Tracing in a region.**
+- `runOp(…, { keepLocal: true })` returns the results box-sized instead of adding whole-image layers.
+- The trace keeps its ridge mask region-sized (`trace.maskLocal = { box, data }`). Its labels go into one labels layer all nuclei share, *Chromosomes · nuclei*.
+- On the 2048 × 2048 × 111 sample a whole-image labels layer is 0.9 GB, so one per nucleus is not an option.
+- `traceRefreshLabels` / `traceFillRegion` fill from `maskLocal`. For a nucleus they write only voxels in its own tube and on its own paths, including the paths of segments just removed. So where two regions overlap, each keeps the other's labels.
+- Deleting a nucleus clears only its own voxels, then refills any neighbour whose tube overlapped. Undoing the delete refills it.
+- Importing a `.traces` file into a selected nucleus works the same way, with the file's tube (`toTrace` now returns it box-sized).
+
+**Channel roles.** `channelStats` works on each channel's max projection, pooled to ≤ 1.5 Mpx:
+- *line*: how line-like the brightest 5% are, from the Hessian at σ ≈ 0.07 µm;
+- *blob*: how spot-like they are;
+- *cover*: the share of the field above a quarter of the robust range, after a 0.5 µm blur.
+
+`guessRoles` then assigns each role at most once:
+
+| Role | Rule |
+|---|---|
+| DAPI | excited at ≤ 420 nm; failing that, the channel covering the most of the field, if it is not the most line-like one and covers 1.5× the next |
+| ZYP1 | the most line-like of the rest |
+| HEI10 | the most spot-like, if its blob score is ≥ 0.2 and ≥ 1.3× the next one |
+| ASY1 | the most line-like one left |
+
+On `6-SIM Processing-06` this gives T4 = DAPI (405 nm), T2 = ZYP1, T3 = ASY1 and T1 = HEI10, which is right. It takes 2.8 s for 4 channels, mostly the max projections. Roles are stored by channel name in localStorage. `traceSCChannel` prefers ZYP1 and the axis channel falls back to ASY1.
+
+**Proposals** (`proposeNuclei`, on the ZYP1 max projection):
+1. Max-pool to ~0.25 µm pixels. *Track* pixels are those above 20% of the robust range over the median.
+2. Smooth the track mask at 0.5 µm and threshold it with Otsu (at least 0.04). Close it by 0.5 µm and fill holes.
+3. Seeds come from two sources:
+   - maxima of the track density at σ = 1.5 µm (1 µm window, at least 0.75 × the threshold);
+   - distance-transform maxima ≥ 1.2 µm that lie more than 3 µm from every other seed.
+4. Watershed on the density. Neighbours are merged where the neck between them is nearly as wide as the narrower one: border distance / peak distance ≥ 0.9.
+5. Each candidate is described by:
+   - area, solidity and axis ratio;
+   - *reach*: the 98th-percentile distance from the centre, over the radius of a disc of the same area;
+   - track density;
+   - *spill*: track pixels within 1.5 µm outside it that are not part of another nucleus-sized region, over those inside it.
+6. **One nucleus per box** (2026-12-01). The user asked that each region hold only one nucleus: one that cannot be cropped to just itself is left out.
+   - *Foreign* pixels are track pixels inside any other candidate region: a neighbour, a smeared nucleus or a fragment.
+   - A candidate whose own outline box already holds more than 2 foreign pixels (about 0.5 µm of track) is left out: *part of another nucleus in its box*.
+   - Debris (regions under 0.1 × the typical area) doesn't count for that.
+   - Margins: of the 4⁴ combinations of 0–3 pooled pixels per side (up to 0.6 µm), the one with the widest total (then the widest narrowest side) is used that takes in no more of any region's tracks than the outline box does. A prefix sum makes each test O(1).
+7. It is left out if:
+   - the image edge cuts it (box within 1 µm of the edge and centre closer than 0.9 typical radii);
+   - its area is < 0.45× or > 1.9× the median (*typical*) area;
+   - solidity < 0.8, ratio > 1.9, reach > 1.45 (a tail sticks out) or spill > 0.1 (smeared);
+   - its density is < 1.25× the threshold;
+   - part of another nucleus is in its box (step 6).
+8. Kept candidates become their cropped boxes. Each box's depth comes from the slices whose 98th percentile inside the box rises above 20% of the way from background to maximum, ± 0.5 µm.
+
+**On the sample** (20 whole or partial nuclei by eye: 3 at the edge, 3 smeared or damaged, ~14 good), it proposes **8 nuclei in 1.0 s**. Each box holds one whole, clean nucleus, checked on full-resolution crops of all 8.
+- Before step 6 it proposed 13. Five of those boxes took in tracks of a neighbour:
+  - the touching top-right cluster of 3, whose foreign pixels in the outline box were 106, 173 and 68;
+  - the diagonal pair on the left, with 3 and 10.
+  
+  These can't be cut down to one nucleus, so they are now left out.
+- Two kept boxes had a margin cut back on one or two sides. One kept nucleus has 1 foreign pixel: a speck of the edge nucleus beside it.
+
+It also leaves out:
+- the edge nuclei;
+- the smeared nucleus in the centre (reach 1.49, spill 0.11);
+- fragments and rings.
+
+Rejections of at least 0.3× the typical area are listed with their reason and drawn dashed red in Edit regions.
+
+**Files.**
+- **Regions:** `<image>_regions.json` with `format: 'synaptosnap-regions', version: 1`. It holds the image name, dims and spacing, the channel roles by name, and per region its name, source, box in voxels and µm, and trace file name.
+- **Traces:** *Save all traces* writes `<image>_<nucleus>.traces` into a picked folder (`showDirectoryPicker`; downloads elsewhere) and links each trace to its file. *Open trace files* assigns each file to the region containing the centre of its paths' box. Where there is none, it makes a region around them (1 µm / 0.5 µm margin).
+
+**Re-tested 2026-12-01** with one nucleus per box, headless on the sample:
+- Find gives 8 nuclei in 1.0 s.
+- Every later step gives the same results as below, with no errors:
+  - the animated selection (14 frames, longest 91 ms);
+  - an automatic trace in nucleus 2 (364 segments, 4 chromosomes, all 39 062 label voxels inside its box);
+  - the regions round trip;
+  - Save all and Open trace files;
+  - Edit regions;
+  - deleting a traced nucleus and undoing it.
+
+**Tested** (2026-11-30), driving the app by script, by real mouse drags and clicks in the built-in browser, and headless on the 3.7 GB sample:
+- the roles guess and Find nuclei;
+- selection: the box ends exactly on the region; the animation ran at 13 frames in 0.7 s, longest 110 ms (headless, Intel UHD 730);
+- a hand trace in nucleus 1 and an automatic trace in nucleus 2 (6.5 s, 212 segments, 4 chromosomes). Labels: 17 120 voxels, all inside nucleus 2's box;
+- a renumber in nucleus 2, which refreshed only its labels;
+- switching back and forth keeps each trace; `N` / `Shift+N`;
+- Export, then Import of the same file: same 13 boxes, traces kept;
+- Save all traces (2 files), then forgetting both traces and *Open trace files*: each file went back to its nucleus with the same chromosome count;
+- Edit regions: draw (depth found automatically), resize, move, undo, delete and undo-delete. Labels: 14 031 → 0 → 14 031 voxels;
+- deleting a traced nucleus clears exactly its labels; no errors.
 
 ## Test nuclei (Demo volume)
 

@@ -606,6 +606,7 @@ class App {
         return;
       }
       if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
+      if (e.key === 'Escape' && this.tool === 'regions') { this.nucEditToggle(false); return; }
       if (e.key === 'Escape') {
         if (this.tool === 'trace' && this.trace) {
           const t = this.trace;
@@ -622,14 +623,22 @@ class App {
       }
       if (!this.dims) return;
       const k = e.key;
+      // Edit regions: Delete removes the selected region, Ctrl+Z undoes a region edit
+      if (this.tool === 'regions') {
+        if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); const r = this.nucActive(); if (r) this.nucDelete(r.id); return; }
+        if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z') { e.preventDefault(); this.nucUndo(); return; }
+      }
+      // N / Shift+N: the next / previous nucleus
+      if ((k === 'n' || k === 'N') && !e.ctrlKey && !e.metaKey && !e.altKey && this.nucNext && this._nuc && this._nuc.list.length) { this.nucNext(e.shiftKey ? -1 : 1); return; }
       if (this.tool === 'trace' && this.trace) {
         const m = /^Digit(\d)$/.exec(e.code) || /^Numpad(\d)$/.exec(e.code);
         if (m) { e.preventDefault(); this.traceDigit(+m[1], e.shiftKey); return; }
         if (k === 'Backspace' && this.trace.tip) { e.preventDefault(); if (this.trace.tip.kind === 'node') this.traceUndo(); else this.traceFinish(); return; } // while tracing: take back the last stretch (or the start point)
         if (k === 'Backspace' || k === 'Delete') { e.preventDefault(); this.traceDigit(-1); return; } // Select mode: delete the selection; otherwise pick the Erase tool
         if (k === 'b' || k === 'B') { this.traceToggleBridge(); return; }
-        // F: split the trace in progress into its two axes (or pair them up again); Tab: the other axis
-        if ((k === 'f' || k === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); this.traceSplit(); return; }
+        // F: split the trace in progress into its two axes (or pair them up again); Shift+F: an axis synapses again here,
+        // with a new partner; Tab: the other axis
+        if ((k === 'f' || k === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); this.traceSplit(e.shiftKey); return; }
         if (k === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey && this.traceSwitchAxis()) { e.preventDefault(); return; }
         if (k === 'Enter' && this.trace.tip) { e.preventDefault(); this.traceFinish(); return; } // finish the trace being drawn
         if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z') { e.preventDefault(); this.traceUndo(); return; }
@@ -653,7 +662,7 @@ class App {
       else if ((k === '[' || k === ']') && this.trace) this.traceStepSegment(k === ']' ? 1 : -1); // previous / next segment along the chromosome (Segs dropdown)
       else if (k === 'Delete' && this.selected && e.shiftKey) this.removeLayer(this.selectedId);
     });
-    window.addEventListener('beforeunload', (e) => { if (this.history.length > 1 || (this.traceUnsaved && this.traceUnsaved())) { e.preventDefault(); e.returnValue = ''; } });
+    window.addEventListener('beforeunload', (e) => { if (this.history.length > 1 || (this.traceUnsaved && this.traceUnsaved()) || (this.nucAnyUnsaved && this.nucAnyUnsaved())) { e.preventDefault(); e.returnValue = ''; } });
   }
   cancelTask() {
     this.worker.cancel();
@@ -770,7 +779,7 @@ class App {
       return `${p.label.replace(/ \(.*\)/, '')}=${opt ? opt[1] : v}${/µm\)/.test(p.label) ? ' µm' : ''}`;
     }).join(', ');
   }
-  async runOp(def, inputs, params) {
+  async runOp(def, inputs, params, opts = {}) {
     if (!this.dims) return null;
     // Analyze-tab operations (def.roi) look only inside the clipping box; their results come back in
     // whole-image coordinates (layers full size, positions and voxel indices shifted by the box corner)
@@ -780,7 +789,13 @@ class App {
       : { op: def.id, inputs: inputs.map((L) => (L ? { data: L.data, kind: L.kind, dtype: L.dtype } : null)).filter(Boolean), dims: this.dims, spacing: this.spacing, params };
     const res = await this.task(def.name + (part ? ' in the clipping box…' : '…'), (p) => this.worker.call('op', args, [], p));
     if (!res) return null;
-    if (part) this.roiResult(res, part);
+    // opts.keepLocal (a nucleus's trace): layers stay box-sized and are not added; the caller places them
+    if (part) this.roiResult(res, part, { layers: !opts.keepLocal });
+    if (opts.keepLocal) {
+      this.log(def.name + (part ? ', clipping box ' + this.roiText(part) : '') + (res.info ? ' → ' + res.info : ''));
+      this.status((res.info ? res.info + ' — ' : '') + def.name + ' finished' + (this.lastTaskTime ? ` in ${this.lastTaskTime.toFixed(1)} s` : '') + '.');
+      return { res, part };
+    }
     const desc = def.name + (def.params.length ? ' (' + this.describeParams(def, params) + ')' : '') + (part ? ', clipping box ' + this.roiText(part) : '');
     const src = inputs[0];
     let last = null;
@@ -842,13 +857,13 @@ class App {
     const prm = def.roiParams ? def.roiParams(params, r) : params;
     return { op: def.id, inputs: inputs.filter(Boolean).map((L) => ({ data: this.roiCrop(L.data, r), kind: L.kind, dtype: L.dtype })), dims: [r.w, r.h, r.d], spacing: this.spacing, params: prm };
   }
-  /** Puts a box-sized result in whole-image coordinates, in place. */
-  roiResult(res, r) {
+  /** Puts a box-sized result in whole-image coordinates, in place. o.layers false: leave its layers box-sized. */
+  roiResult(res, r, o = {}) {
     const [sx, sy, sz] = this.spacing, off = [r.x0 * sx, r.y0 * sy, r.z0 * sz], vo = [r.x0, r.y0, r.z0];
     const um = (p) => p.map((v, k) => (k < 3 ? v + off[k] : v));   // new arrays: positions may be shared
     const PW = r.w * r.h;
     const vox = (i) => { const z = Math.floor(i / PW), q = i - z * PW, y = Math.floor(q / r.w); return ((z + r.z0) * r.H + y + r.y0) * r.W + q - y * r.w + r.x0; };
-    for (const L of res.layers || []) L.data = this.roiPaste(L.data, r);
+    if (o.layers !== false) for (const L of res.layers || []) L.data = this.roiPaste(L.data, r);
     if (res.points) for (const q of res.points) { q.x += r.x0; q.y += r.y0; q.z += r.z0; }               // voxels
     if (res.table) for (const row of res.table) {                                                          // centroids in µm, bbox in voxels
       row.cx += off[0]; row.cy += off[1]; row.cz += off[2];

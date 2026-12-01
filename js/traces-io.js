@@ -29,16 +29,19 @@
     return { text: new TextDecoder().decode(buf), gzip: false };
   }
   /** Import button: the browser's file dialog with a handle on the file where there is one (Chrome / Edge). */
-  async function pickTraces(app) {
+  async function pickTraces(app, o = {}) {
+    // with nuclei defined (Analyze › Nuclei), several files at once: each goes to the nucleus its paths lie in
+    const multi = o.multi != null ? o.multi : !!(app.nucOpenTraces && app._nuc && app._nuc.list.length);
+    const many = (items) => (multi && app.nucOpenTraces ? app.nucOpenTraces(items) : app.importTraces(items[0].file, items[0].handle || null));
     if (window.showOpenFilePicker) {
       try {
-        const [handle] = await window.showOpenFilePicker({ types: [{ description: 'SNT traces (Fiji)', accept: { 'application/octet-stream': ['.traces', '.xml'] } }] });
-        return app.importTraces(await handle.getFile(), handle);
+        const hs = await window.showOpenFilePicker({ multiple: multi, types: [{ description: 'SNT traces (Fiji)', accept: { 'application/octet-stream': ['.traces', '.xml'] } }] });
+        return many(await Promise.all(hs.map(async (handle) => ({ file: await handle.getFile(), handle }))));
       } catch (e) { if (e.name === 'AbortError') return; }
     }
     const inp = document.createElement('input');
-    inp.type = 'file'; inp.accept = '.traces,.xml';
-    inp.addEventListener('change', () => { if (inp.files[0]) app.importTraces(inp.files[0]); });
+    inp.type = 'file'; inp.accept = '.traces,.xml'; inp.multiple = multi;
+    inp.addEventListener('change', () => { if (inp.files.length) many([...inp.files].map((file) => ({ file }))); });
     inp.click();
   }
 
@@ -223,30 +226,41 @@
       }
     }
 
-    // voxels along each edge, and a thin tube around all of them (the mask labels spread into)
+    // voxels along each edge, and a thin tube around all of them (the mask labels spread into). The tube covers only the
+    // paths' bounding box (tube.box): a whole-image one took ~0.5 GB per file on a large stack.
     const { W, H, D } = { W: dims[0], H: dims[1], D: dims[2] }, P = W * H;
     const step = 0.4 * Math.min(sp[0], sp[1], sp[2]);
-    const tube = new Uint8Array(W * H * D);
     const rx = Math.max(1, Math.round(0.06 / sp[0])), ry = Math.max(1, Math.round(0.06 / sp[1])), rz = Math.max(1, Math.round(0.12 / sp[2]));
+    let bx0 = W, by0 = H, bz0 = D, bx1 = -1, by1 = -1, bz1 = -1;
     for (const e of edges) {
       const set = new Set();
       for (let i = 1; i < e.pts.length; i++) {
         const a = e.pts[i - 1], b = e.pts[i], n = Math.max(1, Math.ceil(dist(a, b) / step));
         for (let k = i === 1 ? 0 : 1; k <= n; k++) {
           const t = k / n, x = Math.round((a[0] + (b[0] - a[0]) * t) / sp[0]), y = Math.round((a[1] + (b[1] - a[1]) * t) / sp[1]), z = Math.round((a[2] + (b[2] - a[2]) * t) / sp[2]);
-          if (x >= 0 && x < W && y >= 0 && y < H && z >= 0 && z < D) set.add(z * P + y * W + x);
+          if (x >= 0 && x < W && y >= 0 && y < H && z >= 0 && z < D) {
+            set.add(z * P + y * W + x);
+            if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y; if (z < bz0) bz0 = z; if (z > bz1) bz1 = z;
+          }
         }
       }
       e.vox = Int32Array.from(set);
+    }
+    const tb = bx1 < 0 ? { x0: 0, y0: 0, z0: 0, w: 1, h: 1, d: 1, W, H, D } : (() => {
+      const x0 = Math.max(0, bx0 - rx), y0 = Math.max(0, by0 - ry), z0 = Math.max(0, bz0 - rz);
+      return { x0, y0, z0, w: Math.min(W, bx1 + rx + 1) - x0, h: Math.min(H, by1 + ry + 1) - y0, d: Math.min(D, bz1 + rz + 1) - z0, W, H, D };
+    })();
+    const tube = new Uint8Array(tb.w * tb.h * tb.d), TP = tb.w * tb.h;
+    for (const e of edges) {
       for (const v of e.vox) {
         const z0 = (v / P) | 0, r0 = v - z0 * P, y0 = (r0 / W) | 0, x0 = r0 - y0 * W;
         for (let dz = -rz; dz <= rz; dz++) {
-          const z = z0 + dz; if (z < 0 || z >= D) continue;
+          const z = z0 + dz; if (z < tb.z0 || z >= tb.z0 + tb.d) continue;
           for (let dy = -ry; dy <= ry; dy++) {
-            const y = y0 + dy; if (y < 0 || y >= H) continue;
+            const y = y0 + dy; if (y < tb.y0 || y >= tb.y0 + tb.h) continue;
             for (let dx = -rx; dx <= rx; dx++) {
-              const x = x0 + dx; if (x < 0 || x >= W) continue;
-              if ((dx / rx) ** 2 + (dy / ry) ** 2 + (dz / rz) ** 2 <= 1) tube[z * P + y * W + x] = 1;
+              const x = x0 + dx; if (x < tb.x0 || x >= tb.x0 + tb.w) continue;
+              if ((dx / rx) ** 2 + (dy / ry) ** 2 + (dz / rz) ** 2 <= 1) tube[(z - tb.z0) * TP + (y - tb.y0) * tb.w + (x - tb.x0)] = 1;
             }
           }
         }
@@ -254,7 +268,7 @@
     }
     const n = Math.max(0, ...edgeChrom);
     return {
-      edges, nodes, edgeChrom: Int32Array.from(edgeChrom), edgeChain: Int32Array.from(edgeChain), tube, warnings, n,
+      edges, nodes, edgeChrom: Int32Array.from(edgeChrom), edgeChain: Int32Array.from(edgeChain), tube: { box: tb, data: tube }, warnings, n,
       nPaths: use.length, nTrees: trees.size, named, nUnassigned: edgeChrom.filter((k) => !k).length,
     };
   }
@@ -471,7 +485,7 @@
     return await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
   }
 
-  window.SNTTraces = { readText, readTextInfo, pickTraces, parse, toTrace, write, trails, gzip, nameChrom };
+  window.SNTTraces = { readText, readTextInfo, pickTraces, parse, toTrace, write, trails, gzip, nameChrom, unitToUm };
 
   // ---------------------------------------------------------------- App integration
   Object.assign(App.prototype, {
@@ -479,38 +493,51 @@
      * Load an SNT .traces file as the trace. handle: a FileSystemFileHandle on it (Chrome / Edge, from the Open
      * dialog, the import button or a drop): then Save writes the edited trace back to that file.
      */
-    async importTraces(file, handle = null) {
+    async importTraces(file, handle = null, o = {}) {
       if (!this.dims) return this.toast('Open the image the traces were made on first, then import the .traces file.', 'warn');
       const t0 = this.trace;
-      if (t0 && this.traceUnsaved() && !confirm('The current trace has changes that are not saved to a file. Replace it with the imported one anyway?')) return;
-      if (t0 && !this.traceUnsaved() && t0.undo && t0.undo.length && !confirm('Replace the current trace, including your edits, with the imported one?')) return;
+      if (!o.force && t0 && this.traceUnsaved() && !confirm('The current trace has changes that are not saved to a file. Replace it with the imported one anyway?')) return;
+      if (!o.force && t0 && !this.traceUnsaved() && t0.undo && t0.undo.length && !confirm('Replace the current trace, including your edits, with the imported one?')) return;
       let R, info;
-      try { info = await readTextInfo(file); R = toTrace(parse(info.text), this); } catch (e) { return this.error('Could not read ' + file.name + ': ' + e.message); }
+      try { info = o.parsed ? o.parsed : await readTextInfo(file); R = o.trace || toTrace(parse(info.text), this); } catch (e) { return this.error('Could not read ' + file.name + ': ' + e.message); }
       if (!R.edges.length) return this.error(file.name + ' has no paths with at least two points.');
       const base = file.name.replace(/\.traces$/i, '');
       const ctx = this.proc.makeCtx(this.dims, this.spacing);
-      const mask = this.addLayer({ name: 'Trace tube · ' + base, kind: 'mask', data: R.tube, silent: true });
-      mask.disp.visible = false;
-      const labels = this.addLayer({ name: 'Chromosomes · ' + base, kind: 'labels', data: this.tracer.floodLabels(R.tube, ctx, R.edges, R.edgeChrom), silent: true });
+      // a nucleus selected (Analyze › Nuclei): its labels go into the labels layer all nuclei share, and its tube stays
+      // the size of its paths; otherwise a whole-image tube and labels layer, as before
+      const reg = this.nucActive ? this.nucActive() : null;
+      let labels, mask = null, maskLocal = null;
+      if (reg) {
+        maskLocal = R.tube; labels = this.nucLabelsLayer();
+        if (t0 && t0.maskLocal && t0.labelsLayer === labels) this.nucClearLabels(t0); // the trace it replaces: its labels go
+      } else {
+        const tube = this.roiPaste(R.tube.data, R.tube.box);
+        mask = this.addLayer({ name: 'Trace tube · ' + base, kind: 'mask', data: tube, silent: true });
+        mask.disp.visible = false;
+        labels = this.addLayer({ name: 'Chromosomes · ' + base, kind: 'labels', data: this.tracer.floodLabels(tube, ctx, R.edges, R.edgeChrom), silent: true });
+      }
       const w = Math.max(4 * Math.min(this.spacing[0], this.spacing[1]), 0.1);
       this.trace = {
         edges: R.edges, nodes: R.nodes, bridges: [], edgeChrom: R.edgeChrom, edgeChrom2: new Int32Array(R.edges.length),
         edgeChain: R.edgeChain, gapCands: [], mode: 'imported', nChains: R.nTrees, warnings: R.warnings, n: R.n,
         params: { width: w, maxGap: 0, maxBend: Math.PI / 3, minLen: 0, zPenalty: 1, zRef: Math.max(0.2, 3 * this.spacing[2]) },
-        labelsLayer: labels, maskLayer: mask, visible: true, sel: null, undo: [], shared: false, clickMode: 'trace', active: 1, anchor: null,
+        labelsLayer: labels, maskLayer: mask, maskLocal, visible: true, sel: null, undo: [], shared: false, clickMode: 'trace', active: 1, anchor: null,
         version: this.tracer.VERSION, source: file.name, nPaths: R.nPaths, named: R.named,
         // the file this trace is saved to (handle: null where the browser cannot write files), and the edit count at the last save
         file: { handle, name: file.name, gzip: info.gzip, fromImport: true }, edits: 0, savedEdits: 0,
       };
       this.selectedLabel = 0;
-      this.traceLabelsInit();   // the labels were just filled from these paths: edits refresh only what they change
+      // the labels were just filled from these paths (a nucleus: filled now, in its region): edits refresh only what they change
+      if (reg) this.traceRefreshLabels(true); else this.traceLabelsInit();
       this.traceSummary();
       this.layersChanged();
+      if (o.quiet) return R;
       this.ui.showTab('analyze');
       this.ui.refreshTrace();
       this.requestRender();
       this.status(`Imported ${R.nPaths} path${R.nPaths === 1 ? '' : 's'} from ${file.name}`);
-      this.toast(`Imported ${R.nPaths} SNT path${R.nPaths === 1 ? '' : 's'} as ${R.n} chromosome${R.n === 1 ? '' : 's'}`);
+      this.toast(`Imported ${R.nPaths} SNT path${R.nPaths === 1 ? '' : 's'} as ${R.n} chromosome${R.n === 1 ? '' : 's'}` + (reg ? ' for ' + reg.name : ''));
+      return R;
     },
     /** True when the trace has edits made since it was made, opened from a file or last saved. */
     traceUnsaved() {
@@ -554,7 +581,9 @@
       if (!t) return this.toast('Trace or import chromosomes first');
       const r = write(this, o);
       if (!r.nPaths) return this.toast(o.unassigned ? 'There are no traces to save' : 'No chromosomes are assigned yet — assign some, or tick "Include unassigned pieces"');
-      const base = t.file ? t.file.name.replace(/\.traces$/i, '') : (this.vol ? this.vol.name : 'volume');
+      // a nucleus's trace is named after the image and the nucleus ("image_Nucleus 3.traces")
+      const reg = this.nucActive ? this.nucActive() : null;
+      const base = t.file ? t.file.name.replace(/\.traces$/i, '') : (this.vol ? this.vol.name : 'volume') + (reg ? '_' + reg.name : '');
       const edits = t.edits || 0;
       let res;
       try {

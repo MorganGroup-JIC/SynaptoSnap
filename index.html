@@ -211,6 +211,10 @@
   table.data td.ok { color: var(--accent); }
   table.data td.bad { color: var(--warn); }
   body.tool-trace .slice-canvas, body.tool-trace #overlay { cursor: pointer; }
+  body.tool-regions .slice-canvas { cursor: crosshair; }
+  button.mini { padding: 0 6px; min-width: 0; line-height: 16px; font-size: 13px; }
+  table.nuc-list td:nth-child(2) { max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+  table.nuc-list td:first-child { width: 14px; padding-right: 0; }
   #zbar .check { margin: 0; white-space: nowrap; }
   ol.log { margin: 4px 0; padding-left: 20px; font-size: 12px; max-height: 200px; overflow: auto; color: var(--text); }
   ol.log li { margin: 2px 0; }
@@ -351,6 +355,7 @@
 <script src="js/tracepath.js"></script>
 <script src="js/tracer-ui.js"></script>
 <script src="js/traces-io.js"></script>
+<script src="js/nuclei.js"></script>
 <script>
   window.app = new App();
   document.getElementById('appVer').textContent = 'v' + APP_VERSION;

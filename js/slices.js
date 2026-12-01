@@ -311,6 +311,7 @@ class SliceView {
       }
     }
     drawTraceOverlay(this, ctx);
+    if (window.drawRegionsOverlay) drawRegionsOverlay(this, ctx);   // nuclei (nuclei.js)
     // line profile
     const lp = app.profileLine;
     if (lp && this.axis === 'xy') {
@@ -387,6 +388,12 @@ class SliceView {
         this.draw();
         return;
       }
+      // Edit regions (nuclei.js): drag to draw, move or resize a region in the XY view; Shift+drag pans
+      if (this.app.tool === 'regions' && this.axis === 'xy' && e.button === 0 && !e.shiftKey) {
+        this.drag = { regions: true };
+        this.app.nucPointer('down', this, mx, my, e);
+        return;
+      }
       const tr = this.app.trace;
       const editing = this.app.tool === 'trace' && tr;
       // left-drag strokes: Guide (XY views) and Erase (any slice view)
@@ -412,7 +419,9 @@ class SliceView {
       // Erase: the eraser's circle follows the mouse (while dragging, the stroke redraws the view anyway)
       else if (this.app.tool === 'trace' && tr && tr.clickMode === 'erase') { this.app.traceHoverAt = { view: this, u, v }; if (!this.drag) this.draw(); }
       else if (this.app.traceHoverAt) { this.app.traceHoverAt = null; this.draw(); }
+      if (this.app.tool === 'regions' && this.axis === 'xy' && !this.drag) this.app.nucPointer('hover', this, mx, my, e);
       if (!this.drag) return;
+      if (this.drag.regions) { this.app.nucPointer('move', this, mx, my, e); return; }
       if (this.drag.line) {
         const lp = this.app.profileLine;
         if (e.shiftKey) { // snap to horizontal / vertical
@@ -444,6 +453,7 @@ class SliceView {
       if (!this.drag) return;
       const d = this.drag;
       this.drag = null;
+      if (d.regions) { const r = cv.getBoundingClientRect(); this.app.nucPointer('up', this, e.clientX - r.left, e.clientY - r.top, e); return; }
       if (d.line) { this.app.profileDone(); return; }
       if (d.guide) {
         if (d.moved) { if (this.app.traceStroke && this.app.traceStroke.erase) this.app.traceEraseEnd(); else this.app.traceGuideEnd(); this.draw(); return; }
