@@ -9,7 +9,7 @@ const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'icon.svg',
   'js/version.js', 'js/layout.js', 'js/vendor/fzstd.js', 'js/czi.js', 'js/processing.js', 'js/tracing.js',
   'js/colormaps.js', 'js/renderer.js', 'js/slices.js', 'js/ops.js', 'js/ui.js', 'js/app.js', 'js/exporter.js',
-  'js/demo.js', 'js/demo-dense.js', 'js/tracepath.js', 'js/tracer-ui.js', 'js/traces-io.js',
+  'js/demo.js', 'js/demo-dense.js', 'js/tracepath.js', 'js/tracer-ui.js', 'js/traces-io.js', 'js/nuclei.js',
   'icons/icon-16.png', 'icons/icon-24.png', 'icons/icon-30.png', 'icons/icon-32.png', 'icons/icon-36.png',
   'icons/icon-48.png', 'icons/icon-64.png', 'icons/icon-192.png', 'icons/icon-256.png', 'icons/icon-512.png',
   'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png',

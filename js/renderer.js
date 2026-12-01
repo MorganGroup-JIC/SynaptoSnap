@@ -674,7 +674,8 @@ void main() {
         if ((l.o0 || l.o1) && window.traceTaper) window.traceTaper(S, l);
         if (l.ladder && window.strokeLadder) { // a synapsed stretch: two rails with rungs (tracer-ui.js), per run inside the box
           let run = [], s0 = 0, acc = 0, prev = null;
-          const flush = () => { if (run.length > 1) window.strokeLadder(ctx, run, s0, l.width); run = []; };
+          const rails = window.ladderRails ? window.ladderRails(l) : null;
+          const flush = () => { if (run.length > 1) window.strokeLadder(ctx, run, s0, l.width, undefined, rails); run = []; };
           for (const s of S) {
             if (!s) { flush(); prev = null; continue; }
             if (prev) acc += Math.hypot(s[0] - prev[0], s[1] - prev[1]);
