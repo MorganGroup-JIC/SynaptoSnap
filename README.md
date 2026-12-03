@@ -103,10 +103,15 @@ A field with many nuclei gets **one region per nucleus**, each with its own trac
   - Overlapping regions keep each other's labels.
 - **Save all traces…** writes each nucleus's trace to its own file, `<image>_<nucleus>.traces`, in a folder you pick. Each trace is then linked to its file, so **Save** (`Ctrl+S`) on a nucleus writes back to it. The files are ordinary SNT files.
 - **Open trace files…** opens several `.traces` files at once.
-  - Each goes to the nucleus whose region holds its paths; a region is made around a file's paths where there is none.
-  - A nucleus with unsaved changes is not overwritten.
+  - Each goes to the nucleus whose region holds most of its chromosomes; a region is made around a file's paths where there is none. A region grows a little where its trace sticks out of it, so none of the trace is cut off.
+  - Two files of one batch never go to the same nucleus: the second gets a region of its own.
+  - A file landing in a nucleus that already has another trace (or this file's trace with unsaved changes) asks first: **Replace** it, or give the file **its own region**.
+  - Opening a trace any other way (`Ctrl+O`, dropping it on the window, **Import** in the tracing panel) does the same once there are regions, whichever nucleus is selected. Dropping several `.traces` files at once opens them all this way.
+- **The order does not matter:**
+  - **Opened before Find nuclei:** a trace opened (or traced) before there were regions joins the nucleus that holds it, as soon as Find nuclei, Import… or a region you draw puts a region around it. A trace that spans several nuclei stays with the whole image.
+  - **Two traces before Find nuclei:** with no regions yet, a second trace file that lies apart from the trace shown (another nucleus) does not replace it. Each gets a region of its own. A file in the same place still replaces the trace shown, as before.
 - **Export… / Import…** save and load the regions as a small `.json` file: names, boxes in voxels and µm, the channel roles, and each region's trace file.
-  - Importing replaces the regions; traces stay with regions of the same name.
+  - Importing replaces the regions. Each trace goes with the new region that holds it (else one of the same name), and a region whose trace matches none of the new ones is kept.
   - Regions from an image of a different size are placed by their position in µm.
 - Closing the window asks first if any nucleus's trace has unsaved changes.
 
@@ -150,7 +155,7 @@ Pick the chromosome you are working on with the number buttons or keys `1`–`9`
 - **New trace:** click along a chromosome. The first click sets the start; each further click adds a stretch. New traces get the chromosome picked in the number row.
 - **Extend a trace:** click near one of its ends (shown as dots), then click where it should go.
 - **Join two traces:** click near an end of one, then near an end of the other. They are joined along a path through the image, and the result takes the number of the trace you clicked first. `Shift`+click selects a trace anywhere along it.
-- **Finish:** `Esc`, `Enter`, a right-click, or **✓ Done with this trace**. While drawing, `Backspace` takes back the last stretch.
+- **Finish:** `Esc`, `Enter`, a double-click (its first click places the last point), a right-click, or **✓ Done with this trace**. While drawing, `Backspace` takes back the last stretch.
 - `Alt`+click always places a point, even on another trace's end.
 - **Where to click:** single slices are more accurate than the max projection, because on a projection a click can't say which of two stacked tracks you mean. Where chromosomes are crowded, click every 2–3 µm and at sharp turns. If a stretch cuts across to a neighbour, press `Backspace` and click a point in between.
 - **Trace on:** the channel the path follows is shown under the click actions. It must be the ZYP1 channel.

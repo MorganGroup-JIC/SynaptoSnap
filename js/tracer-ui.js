@@ -269,7 +269,7 @@
     for (const h of list) h.partners = h.partnerIds.map((c) => byC.get(c).name).sort();
     return list.sort((p, q) => p.k - q.k || (p.name < q.name ? -1 : 1));
   }
-  const MODES = [['trace', 'Trace', 'Click points along a chromosome: the stretch between clicks follows the image (as in Fiji SNT), also over existing traces. Click near a trace\'s end (or Shift+click it anywhere) and then a point to extend it; then another trace\'s end to join them. Esc, Enter, a right-click or a click on the last point finishes.'],
+  const MODES = [['trace', 'Trace', 'Click points along a chromosome: the stretch between clicks follows the image (as in Fiji SNT), also over existing traces. Click near a trace\'s end (or Shift+click it anywhere) and then a point to extend it; then another trace\'s end to join them. Esc, Enter, a double-click, a right-click or a click on the last point finishes.'],
     ['erase', 'Erase', 'Drag over traces to erase the part under the brush; a trace erased in the middle becomes two. Click a trace to erase all of it. Ctrl+Z restores.'],
     ['paint', 'Paint', 'Click a track to give the whole confident track to the active chromosome (Alt+click = one segment only)'],
     ['select', 'Select', 'Click a segment or gap, then press a number to reassign it']];
@@ -2473,7 +2473,7 @@
         if (k > 0 && this.traceSuggestAccept(k)) return;
         const s = this.traceSuggestions();
         this.toast(s ? `There is no suggestion ${k}: press ${s.list.length > 1 ? '1–' + s.list.length : '1'} to take ${s.list.length > 1 ? 'one' : 'it'}.`
-          : 'A trace is in progress, so the number keys only take suggestions. To pick another chromosome, finish this trace first: Esc, Enter, a right-click or the Done button. (The number buttons in the panel renumber the trace in progress.)');
+          : 'A trace is in progress, so the number keys only take suggestions. To pick another chromosome, finish this trace first: Esc, Enter, a double-click, a right-click or the Done button. (The number buttons in the panel renumber the trace in progress.)');
         return;
       }
       if (k === DEL && t.clickMode === 'select') { this.traceDeleteSel(); return; }
@@ -3235,7 +3235,7 @@
         eraseRow = this.eraseSlider.el;
       }
       // finishing the trace in progress, so that the next click (or number) starts a new one
-      this.traceDoneBtn = h('button', { class: 'wide', style: { display: 'none' }, title: 'Finish the trace in progress (Esc, Enter or a right-click do the same). Then the number keys pick a chromosome again and the next click starts a new trace.', onclick: () => app.traceFinish() }, '✓ Done with this trace (Esc)');
+      this.traceDoneBtn = h('button', { class: 'wide', style: { display: 'none' }, title: 'Finish the trace in progress (Esc, Enter, a double-click or a right-click do the same). Then the number keys pick a chromosome again and the next click starts a new trace.', onclick: () => app.traceFinish() }, '✓ Done with this trace (Esc)');
       // splitting the trace in progress into its two axes, and switching between them (filled in by refreshTraceSelection)
       this.traceSplitRow = h('div', { class: 'btns', style: { display: 'none' } });
       // Select mode: what the selected segment is (synapsed, axis a / b) and which rail an axis joined
@@ -3348,10 +3348,10 @@
         else if (tp.kind === 'trace') this.traceSelInfo.textContent = `Trace selected (${name(tp.k)}, ends marked white). Click a point to extend it from its nearest end, or near another trace's end (Shift+click: anywhere on it) to join it on at the closest ends; it stays selected, so you can keep going. Esc, Enter or a right-click lets go.`;
         else if (tp.ax) {
           const ai = app.traceAxisImage();
-          this.traceSelInfo.textContent = `Tracing unpaired axis ${tp.ax} of ${name(tp.k)}, on ${ai ? ai.name : (app.traceImage() || { name: '?' }).name + ' (pick the axis channel, e.g. ASY1, under Axes on)'}: click the next point. Tab: axis ${otherAx(tp.ax)}. F, or a click on its partner's end (white dot): the two pair up again there. A click near another trace's end: this axis joins it there (a partner switch). Esc finishes (the axis stays unpaired to its end).`;
+          this.traceSelInfo.textContent = `Tracing unpaired axis ${tp.ax} of ${name(tp.k)}, on ${ai ? ai.name : (app.traceImage() || { name: '?' }).name + ' (pick the axis channel, e.g. ASY1, under Axes on)'}: click the next point. Tab: axis ${otherAx(tp.ax)}. F, or a click on its partner's end (white dot): the two pair up again there. A click near another trace's end: this axis joins it there (a partner switch). Esc or a double-click finishes (the axis stays unpaired to its end).`;
         } else {
           const len = tp.own.reduce((s2, i) => s2 + (t.edges[i] ? t.edges[i].length : 0), 0);
-          this.traceSelInfo.textContent = `Tracing (${name(tp.k)}, ${fmtNum(len)} µm so far): click the next point, or another trace to join it. ${tp.k > 0 ? 'F splits it into its two axes here (asynapsis, a partner switch). ' : ''}Esc, Enter, a right-click or a click on the last point finishes; Ctrl+Z takes back the last stretch.`;
+          this.traceSelInfo.textContent = `Tracing (${name(tp.k)}, ${fmtNum(len)} µm so far): click the next point, or another trace to join it. ${tp.k > 0 ? 'F splits it into its two axes here (asynapsis, a partner switch). ' : ''}Esc, Enter, a double-click, a right-click or a click on the last point finishes; Ctrl+Z takes back the last stretch.`;
         }
         if (tp) this.traceSelInfo.textContent += ' ' + app.traceSuggestInfo();
         return;

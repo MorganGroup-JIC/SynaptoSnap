@@ -32,7 +32,7 @@
   async function pickTraces(app, o = {}) {
     // with nuclei defined (Analyze › Nuclei), several files at once: each goes to the nucleus its paths lie in
     const multi = o.multi != null ? o.multi : !!(app.nucOpenTraces && app._nuc && app._nuc.list.length);
-    const many = (items) => (multi && app.nucOpenTraces ? app.nucOpenTraces(items) : app.importTraces(items[0].file, items[0].handle || null));
+    const many = (items) => (multi && app.nucOpenTraces ? app.nucOpenTraces(items) : app.openTracesFile(items[0].file, items[0].handle || null));
     if (window.showOpenFilePicker) {
       try {
         const hs = await window.showOpenFilePicker({ multiple: multi, types: [{ description: 'SNT traces (Fiji)', accept: { 'application/octet-stream': ['.traces', '.xml'] } }] });
@@ -511,6 +511,8 @@
         maskLocal = R.tube; labels = this.nucLabelsLayer();
         if (t0 && t0.maskLocal && t0.labelsLayer === labels) this.nucClearLabels(t0); // the trace it replaces: its labels go
       } else {
+        // the trace it replaces: the layers made when it was opened go with it (its labels would still show)
+        if (t0) for (const L of [t0.labelsLayer, t0.maskLayer]) if (L && L.madeForTrace === t0 && this.layers.includes(L)) this.removeLayer(L.id);
         const tube = this.roiPaste(R.tube.data, R.tube.box);
         mask = this.addLayer({ name: 'Trace tube · ' + base, kind: 'mask', data: tube, silent: true });
         mask.disp.visible = false;
@@ -526,6 +528,7 @@
         // the file this trace is saved to (handle: null where the browser cannot write files), and the edit count at the last save
         file: { handle, name: file.name, gzip: info.gzip, fromImport: true }, edits: 0, savedEdits: 0,
       };
+      for (const L of [mask, reg ? null : labels]) if (L) L.madeForTrace = this.trace;
       this.selectedLabel = 0;
       // the labels were just filled from these paths (a nucleus: filled now, in its region): edits refresh only what they change
       if (reg) this.traceRefreshLabels(true); else this.traceLabelsInit();
