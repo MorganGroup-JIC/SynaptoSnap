@@ -503,6 +503,15 @@
     nucActive() { const N = this._nuc; return N && N.active != null ? N.list.find((r) => r.id === N.active) || null : null; },
     /** A region's trace (the one being edited for the selected region). */
     nucTraceOf(r) { return r === this.nucActive() ? this.trace : r.trace; },
+    /**
+     * The nuclei's traces shown alongside the one being edited: all of them while the whole image is shown (no nucleus
+     * selected) and in Edit regions; none while a nucleus is selected (its region is the clipping box).
+     */
+    nucOtherTraces() {
+      const N = this._nuc;
+      if (!N || !N.list.length || (N.active != null && this.tool !== 'regions')) return [];
+      return N.list.map((r) => this.nucTraceOf(r)).filter((t) => t && t !== this.trace && t.edges && t.edges.length);
+    },
     /** A region box (voxels [x0, y0, z0, x1, y1, z1], end exclusive) as a clipping box (0–1). */
     nucNorm(b) { const [W, H, D] = this.dims; return [b[0] / W, b[1] / H, b[2] / D, b[3] / W, b[4] / H, b[5] / D]; },
     nucAdd(box, o = {}) {
@@ -998,9 +1007,19 @@
 
   // ------------------------------------------------------------ drawing: regions on the XY view
   /**
+   * The other nuclei's traces on a slice view (XY, XZ and YZ), drawn as the one being edited is (ladders with both
+   * shades, axes, ends; faded away from the plane): with no nucleus selected (the whole image) and in Edit regions.
+   * Drawn before the trace being edited, so that one stays on top.
+   */
+  window.drawNucleiTraces = function (view, ctx) {
+    const app = view.app;
+    if (!app.dims || !window.drawTracePaths) return;
+    for (const t of app.nucOtherTraces()) drawTracePaths(view, ctx, app.traceLines(t), app.traceEnds(t));
+  };
+  /**
    * The regions on an XY slice view: with no nucleus selected (the whole image) and in Edit regions. Proposed ones
    * dashed blue, others yellow, traced ones green, the selected one white (with handles in Edit regions); left-out
-   * proposals dashed red in Edit regions; the other nuclei's traces faint.
+   * proposals dashed red in Edit regions.
    */
   window.drawRegionsOverlay = function (view, ctx) {
     const app = view.app, N = app._nuc;
@@ -1022,22 +1041,6 @@
       const [x, y, w, h] = rect(c.box);
       ctx.globalAlpha = 0.8; ctx.setLineDash([3, 4]); ctx.strokeStyle = COLOR.rejected; ctx.lineWidth = 1; ctx.strokeRect(x, y, w, h); ctx.setLineDash([]);
       label('left out: ' + c.why[0], x, y + h + 2, COLOR.rejected);
-    }
-    ctx.globalAlpha = 1;
-    // the other nuclei's traces, faint
-    for (const r of N.list) {
-      const t = app.nucTraceOf(r);
-      if (!t || !t.edges || t === app.trace) continue;
-      ctx.lineWidth = 1.2; ctx.globalAlpha = 0.7;
-      t.edges.forEach((e, i) => {
-        const k = t.edgeChrom[i];
-        if (!k) return;
-        const c = Colormaps.labelColor(k);
-        ctx.strokeStyle = `rgb(${c.map((v) => Math.round(v * 255)).join(',')})`;
-        ctx.beginPath();
-        e.pts.forEach((p, j) => { const [X, Y] = view.toScreen(p[0] / sx + 0.5, p[1] / sy + 0.5); if (j) ctx.lineTo(X, Y); else ctx.moveTo(X, Y); });
-        ctx.stroke();
-      });
     }
     ctx.globalAlpha = 1;
     for (const r of N.list) {
@@ -1092,7 +1095,7 @@
         h('button', { disabled: !N.list.length || null, title: 'Save the regions (boxes, names, channel roles) as a .json file', onclick: () => app.nucExport() }, 'Export…'));
       // the regions
       const tbody = h('tbody'), act = app.nucActive();
-      const whole = h('tr', { class: !act ? 'sel' : null, title: 'The whole image (and its own trace, if any)', onclick: () => app.nucSelect(null) },
+      const whole = h('tr', { class: !act ? 'sel' : null, title: 'The whole image, with every nucleus\'s trace shown (in all views); its own trace, if any, is the one edited', onclick: () => app.nucSelect(null) },
         h('td', null, ''), h('td', { style: { textAlign: 'left' } }, 'Whole image'), h('td', null, ''), h('td', null, ''), h('td', null, ''));
       tbody.append(whole);
       for (const r of N.list) {
@@ -1123,7 +1126,7 @@
       host.append(h('label', { class: 'sub' }, 'Channels'), ...roleRows, ...(guessBtn ? [h('div', { class: 'btns' }, guessBtn)] : []), btns);
       if (N.info) host.append(h('p', { class: 'muted small' }, N.info));
       host.append(table, files,
-        h('p', { class: 'muted small' }, 'Click a region to frame it and work on its trace; N / Shift+N go to the next / previous one. With one selected, the clipping box sliders (Render tab) change its region, depth included.'));
+        h('p', { class: 'muted small' }, 'Click a region to frame it and work on its trace; N / Shift+N go to the next / previous one. Whole image shows every nucleus\'s trace at once. With one selected, the clipping box sliders (Render tab) change its region, depth included.'));
     },
   });
 })();

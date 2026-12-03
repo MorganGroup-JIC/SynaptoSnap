@@ -417,6 +417,14 @@ The data model could already hold this: each node has one synapsed segment and o
 - The clipping box is animated to the region over 450 ms (ease in-out). It spans the whole depth while moving, so the slice views reuse their max projections; the region's own depth is set at the end.
 - While a region is selected, editing the clipping box sliders edits the region.
 
+**All nuclei at once (2026-12-02).** With no region selected (Whole image), and in Edit regions, `nucOtherTraces()` lists every other region's trace.
+- `traceLines(t)` and `traceEnds(t)` take any trace. For one that is not `app.trace` they leave out the selection, edit marks and suggestions.
+- Slice views draw those traces before `app.trace` with `drawTracePaths` (`drawNucleiTraces`, in XY, XZ and YZ). That is the same drawing the edited trace uses: depth fade, clipping box, ladders with `colA` / `colB` per stretch, axis junction bars, end dots and rings.
+- The 3D overlay gets them as `others: [{ lines, ends }]` and draws each with `renderer.drawTraceSet`, underneath the edited trace.
+- They are not hit-tested: clicks act only on `app.trace`.
+- **Cost on the 2048 × 2048 × 111 sample** (3 nuclei traced: 127, 364 and 139 segments; headless Edge, Intel UHD 730): 11 ms per 3D frame; 20 ms per XY slice frame and 11–12 ms per XZ or YZ frame, image included.
+- **Checked:** on the demo, a nucleus's trace with 3 split chromosomes gives the same lines whether selected or not (22 lines, 15 ladders with both rail colours, 4 junctions). rail_test.js gives the same results as before the change.
+
 **Tracing in a region.**
 - `runOp(…, { keepLocal: true })` returns the results box-sized instead of adding whole-image layers.
 - The trace keeps its ridge mask region-sized (`trace.maskLocal = { box, data }`). Its labels go into one labels layer all nuclei share, *Chromosomes · nuclei*.

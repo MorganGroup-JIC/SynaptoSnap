@@ -94,6 +94,10 @@ A field with many nuclei gets **one region per nucleus**, each with its own trac
 - **Pick a nucleus** by clicking its row, or with `N` / `Shift+N`.
   - The clipping box moves smoothly to it, and its trace becomes the one shown and edited. The trace of the nucleus you left is kept with it.
   - With a nucleus selected, the clipping box sliders (Render tab) change its region. Double-click a name to rename it.
+- **See every traced nucleus at once:** click **Whole image** at the top of the list.
+  - Every nucleus's trace is drawn as it is when selected: ladders with both rail shades, unpaired axes in their own shade, end dots and split rings.
+  - This shows in all the views: XY, XZ and YZ (away from the slice they fade, as usual) and 3D, together with the *Chromosomes · nuclei* labels.
+  - These traces are only shown here. To edit one, pick its nucleus.
 - **Tracing in a nucleus:** the automatic trace and tracing by hand both work inside the selected nucleus's region.
   - All nuclei's chromosome labels share one layer, *Chromosomes · nuclei*, each in its own region, so a big stack does not get a whole-image layer per nucleus.
   - Overlapping regions keep each other's labels.

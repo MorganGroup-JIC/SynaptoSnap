@@ -310,6 +310,7 @@ class SliceView {
         ctx.beginPath(); ctx.arc(X, Y, Math.max(2, rr), 0, 6.2832); ctx.stroke();
       }
     }
+    if (window.drawNucleiTraces) drawNucleiTraces(this, ctx);   // the other nuclei's traces (nuclei.js)
     drawTraceOverlay(this, ctx);
     if (window.drawRegionsOverlay) drawRegionsOverlay(this, ctx);   // nuclei (nuclei.js)
     // line profile

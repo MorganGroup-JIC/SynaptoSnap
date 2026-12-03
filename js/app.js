@@ -520,6 +520,8 @@ class App {
       boxColor: this.bgColor === '#ffffff' ? 'rgba(0,0,0,0.4)' : 'rgba(255,255,255,0.4)',
       points: this.points ? { visible: this.points.visible, list: this.points.list, color: this.points.color, size: this.points.size } : null,
       lines: this.traceLines ? this.traceLines() : null, ends: this.traceEnds ? this.traceEnds() : null,
+      // the other nuclei's traces while the whole image is shown (nuclei.js), under the one being edited
+      others: this.nucOtherTraces ? this.nucOtherTraces().map((t) => ({ lines: this.traceLines(t), ends: this.traceEnds(t) })) : null,
     });
     const nVis = this.layers.filter((L) => L.disp.visible && (L.kind === 'intensity' || L.kind === 'mask')).length;
     $('#v3dBadge').textContent = '3D · ' + { mip: 'MIP', amip: 'Attenuated MIP', dvr: 'Translucent', iso: 'Iso-surface', minip: 'MinIP', avg: 'Average' }[this.rs.mode] + (nVis > 6 ? ' · showing first 6 visible layers' : '');

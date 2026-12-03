@@ -620,6 +620,57 @@ void main() {
     return [(c[0] / c[3] * 0.5 + 0.5) * this.canvas.width / dpr, (1 - (c[1] / c[3] * 0.5 + 0.5)) * this.canvas.height / dpr, c[2] / c[3]];
   }
 
+  /** One trace's lines and ends on the 3D overlay (tracer-ui.js traceLines / traceEnds); proj: µm point -> screen, or null outside the box. */
+  drawTraceSet(ctx, lines, ends, proj) {
+    // unpaired axes start from the sides of the ladder they leave (tracer-ui.js: l.o0 / l.o1 screen offsets)
+    if (lines.junctions && window.traceAttach) window.traceAttach(lines.junctions, proj);
+    for (const l of lines) {
+      ctx.globalAlpha = l.alpha != null ? l.alpha : 1;
+      ctx.strokeStyle = l.color; ctx.lineWidth = l.width; ctx.setLineDash(l.dash || []);
+      // an axis leaving a ladder starts on its rail and eases onto its own course (tracer-ui.js)
+      const S = (l.o0 || l.o1) && window.traceDensify ? window.traceDensify(l, proj).map(proj) : l.pts.map(proj);
+      if ((l.o0 || l.o1) && window.traceTaper) window.traceTaper(S, l);
+      if (l.ladder && window.strokeLadder) { // a synapsed stretch: two rails with rungs (tracer-ui.js), per run inside the box
+        let run = [], s0 = 0, acc = 0, prev = null;
+        const rails = window.ladderRails ? window.ladderRails(l) : null;
+        const flush = () => { if (run.length > 1) window.strokeLadder(ctx, run, s0, l.width, undefined, rails); run = []; };
+        for (const s of S) {
+          if (!s) { flush(); prev = null; continue; }
+          if (prev) acc += Math.hypot(s[0] - prev[0], s[1] - prev[1]);
+          if (!run.length) s0 = acc;
+          run.push(s); prev = s;
+        }
+        flush();
+        continue;
+      }
+      ctx.beginPath();
+      let prev = null;
+      for (const s of S) {
+        if (s && prev) ctx.lineTo(s[0], s[1]); else if (s) ctx.moveTo(s[0], s[1]);
+        prev = s;
+      }
+      ctx.stroke();
+    }
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
+    // where axes leave a ladder: a bar across its end, in place of the end dot or split ring there (tracer-ui.js)
+    const J = (lines.junctions || []).filter((j) => j.bar && proj(j.p));
+    if (window.traceBars) window.traceBars(ctx, J);
+    const atBar = new Set(J.map((j) => j.p));
+    for (const e of ends || []) {
+      if (atBar.has(e.p) && !e.big && !e.label) continue;
+      const s = proj(e.p);
+      if (!s) continue;
+      if (e.label && window.drawNumberBadge) { window.drawNumberBadge(ctx, s[0], s[1], e.color, e.label); continue; }
+      if (e.ring) { // a split: a ring in the chromosome's colour
+        ctx.fillStyle = '#000'; ctx.strokeStyle = e.color; ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.arc(s[0], s[1], 5, 0, 6.2832); ctx.fill(); ctx.stroke();
+        continue;
+      }
+      ctx.fillStyle = e.color; ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(s[0], s[1], 4.5, 0, 6.2832); ctx.fill(); ctx.stroke();
+    }
+  }
+
   drawOverlay(o) {
     const ctx = this.octx, W = this.overlay.width, H = this.overlay.height;
     const dpr = W / (this.overlay.clientWidth || 1);
@@ -656,7 +707,9 @@ void main() {
         if (r > 2) ctx.stroke();
       }
     }
-    if (o.lines && o.lines.length) {
+    // traces: the other nuclei's (o.others: [{ lines, ends }]) underneath, then the one being edited
+    const sets = (o.others || []).concat(o.lines ? [{ lines: o.lines, ends: o.ends }] : []).filter((s) => s.lines && s.lines.length);
+    if (sets.length) {
       const [W3, H3, D3] = this.dims, [sx, sy, sz] = this.spacing;
       const pl = o.plane && o.plane.on ? o.plane : null;
       const toTex = (p) => [(p[0] / sx + 0.5) / W3, (p[1] / sy + 0.5) / H3, (p[2] / sz + 0.5) / D3];
@@ -664,53 +717,7 @@ void main() {
         (!pl || pl.normal[0] * t[0] + pl.normal[1] * t[1] + pl.normal[2] * t[2] + pl.offset >= 0);
       ctx.lineCap = 'round'; ctx.lineJoin = 'round';
       const proj = (p) => { const t = toTex(p); return inside(t) ? this.project(t, M) : null; };
-      // unpaired axes start from the sides of the ladder they leave (tracer-ui.js: l.o0 / l.o1 screen offsets)
-      if (o.lines.junctions && window.traceAttach) window.traceAttach(o.lines.junctions, proj);
-      for (const l of o.lines) {
-        ctx.globalAlpha = l.alpha != null ? l.alpha : 1;
-        ctx.strokeStyle = l.color; ctx.lineWidth = l.width; ctx.setLineDash(l.dash || []);
-        // an axis leaving a ladder starts on its rail and eases onto its own course (tracer-ui.js)
-        const S = (l.o0 || l.o1) && window.traceDensify ? window.traceDensify(l, proj).map(proj) : l.pts.map(proj);
-        if ((l.o0 || l.o1) && window.traceTaper) window.traceTaper(S, l);
-        if (l.ladder && window.strokeLadder) { // a synapsed stretch: two rails with rungs (tracer-ui.js), per run inside the box
-          let run = [], s0 = 0, acc = 0, prev = null;
-          const rails = window.ladderRails ? window.ladderRails(l) : null;
-          const flush = () => { if (run.length > 1) window.strokeLadder(ctx, run, s0, l.width, undefined, rails); run = []; };
-          for (const s of S) {
-            if (!s) { flush(); prev = null; continue; }
-            if (prev) acc += Math.hypot(s[0] - prev[0], s[1] - prev[1]);
-            if (!run.length) s0 = acc;
-            run.push(s); prev = s;
-          }
-          flush();
-          continue;
-        }
-        ctx.beginPath();
-        let prev = null;
-        for (const s of S) {
-          if (s && prev) ctx.lineTo(s[0], s[1]); else if (s) ctx.moveTo(s[0], s[1]);
-          prev = s;
-        }
-        ctx.stroke();
-      }
-      ctx.setLineDash([]); ctx.globalAlpha = 1;
-      // where axes leave a ladder: a bar across its end, in place of the end dot or split ring there (tracer-ui.js)
-      const J = (o.lines.junctions || []).filter((j) => j.bar && proj(j.p));
-      if (window.traceBars) window.traceBars(ctx, J);
-      const atBar = new Set(J.map((j) => j.p));
-      for (const e of o.ends || []) {
-        if (atBar.has(e.p) && !e.big && !e.label) continue;
-        const s = proj(e.p);
-        if (!s) continue;
-        if (e.label && window.drawNumberBadge) { window.drawNumberBadge(ctx, s[0], s[1], e.color, e.label); continue; }
-        if (e.ring) { // a split: a ring in the chromosome's colour
-          ctx.fillStyle = '#000'; ctx.strokeStyle = e.color; ctx.lineWidth = 2.2;
-          ctx.beginPath(); ctx.arc(s[0], s[1], 5, 0, 6.2832); ctx.fill(); ctx.stroke();
-          continue;
-        }
-        ctx.fillStyle = e.color; ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.arc(s[0], s[1], 4.5, 0, 6.2832); ctx.fill(); ctx.stroke();
-      }
+      for (const set of sets) this.drawTraceSet(ctx, set.lines, set.ends, proj);
     }
     if (o.showAxes) {
       const R = this.camera.R, x0 = 46, y0 = this.overlay.clientHeight - 46, L = 30;
