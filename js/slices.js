@@ -287,7 +287,7 @@ class SliceView {
     if (app.showCrosshair) {
       const [u, v] = this.axis === 'xy' ? [c[0], c[1]] : this.axis === 'xz' ? [c[0], c[2]] : [c[2], c[1]];
       const [sx, sy] = this.toScreen(u + 0.5, v + 0.5);
-      ctx.strokeStyle = 'rgba(94,200,168,0.55)';
+      ctx.strokeStyle = 'rgba(199,203,225,0.55)';
       ctx.lineWidth = 1;
       ctx.setLineDash([4, 4]);
       ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, this.host.clientHeight); ctx.moveTo(0, sy); ctx.lineTo(this.host.clientWidth, sy); ctx.stroke();
