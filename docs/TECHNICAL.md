@@ -87,7 +87,7 @@ A **trace** here means one continuous line: for a chromosome, its connected piec
 - **Joining two traces:** click near an end of one trace, then near an end of another. They are joined between their closest ends, along a path traced through the image. The joined trace stays selected, so you can keep joining the next piece or extending it, until `Esc`. While you draw, a click near another trace's end joins the trace you're drawing to that trace.
 - **Shift+click** selects a trace anywhere along it, to extend or join it.
 - **Numbers after a join:** the result is one trace, so it gets one chromosome. The trace you clicked first keeps its number and the other takes it. A trace you are drawing from scratch takes the number of the trace it joins, if that has one. The message says what changed.
-- **Finishing:** `Esc`, `Enter`, a right-click, or a click on the last point. While you draw, `Backspace` or `Ctrl+Z` takes back the last stretch. Once a trace is finished, `Ctrl+Z` undoes as usual and does not resume drawing.
+- **Finishing:** `Esc`, `Enter`, a double-click, a right-click, or a click on the last point. A double-click's first click places a point as usual. Its second click (within 500 ms and 8 px of the first, by `e.timeStamp`, so a slow first stretch does not stretch the gap) only finishes. It never starts a new trace, even when the first click already finished one. In 3D it then does not reset the view. While you draw, `Backspace` or `Ctrl+Z` takes back the last stretch. Once a trace is finished, `Ctrl+Z` undoes as usual and does not resume drawing.
 - **Clicks on traces:** in a slice view, a click counts as a click on a trace only within 8 screen pixels of one of its ends. Anywhere else it places a point, as in SNT. `Alt`+click always places a point, even at an end.
 - **Where a click lands, single slice:** it snaps to the brightest voxel within ±3 pixels and ±0.2 µm in depth.
 - **Where a click lands, max projection:** the click doesn't say which depth you mean. Every bright layer at that spot is kept as a candidate, and the path search picks the layer the track continues into.
@@ -202,7 +202,7 @@ The last row is from the real interface: a click every 2.5 µm along hand-traced
 - **Number keys:**
   - **No trace in progress:** they pick the chromosome for the next trace.
   - **Trace in progress** (being drawn, or selected to extend): they only take suggestions; another number shows a reminder and changes nothing. The number buttons in the panel still renumber the trace in progress.
-- **Finishing a trace** before starting another: `Esc`, `Enter`, a right-click, or **✓ Done with this trace** under the chromosome buttons. The line at the bottom of the XY view always says what the keys do at that moment.
+- **Finishing a trace** before starting another: `Esc`, `Enter`, a double-click, a right-click, or **✓ Done with this trace** under the chromosome buttons. The line at the bottom of the XY view always says what the keys do at that moment.
 
 How often they are right, from your hand traces. Tips were placed every 2.5 µm along each hand trace, with the trace so far made of Trace-tool clicks; a suggestion counts as right if all of it, up to where it stops, lies within 0.25 µm of the hand trace.
 
@@ -417,6 +417,14 @@ The data model could already hold this: each node has one synapsed segment and o
 - The clipping box is animated to the region over 450 ms (ease in-out). It spans the whole depth while moving, so the slice views reuse their max projections; the region's own depth is set at the end.
 - While a region is selected, editing the clipping box sliders edits the region.
 
+**All nuclei at once (2026-12-02).** With no region selected (Whole image), and in Edit regions, `nucOtherTraces()` lists every other region's trace.
+- `traceLines(t)` and `traceEnds(t)` take any trace. For one that is not `app.trace` they leave out the selection, edit marks and suggestions.
+- Slice views draw those traces before `app.trace` with `drawTracePaths` (`drawNucleiTraces`, in XY, XZ and YZ). That is the same drawing the edited trace uses: depth fade, clipping box, ladders with `colA` / `colB` per stretch, axis junction bars, end dots and rings.
+- The 3D overlay gets them as `others: [{ lines, ends }]` and draws each with `renderer.drawTraceSet`, underneath the edited trace.
+- They are not hit-tested: clicks act only on `app.trace`.
+- **Cost on the 2048 × 2048 × 111 sample** (3 nuclei traced: 127, 364 and 139 segments; headless Edge, Intel UHD 730): 11 ms per 3D frame; 20 ms per XY slice frame and 11–12 ms per XZ or YZ frame, image included.
+- **Checked:** on the demo, a nucleus's trace with 3 split chromosomes gives the same lines whether selected or not (22 lines, 15 ladders with both rail colours, 4 junctions). rail_test.js gives the same results as before the change.
+
 **Tracing in a region.**
 - `runOp(…, { keepLocal: true })` returns the results box-sized instead of adding whole-image layers.
 - The trace keeps its ridge mask region-sized (`trace.maskLocal = { box, data }`). Its labels go into one labels layer all nuclei share, *Chromosomes · nuclei*.
@@ -483,7 +491,18 @@ Rejections of at least 0.3× the typical area are listed with their reason and d
 
 **Files.**
 - **Regions:** `<image>_regions.json` with `format: 'synaptosnap-regions', version: 1`. It holds the image name, dims and spacing, the channel roles by name, and per region its name, source, box in voxels and µm, and trace file name.
-- **Traces:** *Save all traces* writes `<image>_<nucleus>.traces` into a picked folder (`showDirectoryPicker`; downloads elsewhere) and links each trace to its file. *Open trace files* assigns each file to the region containing the centre of its paths' box. Where there is none, it makes a region around them (1 µm / 0.5 µm margin).
+- **Traces:** *Save all traces* writes `<image>_<nucleus>.traces` into a picked folder (`showDirectoryPicker`; downloads elsewhere) and links each trace to its file. *Open trace files* (`nucOpenTraces`) places each file as in "Placing traces" below. Where no region holds it, it makes a region around its paths (`nucBoxAround`: 1 µm / 0.5 µm margin).
+
+**Placing traces (2026-12-03).** Before this, *Open trace files* took the first region containing the centre of a file's box. Two files falling in one region replaced each other without a word. `Ctrl+O`, a drop and the tracing panel's Import put a file into the selected nucleus wherever it lay, which could be outside that nucleus's box, so the trace was never drawn when its nucleus was selected. A trace opened before Find nuclei stayed the whole image's and never joined its nucleus. Now:
+- **Which region:** `nucRegionFor(t)` measures the share of a trace's chromosome paths (all its paths when none is assigned; at most ~4000 points) inside each region in XY. The best region with at least half of it wins, the smaller one on a tie. `nucFitTrace` then grows that region where the trace sticks out (0.3 µm margin), so the clipping box never cuts the trace when its nucleus is shown.
+- **Never two files in one region per batch:** the second gets its own region.
+- **A region that already has a different trace**, or the same file's trace with unsaved changes, asks first (`confirmDialog` now takes a second button label): *Replace* or *Own region*, or for the same file *Open again* or *Keep mine*. The same file with no unsaved changes is replaced as before.
+- **One way in:** `App.openTracesFile` is used by `Ctrl+O`, drops and the tracing panel's Import. With regions it goes through `nucOpenTraces`. A drop of several `.traces` files goes through `nucOpenTraces` too, with or without regions.
+- **The whole image's trace joins its nucleus:** `nucAdoptImageTrace` runs after Find nuclei, region Import, a region drawn in Edit regions, and *Open trace files*. When one region holds at least 80 % of the trace and has no trace yet, the trace moves into it. Its tube is cropped from its whole-image mask to the region (`maskLocal`), and its labels are refilled into *Chromosomes · nuclei*. Its whole-image labels layer is removed, and so is its tube layer if it was made when the file was opened (`L.madeForTrace`). Edit history, file link and unsaved state go with it.
+- **Without regions:** a second file that lies apart from the trace shown (`nucOpenApart`: less than half of either within the other's extent) gives each its own region instead of replacing it. One in the same place replaces it as before, and the replaced trace's own layers (`madeForTrace`) are now removed, so its labels no longer linger in 3D.
+- **Region Import** keeps each trace with the new region that holds it, or else one of the same name holding at least 20 % of it. A traced region that matches neither is kept (renamed "… (kept)" if its name is taken), not dropped.
+- **Instant selection:** `nucSelect(…, { instant: true })` now cancels a box animation still under way. Before, the animation went on and carried the clipping box back to the region picked before.
+- **Checked** (demo, two hand traces in its left and right halves, Find nuclei stubbed to propose two regions, or one over both): 20 orders of opening before and after Find nuclei. They cover `Ctrl+O` with the wrong nucleus selected, one file or two, drops, drawn regions, the regions round trip, and reopening the same file. In every order each trace is listed in its nucleus and drawn both when it is selected and in Whole image, with no stale layers. Labels after adoption match a direct import voxel for voxel (1884 voxels, chromosomes 1 and 2), and later edits refresh them. The earlier end-to-end nuclei test passes unchanged.
 
 **Re-tested 2026-12-01** with one nucleus per box, headless on the sample:
 - Find gives 8 nuclei in 1.0 s.

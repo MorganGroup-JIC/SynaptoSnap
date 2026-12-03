@@ -269,7 +269,7 @@
     for (const h of list) h.partners = h.partnerIds.map((c) => byC.get(c).name).sort();
     return list.sort((p, q) => p.k - q.k || (p.name < q.name ? -1 : 1));
   }
-  const MODES = [['trace', 'Trace', 'Click points along a chromosome: the stretch between clicks follows the image (as in Fiji SNT), also over existing traces. Click near a trace\'s end (or Shift+click it anywhere) and then a point to extend it; then another trace\'s end to join them. Esc, Enter, a right-click or a click on the last point finishes.'],
+  const MODES = [['trace', 'Trace', 'Click points along a chromosome: the stretch between clicks follows the image (as in Fiji SNT), also over existing traces. Click near a trace\'s end (or Shift+click it anywhere) and then a point to extend it; then another trace\'s end to join them. Esc, Enter, a double-click, a right-click or a click on the last point finishes.'],
     ['erase', 'Erase', 'Drag over traces to erase the part under the brush; a trace erased in the middle becomes two. Click a trace to erase all of it. Ctrl+Z restores.'],
     ['paint', 'Paint', 'Click a track to give the whole confident track to the active chromosome (Alt+click = one segment only)'],
     ['select', 'Select', 'Click a segment or gap, then press a number to reassign it']];
@@ -2473,7 +2473,7 @@
         if (k > 0 && this.traceSuggestAccept(k)) return;
         const s = this.traceSuggestions();
         this.toast(s ? `There is no suggestion ${k}: press ${s.list.length > 1 ? '1–' + s.list.length : '1'} to take ${s.list.length > 1 ? 'one' : 'it'}.`
-          : 'A trace is in progress, so the number keys only take suggestions. To pick another chromosome, finish this trace first: Esc, Enter, a right-click or the Done button. (The number buttons in the panel renumber the trace in progress.)');
+          : 'A trace is in progress, so the number keys only take suggestions. To pick another chromosome, finish this trace first: Esc, Enter, a double-click, a right-click or the Done button. (The number buttons in the panel renumber the trace in progress.)');
         return;
       }
       if (k === DEL && t.clickMode === 'select') { this.traceDeleteSel(); return; }
@@ -2664,13 +2664,16 @@
       const t = this.trace, L = t && t.labelsLayer;
       if (L) t._labels = { data: L.data, chrom: new Map(t.edges.map((e, i) => [e, t.edgeChrom[i] + ',' + (t.edgeChrom2[i] || 0)])) };
     },
-    /** Polylines for overlays: [{pts, color, width, dash}] */
-    traceLines() {
-      const t = this.trace;
+    /**
+     * Polylines for overlays: [{pts, color, width, dash}]. t: another trace than the one being edited (another
+     * nucleus's, shown alongside): drawn the same, without selection, edit marks or suggestions.
+     */
+    traceLines(t = this.trace) {
       if (!t || !t.visible) return [];
+      const own = t === this.trace;
       // half-made routes/links are only shown while editing; the selection also outside Edit mode (a segment
       // picked from the table to look at; leaving Edit mode clears selections made there)
-      const editing = this.tool === 'trace', sel = t.sel;
+      const editing = own && this.tool === 'trace', sel = own ? t.sel : null;
       // Trace tool: the selected trace (to extend or join) is outlined like a selection
       const tipSet = editing && t.clickMode === 'trace' && t.tip && t.tip.kind === 'trace' ? new Set(t.tip.edges) : null;
       // drawing order: unassigned pieces underneath, chromosomes over them, the selection on top
@@ -2702,7 +2705,7 @@
       });
       // suggestions for the trace being drawn (keys 1–3): the part a key press takes is dashed and bold; the rest
       // of the way the automatic trace goes on (Shift+scroll reaches into it) is thin and faint
-      const sg = this.traceSuggestions();
+      const sg = own ? this.traceSuggestions() : null;
       if (sg) for (let i = sg.list.length - 1; i >= 0; i--) {
         const g = sg.list[i], take = cutAt(g.pts, g.end), rest = cutAt(g.pts.slice().reverse(), Math.max(0, g.full - g.end)).reverse();
         if (g.full - g.end > 0.05) top.push({ pts: rest, color: SUGGEST_COLORS[i], width: 1.2, dash: [2, 4], alpha: 0.6 });
@@ -2756,8 +2759,8 @@
       }
       return lines;
     },
-    traceEnds() {
-      const t = this.trace;
+    /** End dots and split rings for overlays; t: another nucleus's trace (no edit marks), as in traceLines. */
+    traceEnds(t = this.trace) {
       if (!t || !t.visible || !t.summary) return [];
       const out = [];
       for (const r of t.summary.rows) if (isShown(t, r.id)) for (const n of r.ends) if (t.nodes[n]) out.push({ p: t.nodes[n], color: chromColor(r.id) });
@@ -2771,6 +2774,7 @@
       const joined = new Set();
       for (const e of t.edges) if (e.to && axOf(e)) joined.add(e.to.n);
       for (const c of kinds.values()) if (c.s === 1 && c.a <= 1 && c.b <= 1 && (c.a + c.b > 0 || joined.has(c.n)) && t.nodes[c.n]) out.push({ p: t.nodes[c.n], color: chromColor(c.k), ring: true });
+      if (t !== this.trace) return out; // another nucleus's trace: no edit marks
       if (this.tool === 'trace' && t.linkFrom && t.linkFrom.p) out.push({ p: t.linkFrom.p, color: '#ffffff', big: true });
       // Trace tool: the ends of unassigned pieces too (small, grey), since a click near an end extends or joins
       if (this.tool === 'trace' && t.clickMode === 'trace' && isShown(t, 0)) {
@@ -2869,76 +2873,18 @@
   });
 
   // ------------------------------------------------------------------ drawing helpers
-  /** Draw traces on a slice view. */
+  /** A trace point (µm) on a slice view of axis ax: [across, down, depth] in voxels. */
+  const sliceMap = (app, ax) => {
+    const [sx, sy, sz] = app.spacing;
+    return (p) => (ax === 'xy' ? [p[0] / sx, p[1] / sy, p[2] / sz] : ax === 'xz' ? [p[0] / sx, p[2] / sz, p[1] / sy] : [p[2] / sz, p[1] / sy, p[0] / sx]);
+  };
+  /** Draw traces on a slice view: the one being edited, with what editing shows. */
   window.drawTraceOverlay = function (view, ctx) {
     const app = view.app;
     if (!app.trace) return; // with traces hidden, lines and ends are empty but a Guide stroke is still drawn
-    const [sx, sy, sz] = app.spacing, ax = view.axis, idx = view.index;
-    const proj = isProjected(app, ax);
-    const map = (p) => (ax === 'xy' ? [p[0] / sx, p[1] / sy, p[2] / sz] : ax === 'xz' ? [p[0] / sx, p[2] / sz, p[1] / sy] : [p[2] / sz, p[1] / sy, p[0] / sx]);
-    const spD = ax === 'xy' ? sz : ax === 'xz' ? sy : sx;
-    // Parts of a trace within ±depth µm of the plane are drawn solid; further away they fade to `floor`
-    // over two more depths (and get thinner), so the slice's own tracks stand out.
-    const depth = traceDepth(app), floor = 0.12;
-    const alphaOf = (m) => {
-      if (proj) return 1;
-      const d = Math.abs(m[2] - idx) * spD;
-      return d <= depth ? 1 : Math.max(floor, 1 - ((d - depth) / (2 * depth)) * (1 - floor));
-    };
-    const segs = [], lines = app.traceLines(), scr = (p) => { const m = map(p); return view.toScreen(m[0] + 0.5, m[1] + 0.5); };
-    // unpaired axes start from the rails of the ladder they leave (o0 / o1: screen offsets at their first / last point)
-    traceAttach(lines.junctions, scr);
-    // Each line is drawn in runs: stretches inside the clipping box (as in 3D) whose fade (alpha, in steps of 0.05)
-    // is the same, each as one path. s0: screen distance along the line where the run starts (ladder rungs).
-    for (const l of lines) {
-      const pts = traceDensify(l, scr), S = pts.map(scr);
-      if (l.o0 || l.o1) traceTaper(S, l);
-      let run = null, acc = 0, sa = null, aa = 0, ain = false;
-      for (let i = 0; i < pts.length; i++) {
-        const ab = alphaOf(map(pts[i])), bin = app.inClipBox(pts[i]), sb = S[i];
-        if (i > 0) {
-          const q = Math.round(((aa + ab) / 2) * 20) / 20;
-          if (ain && bin) {
-            if (!run || run.alpha !== q) { run = { l, alpha: q, pts: [sa], s0: acc }; segs.push(run); }
-            run.pts.push(sb);
-          } else run = null;
-          acc += Math.hypot(sb[0] - sa[0], sb[1] - sa[1]);
-        }
-        sa = sb; aa = ab; ain = bin;
-      }
-    }
-    segs.sort((p, q) => p.alpha - q.alpha); // faded parts underneath, in-plane parts on top
+    drawTracePaths(view, ctx, app.traceLines(), app.traceEnds());
+    const ax = view.axis, map = sliceMap(app, ax);
     ctx.save();
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    for (const s of segs) {
-      const l = s.l, P = s.pts;
-      ctx.globalAlpha = s.alpha * (l.alpha != null ? l.alpha : 1);
-      ctx.strokeStyle = l.color; ctx.lineWidth = l.width * (s.alpha < 1 ? 0.55 + 0.45 * s.alpha : 1); ctx.setLineDash(l.dash || []);
-      if (l.ladder) { strokeLadder(ctx, P, s.s0, ctx.lineWidth, ladderGap(l.width), ladderRails(l)); continue; }
-      ctx.beginPath(); ctx.moveTo(P[0][0], P[0][1]);
-      for (let i = 1; i < P.length; i++) ctx.lineTo(P[i][0], P[i][1]);
-      ctx.stroke();
-    }
-    ctx.setLineDash([]);
-    // where axes leave a ladder: a bar across its end, in place of the end dot or split ring there
-    const atBar = new Set();
-    for (const J of lines.junctions || []) if (J.bar && app.inClipBox(J.p)) atBar.add(J.p);
-    traceBars(ctx, (lines.junctions || []).filter((J) => atBar.has(J.p)), (J) => alphaOf(map(J.p)));
-    for (const e of app.traceEnds()) {
-      if (!app.inClipBox(e.p)) continue;
-      if (atBar.has(e.p) && !e.big && !e.label) continue;
-      const a = map(e.p), [x, y] = view.toScreen(a[0] + 0.5, a[1] + 0.5), al = alphaOf(a);
-      if (e.label) { drawNumberBadge(ctx, x, y, e.color, e.label, Math.max(0.6, al)); continue; }
-      if (e.ring) { // a split (or where the axes pair up again): a ring, clickable like an end
-        ctx.globalAlpha = al; ctx.fillStyle = '#000'; ctx.strokeStyle = e.color; ctx.lineWidth = 2.2;
-        ctx.beginPath(); ctx.arc(x, y, al < 1 ? 3.5 : 5, 0, 6.2832); ctx.fill(); ctx.stroke();
-        ctx.lineWidth = 1;
-        continue;
-      }
-      ctx.globalAlpha = e.small ? 0.8 * al : al;
-      ctx.fillStyle = e.color; ctx.strokeStyle = '#000';
-      ctx.beginPath(); ctx.arc(x, y, e.big ? 6.5 : e.small ? (al < 1 ? 2 : 3) : al < 1 ? 3 : 4.5, 0, 6.2832); ctx.fill(); ctx.stroke();
-    }
     // guide stroke being painted: the band it will re-trace in, and its centre line
     // Trace tool: a dashed line from where the next stretch starts to the mouse
     const tp = app.trace.tip, hv = app.traceHoverAt;
@@ -2982,6 +2928,77 @@
       const w = ctx.measureText(txt).width + 2 * pad;
       ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillRect(8, H - 32, w, 22);
       ctx.fillStyle = '#ffffff'; ctx.fillText(txt, 8 + pad, H - 21);
+    }
+    ctx.restore();
+  };
+  /**
+   * A trace's lines and ends (traceLines / traceEnds, of the trace being edited or another nucleus's) on a slice view.
+   * Parts within ±depth µm of the plane are drawn solid; further away they fade to `floor` over two more depths (and get
+   * thinner), so the slice's own tracks stand out. Only what is inside the clipping box, as in 3D.
+   */
+  window.drawTracePaths = function (view, ctx, lines, ends) {
+    const app = view.app, [sx, sy, sz] = app.spacing, ax = view.axis, idx = view.index;
+    const proj = isProjected(app, ax), map = sliceMap(app, ax);
+    const spD = ax === 'xy' ? sz : ax === 'xz' ? sy : sx;
+    const depth = traceDepth(app), floor = 0.12;
+    const alphaOf = (m) => {
+      if (proj) return 1;
+      const d = Math.abs(m[2] - idx) * spD;
+      return d <= depth ? 1 : Math.max(floor, 1 - ((d - depth) / (2 * depth)) * (1 - floor));
+    };
+    const segs = [], scr = (p) => { const m = map(p); return view.toScreen(m[0] + 0.5, m[1] + 0.5); };
+    // unpaired axes start from the rails of the ladder they leave (o0 / o1: screen offsets at their first / last point)
+    traceAttach(lines.junctions, scr);
+    // Each line is drawn in runs: stretches inside the clipping box (as in 3D) whose fade (alpha, in steps of 0.05)
+    // is the same, each as one path. s0: screen distance along the line where the run starts (ladder rungs).
+    for (const l of lines) {
+      const pts = traceDensify(l, scr), S = pts.map(scr);
+      if (l.o0 || l.o1) traceTaper(S, l);
+      let run = null, acc = 0, sa = null, aa = 0, ain = false;
+      for (let i = 0; i < pts.length; i++) {
+        const ab = alphaOf(map(pts[i])), bin = app.inClipBox(pts[i]), sb = S[i];
+        if (i > 0) {
+          const q = Math.round(((aa + ab) / 2) * 20) / 20;
+          if (ain && bin) {
+            if (!run || run.alpha !== q) { run = { l, alpha: q, pts: [sa], s0: acc }; segs.push(run); }
+            run.pts.push(sb);
+          } else run = null;
+          acc += Math.hypot(sb[0] - sa[0], sb[1] - sa[1]);
+        }
+        sa = sb; aa = ab; ain = bin;
+      }
+    }
+    segs.sort((p, q) => p.alpha - q.alpha); // faded parts underneath, in-plane parts on top
+    ctx.save();
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    for (const s of segs) {
+      const l = s.l, P = s.pts;
+      ctx.globalAlpha = s.alpha * (l.alpha != null ? l.alpha : 1);
+      ctx.strokeStyle = l.color; ctx.lineWidth = l.width * (s.alpha < 1 ? 0.55 + 0.45 * s.alpha : 1); ctx.setLineDash(l.dash || []);
+      if (l.ladder) { strokeLadder(ctx, P, s.s0, ctx.lineWidth, ladderGap(l.width), ladderRails(l)); continue; }
+      ctx.beginPath(); ctx.moveTo(P[0][0], P[0][1]);
+      for (let i = 1; i < P.length; i++) ctx.lineTo(P[i][0], P[i][1]);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    // where axes leave a ladder: a bar across its end, in place of the end dot or split ring there
+    const atBar = new Set();
+    for (const J of lines.junctions || []) if (J.bar && app.inClipBox(J.p)) atBar.add(J.p);
+    traceBars(ctx, (lines.junctions || []).filter((J) => atBar.has(J.p)), (J) => alphaOf(map(J.p)));
+    for (const e of ends) {
+      if (!app.inClipBox(e.p)) continue;
+      if (atBar.has(e.p) && !e.big && !e.label) continue;
+      const a = map(e.p), [x, y] = view.toScreen(a[0] + 0.5, a[1] + 0.5), al = alphaOf(a);
+      if (e.label) { drawNumberBadge(ctx, x, y, e.color, e.label, Math.max(0.6, al)); continue; }
+      if (e.ring) { // a split (or where the axes pair up again): a ring, clickable like an end
+        ctx.globalAlpha = al; ctx.fillStyle = '#000'; ctx.strokeStyle = e.color; ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.arc(x, y, al < 1 ? 3.5 : 5, 0, 6.2832); ctx.fill(); ctx.stroke();
+        ctx.lineWidth = 1;
+        continue;
+      }
+      ctx.globalAlpha = e.small ? 0.8 * al : al;
+      ctx.fillStyle = e.color; ctx.strokeStyle = '#000';
+      ctx.beginPath(); ctx.arc(x, y, e.big ? 6.5 : e.small ? (al < 1 ? 2 : 3) : al < 1 ? 3 : 4.5, 0, 6.2832); ctx.fill(); ctx.stroke();
     }
     ctx.restore();
   };
@@ -3218,7 +3235,7 @@
         eraseRow = this.eraseSlider.el;
       }
       // finishing the trace in progress, so that the next click (or number) starts a new one
-      this.traceDoneBtn = h('button', { class: 'wide', style: { display: 'none' }, title: 'Finish the trace in progress (Esc, Enter or a right-click do the same). Then the number keys pick a chromosome again and the next click starts a new trace.', onclick: () => app.traceFinish() }, '✓ Done with this trace (Esc)');
+      this.traceDoneBtn = h('button', { class: 'wide', style: { display: 'none' }, title: 'Finish the trace in progress (Esc, Enter, a double-click or a right-click do the same). Then the number keys pick a chromosome again and the next click starts a new trace.', onclick: () => app.traceFinish() }, '✓ Done with this trace (Esc)');
       // splitting the trace in progress into its two axes, and switching between them (filled in by refreshTraceSelection)
       this.traceSplitRow = h('div', { class: 'btns', style: { display: 'none' } });
       // Select mode: what the selected segment is (synapsed, axis a / b) and which rail an axis joined
@@ -3331,10 +3348,10 @@
         else if (tp.kind === 'trace') this.traceSelInfo.textContent = `Trace selected (${name(tp.k)}, ends marked white). Click a point to extend it from its nearest end, or near another trace's end (Shift+click: anywhere on it) to join it on at the closest ends; it stays selected, so you can keep going. Esc, Enter or a right-click lets go.`;
         else if (tp.ax) {
           const ai = app.traceAxisImage();
-          this.traceSelInfo.textContent = `Tracing unpaired axis ${tp.ax} of ${name(tp.k)}, on ${ai ? ai.name : (app.traceImage() || { name: '?' }).name + ' (pick the axis channel, e.g. ASY1, under Axes on)'}: click the next point. Tab: axis ${otherAx(tp.ax)}. F, or a click on its partner's end (white dot): the two pair up again there. A click near another trace's end: this axis joins it there (a partner switch). Esc finishes (the axis stays unpaired to its end).`;
+          this.traceSelInfo.textContent = `Tracing unpaired axis ${tp.ax} of ${name(tp.k)}, on ${ai ? ai.name : (app.traceImage() || { name: '?' }).name + ' (pick the axis channel, e.g. ASY1, under Axes on)'}: click the next point. Tab: axis ${otherAx(tp.ax)}. F, or a click on its partner's end (white dot): the two pair up again there. A click near another trace's end: this axis joins it there (a partner switch). Esc or a double-click finishes (the axis stays unpaired to its end).`;
         } else {
           const len = tp.own.reduce((s2, i) => s2 + (t.edges[i] ? t.edges[i].length : 0), 0);
-          this.traceSelInfo.textContent = `Tracing (${name(tp.k)}, ${fmtNum(len)} µm so far): click the next point, or another trace to join it. ${tp.k > 0 ? 'F splits it into its two axes here (asynapsis, a partner switch). ' : ''}Esc, Enter, a right-click or a click on the last point finishes; Ctrl+Z takes back the last stretch.`;
+          this.traceSelInfo.textContent = `Tracing (${name(tp.k)}, ${fmtNum(len)} µm so far): click the next point, or another trace to join it. ${tp.k > 0 ? 'F splits it into its two axes here (asynapsis, a partner switch). ' : ''}Esc, Enter, a double-click, a right-click or a click on the last point finishes; Ctrl+Z takes back the last stretch.`;
         }
         if (tp) this.traceSelInfo.textContent += ' ' + app.traceSuggestInfo();
         return;

@@ -310,6 +310,7 @@ class SliceView {
         ctx.beginPath(); ctx.arc(X, Y, Math.max(2, rr), 0, 6.2832); ctx.stroke();
       }
     }
+    if (window.drawNucleiTraces) drawNucleiTraces(this, ctx);   // the other nuclei's traces (nuclei.js)
     drawTraceOverlay(this, ctx);
     if (window.drawRegionsOverlay) drawRegionsOverlay(this, ctx);   // nuclei (nuclei.js)
     // line profile
@@ -463,6 +464,15 @@ class SliceView {
       if (!d.moved && d.button === 2 && this.app.tool === 'trace' && tr && tr.clickMode === 'trace' && tr.tip) { this.app.traceFinish(); return; } // right-click finishes a trace
       if (!d.moved && d.button === 0 && this.app.tool === 'trace' && tr) {
         const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+        // Trace: the second click of a double-click finishes the trace in progress (the first one placed its last
+        // point). It never starts a new trace, even when the first click already finished one.
+        const lc = this.lastTraceClick;
+        this.lastTraceClick = tr.clickMode === 'trace' ? { t: e.timeStamp, x, y } : null;
+        if (lc && e.timeStamp - lc.t < 500 && Math.hypot(x - lc.x, y - lc.y) <= 8) {
+          this.lastTraceClick = null;
+          if (tr.tip) this.app.traceFinish();
+          return;
+        }
         const [u, v] = this.toImage(x, y);
         this.app.traceClick(this.app.traceHit(traceProjector(this), x, y), e, { view: this, u, v, x, y });
         return;
@@ -479,7 +489,7 @@ class SliceView {
     cv.addEventListener('pointerup', end);
     cv.addEventListener('pointercancel', () => { if (this.drag && this.drag.guide) { this.app.traceStroke = null; this.draw(); } this.drag = null; });
     cv.addEventListener('pointerleave', () => { this.app.hover(null); if (this.app.traceHoverAt && this.app.traceHoverAt.view === this) { this.app.traceHoverAt = null; this.draw(); } });
-    // while tracing or erasing, quick clicks are not a request to refit the view, and right-click finishes a trace
+    // while tracing or erasing, quick clicks are not a request to refit the view; a double-click or a right-click finishes a trace
     const clicking = () => this.app.tool === 'trace' && this.app.trace && (this.app.trace.clickMode === 'trace' || this.app.trace.clickMode === 'erase');
     cv.addEventListener('dblclick', () => { if (clicking()) return; this.fit(); this.app.requestRender('2d'); });
     cv.addEventListener('contextmenu', (e) => { if (this.app.tool === 'trace') e.preventDefault(); });

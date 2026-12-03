@@ -1011,13 +1011,14 @@ class UI {
   }
   closeModal() { const m = $('#modal'); m.classList.add('hidden'); m.innerHTML = ''; if (this._modalResolve) { const r = this._modalResolve; this._modalResolve = null; r(null); } }
   /** A yes/no question in the app's own dialog. Resolves true on OK, on that click (so the caller can still ask
-   *  the browser for things that need a click, such as permission to write a file). */
-  confirmDialog(title, text, okLabel = 'OK') {
+   *  the browser for things that need a click, such as permission to write a file). The other button (cancelLabel),
+   *  Esc and closing the dialog resolve false. */
+  confirmDialog(title, text, okLabel = 'OK', cancelLabel = 'Cancel') {
     return new Promise((resolve) => {
       if (!$('#modal').classList.contains('hidden')) this.closeModal();
       this._modalResolve = () => resolve(false);
       this.modal(title, h('div', null, ...String(text).split('\n\n').map((p) => h('p', null, p))),
-        [h('button', { onclick: () => this.closeModal() }, 'Cancel'), h('button', { class: 'primary', onclick: () => { this._modalResolve = null; this.closeModal(); resolve(true); } }, okLabel)]);
+        [h('button', { onclick: () => this.closeModal() }, cancelLabel), h('button', { class: 'primary', onclick: () => { this._modalResolve = null; this.closeModal(); resolve(true); } }, okLabel)]);
     });
   }
   /** Save as, in browsers without a save dialog of their own: ask for a file name (the file is then downloaded). */
@@ -1076,7 +1077,7 @@ class UI {
         k('Click · click', 'Trace: points along a chromosome; the stretch between follows the image · near a trace\'s end, then a point: extend it · near two traces\' ends: join them'),
         k('Shift+click', 'Trace: select a trace anywhere along it · Paint, Route, Select: add as a shared stretch'),
         k('Alt+click', 'Trace: always place a point, even at a trace\'s end · Paint: one segment only'),
-        k('Enter · right-click · Esc', 'Finish the trace being drawn (Esc again leaves Edit mode)'),
+        k('Enter · double-click · right-click · Esc', 'Finish the trace being drawn (Esc again leaves Edit mode)'),
         k('Backspace', 'Take back the last stretch of the trace being drawn'),
         k('Ctrl+Z', 'Undo'),
         k('1–9 · 0', 'Chromosome for new traces · Unassign. Select mode: assign / unassign the selected segment (Shift: as a shared stretch)'),

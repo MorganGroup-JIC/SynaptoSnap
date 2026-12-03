@@ -211,9 +211,20 @@ class App {
     } catch (e) { if (e.name !== 'AbortError') $('#fileInput').click(); return; }
     this.openFile(await handle.getFile(), handle);
   }
+  /**
+   * A .traces file (Open, a drop, Import): with nuclei regions (Analyze › Nuclei), to the nucleus it lies in, whichever
+   * is selected; without, it becomes the trace, unless it lies apart from the trace shown (another nucleus): then each
+   * gets a region of its own.
+   */
+  async openTracesFile(file, handle = null) {
+    if (this.nucOpenTraces && this._nuc && this._nuc.list.length) return this.nucOpenTraces([{ file, handle }]);
+    const apart = this.nucOpenApart ? await this.nucOpenApart(file, handle) : null;
+    if (apart === true) return;
+    return this.importTraces(file, handle, apart ? { parsed: apart.info, trace: apart.R } : {});
+  }
   async openFile(file, handle = null) {
     if (!file) return;
-    if (/\.traces$/i.test(file.name)) return this.importTraces(file, handle);
+    if (/\.traces$/i.test(file.name)) return this.openTracesFile(file, handle);
     this.decodePool();   // start the decoding workers now: they get ready while the header is read and the dialog is open
     const r = await this.task('Reading ' + file.name + '…', async () => {
       const info = await this.worker.call('czi.open', { file });
@@ -520,6 +531,8 @@ class App {
       boxColor: this.bgColor === '#ffffff' ? 'rgba(0,0,0,0.4)' : 'rgba(255,255,255,0.4)',
       points: this.points ? { visible: this.points.visible, list: this.points.list, color: this.points.color, size: this.points.size } : null,
       lines: this.traceLines ? this.traceLines() : null, ends: this.traceEnds ? this.traceEnds() : null,
+      // the other nuclei's traces while the whole image is shown (nuclei.js), under the one being edited
+      others: this.nucOtherTraces ? this.nucOtherTraces().map((t) => ({ lines: this.traceLines(t), ends: this.traceEnds(t) })) : null,
     });
     const nVis = this.layers.filter((L) => L.disp.visible && (L.kind === 'intensity' || L.kind === 'mask')).length;
     $('#v3dBadge').textContent = '3D · ' + { mip: 'MIP', amip: 'Attenuated MIP', dvr: 'Translucent', iso: 'Iso-surface', minip: 'MinIP', avg: 'Average' }[this.rs.mode] + (nVis > 6 ? ' · showing first 6 visible layers' : '');
@@ -528,6 +541,8 @@ class App {
   _events3D() {
     const el = $('#overlay');
     let drag = null;
+    // Trace: the second click of a double-click finishes the trace in progress (and then does not reset the view)
+    let lastClick = null, finishedByDbl = false;
     const kick = () => {
       this.interacting = true;
       clearTimeout(this._idleT);
@@ -538,6 +553,7 @@ class App {
     el.addEventListener('pointerdown', (e) => {
       if (!this.renderer) return;
       try { el.setPointerCapture(e.pointerId); } catch (_) { /* synthetic or lost pointer */ }
+      finishedByDbl = false;
       drag = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, moved: false, button: e.button, mode: e.button === 2 || e.button === 1 || e.shiftKey ? 'pan' : e.altKey ? 'roll' : 'rotate' };
       this.rs.autoRotate = false; this.ui.syncAutoRotate && this.ui.syncAutoRotate();
     });
@@ -557,6 +573,13 @@ class App {
       const d = drag;
       drag = null;
       if (!d || d.moved || d.button !== 0 || this.tool !== 'trace' || !this.trace || !this.renderer) return;
+      const lc = lastClick;
+      lastClick = this.trace.clickMode === 'trace' && e.type === 'pointerup' ? { t: e.timeStamp, x: e.clientX, y: e.clientY } : null;
+      if (lc && e.timeStamp - lc.t < 500 && Math.hypot(e.clientX - lc.x, e.clientY - lc.y) <= 8) {
+        lastClick = null;
+        if (this.trace.tip) { this.traceFinish(); finishedByDbl = true; }
+        return;
+      }
       const r = el.getBoundingClientRect(), R = this.renderer, M = R.lastMatrices || R.matrices();
       const [W3, H3, D3] = this.dims, [sx, sy, sz] = this.spacing, b = this.rs.box;
       const proj = (p) => {
@@ -576,7 +599,7 @@ class App {
       cam.fitted = false;   // the clipping box no longer re-zooms the view (it still re-centres it)
       kick();
     }, { passive: false });
-    el.addEventListener('dblclick', () => this.resetCamera());
+    el.addEventListener('dblclick', () => { if (finishedByDbl) { finishedByDbl = false; return; } this.resetCamera(); });
   }
 
   _globalEvents() {
@@ -584,13 +607,17 @@ class App {
     ['dragenter', 'dragover'].forEach((t) => vp.addEventListener(t, (e) => { e.preventDefault(); document.body.classList.add('dragging'); }));
     ['dragleave', 'drop'].forEach((t) => vp.addEventListener(t, (e) => { e.preventDefault(); if (t === 'drop' || e.target === vp) document.body.classList.remove('dragging'); }));
     vp.addEventListener('drop', (e) => {
-      const f = e.dataTransfer.files && e.dataTransfer.files[0];
-      if (!f) return;
-      // Chrome / Edge: a handle on the dropped file, so a dropped .traces file can be saved back to (asked for now:
-      // the drop data is gone after this event)
-      const item = e.dataTransfer.items && e.dataTransfer.items[0];
-      const hp = item && item.getAsFileSystemHandle && /\.traces$/i.test(f.name) ? item.getAsFileSystemHandle().catch(() => null) : null;
-      if (hp) hp.then((h) => this.openFile(f, h && h.kind === 'file' ? h : null)); else this.openFile(f);
+      const files = [...(e.dataTransfer.files || [])];
+      if (!files.length) return;
+      // Chrome / Edge: a handle on each dropped .traces file, so it can be saved back to (asked for now: the drop data
+      // is gone after this event)
+      const items = [...(e.dataTransfer.items || [])].filter((it) => it.kind === 'file');
+      const isT = (f) => /\.traces$/i.test(f.name);
+      const hps = files.map((f, i) => (isT(f) && items[i] && items[i].getAsFileSystemHandle ? items[i].getAsFileSystemHandle().then((h) => (h && h.kind === 'file' ? h : null), () => null) : null));
+      // several .traces files: each to its own nucleus (Analyze › Nuclei), as Open trace files… does
+      const tr = files.map((file, i) => ({ file, i })).filter((x) => isT(x.file));
+      if (tr.length > 1 && this.nucOpenTraces) { Promise.all(tr.map((x) => hps[x.i])).then((hs) => this.nucOpenTraces(tr.map((x, k) => ({ file: x.file, handle: hs[k] })))); return; }
+      if (hps[0]) hps[0].then((h) => this.openFile(files[0], h)); else this.openFile(files[0]);
     });
     window.addEventListener('keydown', (e) => {
       const tag = (e.target.tagName || '').toLowerCase();

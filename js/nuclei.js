@@ -503,13 +503,116 @@
     nucActive() { const N = this._nuc; return N && N.active != null ? N.list.find((r) => r.id === N.active) || null : null; },
     /** A region's trace (the one being edited for the selected region). */
     nucTraceOf(r) { return r === this.nucActive() ? this.trace : r.trace; },
+    /**
+     * The nuclei's traces shown alongside the one being edited: all of them while the whole image is shown (no nucleus
+     * selected) and in Edit regions; none while a nucleus is selected (its region is the clipping box).
+     */
+    nucOtherTraces() {
+      const N = this._nuc;
+      if (!N || !N.list.length || (N.active != null && this.tool !== 'regions')) return [];
+      return N.list.map((r) => this.nucTraceOf(r)).filter((t) => t && t !== this.trace && t.edges && t.edges.length);
+    },
+    /**
+     * The points that place trace t (µm): its chromosomes' paths, or all its paths when none is assigned. all: every
+     * point (for its extent); otherwise at most ~4000 of them, evenly spread.
+     */
+    nucTracePoints(t, all = false) {
+      const k2 = t.edgeChrom2 || [];
+      let E = t.edges.filter((e, i) => t.edgeChrom[i] > 0 || k2[i] > 0);
+      if (!E.length) E = t.edges;
+      const n = E.reduce((s, e) => s + e.pts.length, 0), step = all ? 1 : Math.max(1, Math.ceil(n / 4000)), out = [];
+      let i = 0;
+      for (const e of E) for (const p of e.pts) if (i++ % step === 0) out.push(p);
+      return out;
+    },
+    /**
+     * The region holding most of trace t (nucTracePoints, in XY) and the share of it there (0–1), the smaller region
+     * on a tie; null without regions. among: the regions to look in (default: all).
+     */
+    nucRegionFor(t, among = null) {
+      const list = among || (this._nuc ? this._nuc.list : []);
+      if (!list.length || !t || !t.edges || !t.edges.length) return null;
+      const [sx, sy] = this.spacing, pts = this.nucTracePoints(t);
+      if (!pts.length) return null;
+      let best = null;
+      for (const r of list) {
+        const b = r.box, area = (b[3] - b[0]) * (b[4] - b[1]);
+        let n = 0;
+        for (const p of pts) { const x = Math.round(p[0] / sx), y = Math.round(p[1] / sy); if (x >= b[0] && x < b[3] && y >= b[1] && y < b[4]) n++; }
+        const f = n / pts.length;
+        if (!best || f > best.f + 1e-9 || (Math.abs(f - best.f) <= 1e-9 && area < best.area)) best = { r, f, area };
+      }
+      return best;
+    },
+    /**
+     * Grow region r to take in trace t (nucTracePoints, with a 0.3 µm margin) where it sticks out, so none of it is cut
+     * off when the nucleus is shown (the box is the clipping box then). Returns true when the region grew.
+     */
+    nucFitTrace(r, t) {
+      const pts = this.nucTracePoints(t, true);
+      if (!pts.length) return false;
+      const [W, H, D] = this.dims, [sx, sy, sz] = this.spacing, b = r.box;
+      let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+      for (const p of pts) {
+        const x = Math.round(p[0] / sx), y = Math.round(p[1] / sy), z = Math.round(p[2] / sz);
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
+      }
+      if (x0 >= b[0] && x1 < b[3] && y0 >= b[1] && y1 < b[4] && z0 >= b[2] && z1 < b[5]) return false;
+      const m = Math.max(1, Math.round(0.3 / sx)), mz = Math.max(1, Math.round(0.3 / sz));
+      r.box = [Math.min(b[0], Math.max(0, x0 - m)), Math.min(b[1], Math.max(0, y0 - m)), Math.min(b[2], Math.max(0, z0 - mz)),
+        Math.max(b[3], Math.min(W, x1 + 1 + m)), Math.max(b[4], Math.min(H, y1 + 1 + m)), Math.max(b[5], Math.min(D, z1 + 1 + mz))];
+      return true;
+    },
+    /**
+     * The whole image's trace (opened or traced before there were regions) goes to the region that holds it (at least
+     * 80 % of it, as nucRegionFor) when that region has no trace yet, as if it had been opened with the regions there:
+     * its labels move into the layer all nuclei share. One that spans several nuclei stays with the whole image.
+     * Returns the region it went to, or null.
+     */
+    nucAdoptImageTrace() {
+      const N = this._nuc;
+      if (!N || !N.list.length) return null;
+      const whole = N.active == null, t = whole ? this.trace : N.imageTrace;
+      if (!t || !t.edges || !t.edges.length || t.maskLocal) return null;
+      const fit = this.nucRegionFor(t);
+      if (!fit || fit.f < 0.8) return null;
+      const r = fit.r, t0 = this.nucTraceOf(r);
+      if (t0 && t0.edges && t0.edges.length) return null;
+      this.nucFitTrace(r, t);
+      t.tip = null; t.sel = null; t.anchor = null; t.linkFrom = null; t.sugg = null;
+      const oldL = t.labelsLayer, oldM = t.maskLayer;
+      if (oldL || oldM) {
+        // its tube, cut to the region; its labels into the layer all nuclei share
+        const [W, H, D] = this.dims, b = r.box, box = { x0: b[0], y0: b[1], z0: b[2], w: b[3] - b[0], h: b[4] - b[1], d: b[5] - b[2], W, H, D };
+        t.maskLocal = { box, data: oldM && oldM.data && oldM.data.length === W * H * D ? this.roiCrop(oldM.data, box) : null };
+        t.maskLayer = null; t.labelsLayer = this.nucLabelsLayer(); t._labels = null;
+        const keep = this.trace;
+        this.trace = t;
+        try { this.traceRefreshLabels(true); } finally { this.trace = keep; }
+        // its whole-image layers go: its labels are in the shared layer now, and an opened file's tube was made for it
+        const used = (L) => [N.imageTrace, this.trace, ...N.list.map((q) => q.trace)].some((x) => x && x !== t && (x.labelsLayer === L || x.maskLayer === L));
+        if (oldL && oldL !== t.labelsLayer && this.layers.includes(oldL) && !used(oldL)) this.removeLayer(oldL.id);
+        if (oldM && oldM.madeForTrace === t && this.layers.includes(oldM) && !used(oldM)) this.removeLayer(oldM.id);
+      }
+      if (whole) { this.trace = null; this.traceRef = null; } else { N.imageTrace = null; N.imageRef = null; }
+      if (r === this.nucActive()) { this.trace = t; this.traceRef = null; } else { r.trace = t; r.traceRef = null; }
+      this.ui.refreshTrace(); this.ui.refreshNuclei(); this.requestRender();
+      return r;
+    },
+    /** What nucAdoptImageTrace did, for the line under the Nuclei buttons ('' when it did nothing). */
+    nucAdoptNote(r) {
+      const t = r && this.nucTraceOf(r);
+      return t ? ` The whole image's trace${t.file ? ' (' + t.file.name + ')' : ''} lies in ${r.name}, so it is now that nucleus's trace.` : '';
+    },
     /** A region box (voxels [x0, y0, z0, x1, y1, z1], end exclusive) as a clipping box (0–1). */
     nucNorm(b) { const [W, H, D] = this.dims; return [b[0] / W, b[1] / H, b[2] / D, b[3] / W, b[4] / H, b[5] / D]; },
     nucAdd(box, o = {}) {
       const N = this.nucState(), id = N.nextId++;
-      // a new region: the lowest "Nucleus n" not taken
+      // a new region: the lowest "Nucleus n" not taken; a name given that is taken gets a number ("nucA (2)")
       let name = o.name;
-      if (!name) { const used = new Set(N.list.map((r) => r.name)); let k = 1; while (used.has('Nucleus ' + k)) k++; name = 'Nucleus ' + k; }
+      const used = new Set(N.list.map((r) => r.name));
+      if (!name) { let k = 1; while (used.has('Nucleus ' + k)) k++; name = 'Nucleus ' + k; }
+      else if (used.has(name)) { let k = 2; while (used.has(`${o.name} (${k})`)) k++; name = `${o.name} (${k})`; }
       const r = { id, name, box: box.map((v) => Math.round(v)), source: o.source || 'drawn', trace: null, traceRef: null };
       N.list.push(r);
       return r;
@@ -570,7 +673,8 @@
       }
       if (!o.noView && this.tool !== 'regions') {
         const target = next ? this.nucNorm(next.box) : [0, 0, 0, 1, 1, 1];
-        if (o.instant) { this.rs.box = target; this.boxChanged(); this.ui.refreshRender(); } else this.nucAnimateBox(target);
+        // instant: a move still under way (to the nucleus picked before) stops first, or it would carry the box off again
+        if (o.instant) { cancelAnimationFrame(this._nucAnim); this._nucAnimating = false; this.rs.box = target; this.boxChanged(); this.ui.refreshRender(); } else this.nucAnimateBox(target);
       }
       this.ui.refreshTrace(); this.ui.refreshNuclei(); this.ui.refreshRoiNote && this.ui.refreshRoiNote();
       this.requestRender();
@@ -678,8 +782,11 @@
       N.rejected = R.rejected.filter((c) => c.area >= 0.3 * R.typical).map((c) => ({ box: toBox(c), why: c.why }));
       const kinds = {};
       for (const c of N.rejected) { const k = c.why[0].replace(/ \(.*/, ''); kinds[k] = (kinds[k] || 0) + 1; }
+      // a trace opened (or made) before there were regions: to its nucleus
+      const ad = this.nucAdoptImageTrace();
       N.info = `Found ${added} nucle${added === 1 ? 'us' : 'i'} on ${L.name} in ${((performance.now() - t0) / 1000).toFixed(1)} s.` +
-        (N.rejected.length ? ` Left out ${N.rejected.length} (${Object.entries(kinds).map(([k, n]) => n + ' ' + k).join(', ')}): dashed red in ✎ Edit regions, where you can draw any of them in.` : '');
+        (N.rejected.length ? ` Left out ${N.rejected.length} (${Object.entries(kinds).map(([k, n]) => n + ' ' + k).join(', ')}): dashed red in ✎ Edit regions, where you can draw any of them in.` : '') +
+        this.nucAdoptNote(ad);
       this.status(N.info);
       this.ui.refreshNuclei(); this.requestRender('2d');
     },
@@ -759,6 +866,9 @@
         if ((x1 - x0) * this.spacing[0] < 1 || (y1 - y0) * this.spacing[1] < 1) { N.undo.pop(); this.requestRender('2d'); return this.toast('Drag a larger box (at least 1 µm across)'); }
         const z = this.nucZRange([x0, y0, 0, x1, y1, D]);
         const r = this.nucAdd([x0, y0, z[0], x1, y1, z[1]], { source: 'drawn' });
+        // drawn around the whole image's trace: it becomes this nucleus's trace
+        const ad = this.nucAdoptImageTrace();
+        if (ad) { N.info = this.nucAdoptNote(ad).trim(); this.status(N.info); }
         this.nucSelect(r.id);
       }
       this.ui.refreshNuclei(); this.requestRender('2d');
@@ -853,7 +963,10 @@
         if (res) this.status(`Saved ${N.list.length} region${N.list.length === 1 ? '' : 's'} to ${res.name}` + (res.handle ? '' : ' (in your downloads)'));
       } catch (e) { this.error('Could not save the regions: ' + e.message); }
     },
-    /** Import regions from a file made by Export (they replace the regions here; traces stay with regions of the same name). */
+    /**
+     * Import regions from a file made by Export. They replace the regions here; each trace goes with the new region
+     * that holds it (or else one of the same name), and a traced region that matches none is kept.
+     */
     nucImport() {
       const go = (f) => f && this.nucImportFile(f);
       if (window.showOpenFilePicker) {
@@ -882,22 +995,32 @@
         b = [clamp(Math.round(b[0]), 0, W - 1), clamp(Math.round(b[1]), 0, H - 1), clamp(Math.round(b[2]), 0, D - 1), clamp(Math.round(b[3]), 1, W), clamp(Math.round(b[4]), 1, H), clamp(Math.round(b[5]), 1, D)];
         return b[3] > b[0] && b[4] > b[1] && b[5] > b[2] ? b : null;
       };
-      const N = this.nucState(), old = new Map(N.list.map((r) => [r.name, r]));
-      const names = new Set(d.regions.map((g) => g.name));
-      const lost = N.list.filter((r) => !names.has(r.name) && unsaved(this.nucTraceOf(r)));
-      if (N.list.length && !(await this.ui.confirmDialog('Replace the regions?', `The ${N.list.length} regions here are replaced by the ${d.regions.length} in ${file.name}. Traces stay with regions of the same name.` + (lost.length ? ` ${lost.length} other${lost.length === 1 ? ' has' : 's have'} a trace with unsaved changes, which would be lost.` : ''), 'Replace'))) return;
+      const N = this.nucState();
+      if (N.list.length && !(await this.ui.confirmDialog('Replace the regions?', `The ${N.list.length} regions here are replaced by the ${d.regions.length} in ${file.name}. Each trace goes with the new region that holds it (or else one of the same name); a region with a trace that matches none is kept.`, 'Replace'))) return;
       this.nucSnapshot();
-      this.nucSelect(null, { instant: true });
+      this.nucSelect(null, { instant: true });   // (the trace shown goes back to its region)
+      const traced = N.list.filter((r) => r.trace && r.trace.edges && r.trace.edges.length);
       N.list = [];
       let skipped = 0;
       for (const g of d.regions) {
         const b = boxOf(g);
         if (!b) { skipped++; continue; }
-        const r = this.nucAdd(b, { name: g.name, source: g.source === 'proposed' ? 'proposed' : 'imported' }), o = old.get(r.name);
-        if (o) { r.trace = o.trace; r.traceRef = o.traceRef; old.delete(r.name); }
+        this.nucAdd(b, { name: g.name, source: g.source === 'proposed' ? 'proposed' : 'imported' });
       }
-      // the regions not in the file: their traces (and labels) go
-      for (const o of old.values()) if (o.trace && o.trace.maskLocal) this.nucClearLabels(o.trace);
+      // the traces: to the new region holding most of each (by position, not by name: a region of the same name in
+      // another file can be another nucleus), else one of the same name that holds a fair part of it; else their old
+      // region stays
+      const fresh = N.list.slice(), taken = new Set(), kept = [], grown = [];
+      for (const o of traced) {
+        const free = fresh.filter((r) => !taken.has(r)), fit = this.nucRegionFor(o.trace, free);
+        const named = free.find((q) => q.name === o.name), byName = named ? this.nucRegionFor(o.trace, [named]) : null;
+        const r = fit && fit.f >= 0.5 ? fit.r : byName && byName.f >= 0.2 ? named : null;
+        if (!r) { if (fresh.some((q) => q.name === o.name)) o.name += ' (kept)'; N.list.push(o); kept.push(o.name); continue; }
+        taken.add(r); r.trace = o.trace; r.traceRef = o.traceRef;
+        if (this.nucFitTrace(r, r.trace)) grown.push(r.name);
+      }
+      if (kept.length) notes.push(`kept ${kept.join(', ')}: ${kept.length === 1 ? 'its trace lies' : 'their traces lie'} in none of the new regions`);
+      if (grown.length) notes.push(`${grown.join(', ')} grew to hold ${grown.length === 1 ? 'its' : 'their'} trace`);
       // channel roles from the file, for channels with no role set here
       if (d.channels && typeof d.channels === 'object') {
         const m = this.nucRoleMap();
@@ -905,7 +1028,8 @@
       }
       if (skipped) notes.push(`${skipped} region${skipped === 1 ? '' : 's'} could not be placed`);
       N.rejected = [];
-      N.info = `Imported ${N.list.length} region${N.list.length === 1 ? '' : 's'} from ${file.name}` + (notes.length ? ' — ' + notes.join('; ') : '') + '.';
+      const ad = this.nucAdoptImageTrace();
+      N.info = `Imported ${N.list.length - kept.length} region${N.list.length - kept.length === 1 ? '' : 's'} from ${file.name}` + (notes.length ? ' — ' + notes.join('; ') : '') + '.' + this.nucAdoptNote(ad);
       this.status(N.info);
       this.ui.refreshNuclei(); this.requestRender();
     },
@@ -939,37 +1063,87 @@
       this.status(`Saved ${n} trace file${n === 1 ? '' : 's'}` + (dir ? ' to the folder ' + dir.name : ' (in your downloads)'));
     },
     /**
-     * Open several .traces files: each goes to the nucleus whose region holds the middle of its paths (a new region is
-     * made around them where none does). items: [{ file, handle }].
+     * Open .traces files into the nuclei: each goes to the region holding most of its chromosomes (at least half, in
+     * XY; the region grows where the trace sticks out), or gets a region of its own around its paths. A region another
+     * file of the same batch went to is not used again, and a region with another trace (or this file's, with unsaved
+     * changes) asks first. items: [{ file, handle }].
      */
     async nucOpenTraces(items) {
       if (!this.dims) return this.toast('Open the image the traces were made on first');
-      const N = this.nucState(), [W, H, D] = this.dims, sp = this.spacing, done = [], skipped = [], start = N.active;
+      const N = this.nucState(), done = [], skipped = [], notes = [], grown = [], start = N.active, got = new Map();
+      const fromFile = (t, f) => !!t && ((t.file && t.file.name === f.name) || t.source === f.name);
       let first = null;
-      for (const { file, handle } of items) {
+      for (const { file, handle, parsed } of items) {
         let info, R;
-        try { info = await SNTTraces.readTextInfo(file); R = SNTTraces.toTrace(SNTTraces.parse(info.text), this); } catch (e) { skipped.push(`${file.name} (${e.message})`); continue; }
+        if (parsed) ({ info, R } = parsed);
+        else try { info = await SNTTraces.readTextInfo(file); R = SNTTraces.toTrace(SNTTraces.parse(info.text), this); } catch (e) { skipped.push(`${file.name} (${e.message})`); continue; }
         if (!R.edges.length) { skipped.push(file.name + ' (no paths)'); continue; }
-        const b = R.tube.box, cx = b.x0 + b.w / 2, cy = b.y0 + b.h / 2;
-        let r = N.list.find((q) => cx >= q.box[0] && cx < q.box[3] && cy >= q.box[1] && cy < q.box[4]);
-        if (!r) {
-          const m = Math.round(1 / sp[0]), mz = Math.round(0.5 / sp[2]);
-          r = this.nucAdd([Math.max(0, b.x0 - m), Math.max(0, b.y0 - m), Math.max(0, b.z0 - mz), Math.min(W, b.x0 + b.w + m), Math.min(H, b.y0 + b.h + m), Math.min(D, b.z0 + b.d + mz)], { name: file.name.replace(/\.traces$/i, ''), source: 'imported' });
+        const fit = this.nucRegionFor(R);
+        let r = fit && fit.f >= 0.5 ? fit.r : null;
+        if (r && got.has(r)) { notes.push(`${file.name} lies in ${r.name} too, which ${got.get(r)} went to: it got a region of its own`); r = null; }
+        if (r) {
+          const t0 = this.nucTraceOf(r), has = !!(t0 && t0.edges && t0.edges.length), same = fromFile(t0, file);
+          if (has && same && unsaved(t0)) {
+            if (!(await this.ui.confirmDialog(`Open ${file.name} again?`, `${r.name} has the trace from ${file.name}, with changes that are not saved to a file. Opening the file again replaces it, and those changes are lost.`, 'Open again', 'Keep mine'))) { skipped.push(`${file.name} (${r.name} keeps its trace with unsaved changes)`); continue; }
+          } else if (has && !same) {
+            const was = t0.file ? t0.file.name : t0.source && /\.traces$/i.test(t0.source) ? t0.source : 'traced here';
+            if (!(await this.ui.confirmDialog(`${r.name} already has a trace`, `${file.name} lies in ${r.name}, which already has a trace (${was})${unsaved(t0) ? ', with changes that are not saved to a file' : ''}.\n\nReplace that trace with ${file.name}${unsaved(t0) ? ' (the unsaved changes are lost)' : ''}, or give ${file.name} a region of its own (overlapping ${r.name})?`, 'Replace', 'Own region'))) r = null;
+          }
         }
-        const t0 = this.nucTraceOf(r);
-        if (unsaved(t0)) { skipped.push(`${file.name} (${r.name} has unsaved changes)`); continue; }
+        if (!r) r = this.nucAdd(this.nucBoxAround(R), { name: file.name.replace(/\.traces$/i, ''), source: 'imported' });
+        else if (this.nucFitTrace(r, R)) grown.push(r.name);
+        got.set(r, file.name);
         this.nucSelect(r.id, { noView: true });
         await this.importTraces(file, handle || null, { quiet: true, force: true, parsed: info, trace: R });
         done.push(`${file.name} → ${r.name}`);
         if (!first) first = r;
       }
+      if (grown.length) notes.push(`${grown.join(', ')} grew to hold ${grown.length === 1 ? 'its' : 'their'} trace`);
+      const ad = this.nucAdoptImageTrace();
       this.nucSelect(first ? first.id : start, { noView: !first });
       this.ui.showTab('analyze');
       this.ui.refreshNuclei();
-      N.info = (done.length ? `Opened ${done.length} trace file${done.length === 1 ? '' : 's'}: ${done.join(', ')}.` : 'No trace file was opened.') + (skipped.length ? ` Skipped: ${skipped.join('; ')}.` : '');
+      N.info = (done.length ? `Opened ${done.length} trace file${done.length === 1 ? '' : 's'}: ${done.join(', ')}.` : 'No trace file was opened.') +
+        (notes.length ? ' ' + notes.map((s) => s[0].toUpperCase() + s.slice(1)).join('. ') + '.' : '') + (skipped.length ? ` Skipped: ${skipped.join('; ')}.` : '') + this.nucAdoptNote(ad);
       this.status(N.info);
-      if (skipped.length) this.toast(N.info, 'warn');
+      if (skipped.length || notes.length) this.toast(N.info, 'warn');
       this.ui.refreshNuclei();
+    },
+    /** A region box (voxels) around trace t (nucTracePoints, all paths when none is assigned), 1 µm wider and 0.5 µm deeper. */
+    nucBoxAround(t) {
+      const [W, H, D] = this.dims, [sx, sy, sz] = this.spacing, m = Math.round(1 / sx), mz = Math.round(0.5 / sz);
+      let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+      for (const p of this.nucTracePoints(t, true)) {
+        const x = Math.round(p[0] / sx), y = Math.round(p[1] / sy), z = Math.round(p[2] / sz);
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
+      }
+      if (!(x1 >= x0)) return [0, 0, 0, W, H, D];
+      return [Math.max(0, x0 - m), Math.max(0, y0 - m), Math.max(0, z0 - mz), Math.min(W, x1 + 1 + m), Math.min(H, y1 + 1 + m), Math.min(D, z1 + 1 + mz)];
+    },
+    /**
+     * A .traces file opened with no regions while the whole image has a trace: when the two lie apart (another nucleus:
+     * less than half of either within the other's extent), the trace shown gets a region around it and the file one of
+     * its own, instead of replacing it. Returns true when it did that; otherwise the file read ({ info, R }, for
+     * importTraces: it then replaces the trace, as before), or null.
+     */
+    async nucOpenApart(file, handle = null) {
+      const t = this.trace, N0 = this._nuc;
+      if (!this.dims || !t || !t.edges || !t.edges.length || t.maskLocal || (N0 && N0.list.length)) return null;
+      let info, R;
+      try { info = await SNTTraces.readTextInfo(file); R = SNTTraces.toTrace(SNTTraces.parse(info.text), this); } catch (e) { return null; }
+      if (!R.edges.length) return null;
+      const boxT = this.nucBoxAround(t), boxR = this.nucBoxAround(R);
+      const inT = this.nucRegionFor(R, [{ box: boxT }]), inR = this.nucRegionFor(t, [{ box: boxR }]);
+      if ((inT && inT.f >= 0.5) || (inR && inR.f >= 0.5)) return { info, R };
+      const was = t.file ? t.file.name : null;
+      const r = this.nucAdd(boxT, { name: was ? was.replace(/\.traces$/i, '') : undefined, source: was ? 'imported' : 'drawn' });
+      if (this.nucAdoptImageTrace() !== r) { this._nuc.list = this._nuc.list.filter((q) => q !== r); return { info, R }; }
+      await this.nucOpenTraces([{ file, handle, parsed: { info, R } }]);
+      const N = this._nuc;
+      N.info = `${file.name} lies apart from the trace shown${was ? ' (' + was + ')' : ''}, so each now has a region of its own: one nucleus each (Analyze › Nuclei). ` + N.info;
+      this.status(N.info);
+      this.toast(N.info);
+      return true;
     },
   });
 
@@ -998,9 +1172,19 @@
 
   // ------------------------------------------------------------ drawing: regions on the XY view
   /**
+   * The other nuclei's traces on a slice view (XY, XZ and YZ), drawn as the one being edited is (ladders with both
+   * shades, axes, ends; faded away from the plane): with no nucleus selected (the whole image) and in Edit regions.
+   * Drawn before the trace being edited, so that one stays on top.
+   */
+  window.drawNucleiTraces = function (view, ctx) {
+    const app = view.app;
+    if (!app.dims || !window.drawTracePaths) return;
+    for (const t of app.nucOtherTraces()) drawTracePaths(view, ctx, app.traceLines(t), app.traceEnds(t));
+  };
+  /**
    * The regions on an XY slice view: with no nucleus selected (the whole image) and in Edit regions. Proposed ones
    * dashed blue, others yellow, traced ones green, the selected one white (with handles in Edit regions); left-out
-   * proposals dashed red in Edit regions; the other nuclei's traces faint.
+   * proposals dashed red in Edit regions.
    */
   window.drawRegionsOverlay = function (view, ctx) {
     const app = view.app, N = app._nuc;
@@ -1022,22 +1206,6 @@
       const [x, y, w, h] = rect(c.box);
       ctx.globalAlpha = 0.8; ctx.setLineDash([3, 4]); ctx.strokeStyle = COLOR.rejected; ctx.lineWidth = 1; ctx.strokeRect(x, y, w, h); ctx.setLineDash([]);
       label('left out: ' + c.why[0], x, y + h + 2, COLOR.rejected);
-    }
-    ctx.globalAlpha = 1;
-    // the other nuclei's traces, faint
-    for (const r of N.list) {
-      const t = app.nucTraceOf(r);
-      if (!t || !t.edges || t === app.trace) continue;
-      ctx.lineWidth = 1.2; ctx.globalAlpha = 0.7;
-      t.edges.forEach((e, i) => {
-        const k = t.edgeChrom[i];
-        if (!k) return;
-        const c = Colormaps.labelColor(k);
-        ctx.strokeStyle = `rgb(${c.map((v) => Math.round(v * 255)).join(',')})`;
-        ctx.beginPath();
-        e.pts.forEach((p, j) => { const [X, Y] = view.toScreen(p[0] / sx + 0.5, p[1] / sy + 0.5); if (j) ctx.lineTo(X, Y); else ctx.moveTo(X, Y); });
-        ctx.stroke();
-      });
     }
     ctx.globalAlpha = 1;
     for (const r of N.list) {
@@ -1088,11 +1256,11 @@
       const btns = h('div', { class: 'btns' },
         h('button', { class: 'primary', title: 'Propose a region around each whole, clean nucleus. Conservative: nuclei cut by the image edge, smeared or damaged ones, fragments and nuclei that cannot be told apart are left out (shown dashed red in Edit regions). Regions you drew, changed or traced are kept.', onclick: () => app.nucFind() }, 'Find nuclei'),
         h('button', { class: editing ? 'on' : null, title: 'Show the whole image with every region: drag to draw a new region, drag a region or its edges to move or resize it, click one to select it, Delete removes it, Ctrl+Z undoes. Esc or this button again goes back to the selected nucleus.', onclick: () => app.nucEditToggle() }, editing ? '✓ Done editing (Esc)' : '✎ Edit regions'),
-        h('button', { title: 'Load regions saved with Export (they replace these; traces stay with regions of the same name)', onclick: () => app.nucImport() }, 'Import…'),
+        h('button', { title: 'Load regions saved with Export. They replace these; each trace goes with the new region that holds it, and a traced region that matches none is kept', onclick: () => app.nucImport() }, 'Import…'),
         h('button', { disabled: !N.list.length || null, title: 'Save the regions (boxes, names, channel roles) as a .json file', onclick: () => app.nucExport() }, 'Export…'));
       // the regions
       const tbody = h('tbody'), act = app.nucActive();
-      const whole = h('tr', { class: !act ? 'sel' : null, title: 'The whole image (and its own trace, if any)', onclick: () => app.nucSelect(null) },
+      const whole = h('tr', { class: !act ? 'sel' : null, title: 'The whole image, with every nucleus\'s trace shown (in all views); its own trace, if any, is the one edited', onclick: () => app.nucSelect(null) },
         h('td', null, ''), h('td', { style: { textAlign: 'left' } }, 'Whole image'), h('td', null, ''), h('td', null, ''), h('td', null, ''));
       tbody.append(whole);
       for (const r of N.list) {
@@ -1119,11 +1287,11 @@
       const table = h('div', { class: 'tablewrap' }, h('table', { class: 'data nuc-list' }, h('thead', null, h('tr', null, ['', 'Region', 'µm', 'Trace', ''].map((c) => h('th', null, c)))), tbody));
       const files = h('div', { class: 'btns' },
         h('button', { disabled: !N.list.some((r) => { const t = app.nucTraceOf(r); return t && t.edges && t.edges.length; }) || null, title: 'Save each nucleus\'s trace to its own .traces file (named after the image and the nucleus) in a folder you pick; each trace is then linked to its file, so Save (Ctrl+S) writes to it', onclick: () => app.nucSaveAll() }, 'Save all traces…'),
-        h('button', { title: 'Open several .traces files at once: each goes to the nucleus whose region holds its paths (a region is made around them where there is none)', onclick: () => SNTTraces.pickTraces(app, { multi: true }) }, 'Open trace files…'));
+        h('button', { title: 'Open several .traces files at once: each goes to the nucleus whose region holds most of it (a region is made around it where there is none; a nucleus that already has another trace asks first)', onclick: () => SNTTraces.pickTraces(app, { multi: true }) }, 'Open trace files…'));
       host.append(h('label', { class: 'sub' }, 'Channels'), ...roleRows, ...(guessBtn ? [h('div', { class: 'btns' }, guessBtn)] : []), btns);
       if (N.info) host.append(h('p', { class: 'muted small' }, N.info));
       host.append(table, files,
-        h('p', { class: 'muted small' }, 'Click a region to frame it and work on its trace; N / Shift+N go to the next / previous one. With one selected, the clipping box sliders (Render tab) change its region, depth included.'));
+        h('p', { class: 'muted small' }, 'Click a region to frame it and work on its trace; N / Shift+N go to the next / previous one. Whole image shows every nucleus\'s trace at once. With one selected, the clipping box sliders (Render tab) change its region, depth included.'));
     },
   });
 })();
