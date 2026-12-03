@@ -925,7 +925,7 @@ class UI {
     const n = S.k.length, xs = [], ys = [];
     for (let i = 1; i < n; i++) { xs.push(S.k[i]); ys.push(S.power[i]); }
     requestAnimationFrame(() => lineChart(cv, {
-      series: [{ name: 'Power', color: '#5ec8a8', x: xs, y: ys }], xLabel: 'Spatial frequency (cycles/µm)', xUnit: 'cyc/µm', logY: true,
+      series: [{ name: 'Power', color: '#7b88b3', x: xs, y: ys }], xLabel: 'Spatial frequency (cycles/µm)', xUnit: 'cyc/µm', logY: true,
       marker: S.peakK ? { x: S.peakK, label: 'λ = ' + fmtNum(S.wavelength) + ' µm' } : null, xFmt: (v) => v.toFixed(2),
     }));
     const kind = S.order == null ? '' : S.order > 0.5 ? 'stripes (strongly oriented)' : S.order > 0.2 ? 'partly oriented' : 'isotropic (spots / labyrinth)';
