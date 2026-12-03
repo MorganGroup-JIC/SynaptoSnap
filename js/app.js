@@ -292,8 +292,9 @@ class App {
       const ch = v.channels[i];
       this.addLayer({
         name: ch.name, kind: 'intensity', data: ch.data, dtype: ch.dtype, source: ch.source, range: ch.range, mip: ch.mip, texPlanes: ch.tex, counts: ch.counts,
-        // opened channels show their full data range (Min–max); derived layers get the percentile auto-contrast
-        disp: { color: ch.color || Colormaps.DEFAULT_COLORS[i % Colormaps.DEFAULT_COLORS.length], cmap: single && !ch.color ? 'gray' : 'custom', fit: 'minmax' },
+        // opened channels stretch from the histogram's peak (the background) to the maximum (Peak–max); derived
+        // layers get the percentile auto-contrast
+        disp: { color: ch.color || Colormaps.DEFAULT_COLORS[i % Colormaps.DEFAULT_COLORS.length], cmap: single && !ch.color ? 'gray' : 'custom', fit: 'peak' },
         history: ['Loaded from ' + (v.fileName || v.name)], silent: true,
       });
     }
@@ -348,6 +349,19 @@ class App {
     for (let i = 0; i < H.h.length; i++) { c += H.h[i]; if (c >= target) return H.lo + (i + 0.5) * H.bw; }
     return H.hi;
   }
+  /**
+   * The histogram's peak (the most common value, i.e. the background level): the centre of its fullest bin. The first
+   * and last bins are left out when anything else is there, since clipping (to 0 after SIM reconstruction, or at
+   * saturation) can pile values up at either end.
+   */
+  layerPeak(L) {
+    const H = L.hist, n = H.h.length;
+    let a = 0, b = n - 1;
+    for (let i = 1; i < n - 1; i++) if (H.h[i]) { a = 1; b = n - 2; break; }
+    let best = a;
+    for (let i = a; i <= b; i++) if (H.h[i] > H.h[best]) best = i;
+    return H.lo + (best + 0.5) * H.bw;
+  }
 
   addLayer(o) {
     const data = o.data;
@@ -359,9 +373,12 @@ class App {
     if (o.counts) { L._counts = o.counts; L._countsSrc = data; }
     L.hist = this.computeHist(L);
     L.pct = (p) => this.layerPct(L, p);
+    L.peak = () => this.layerPeak(L);
     const given = o.disp || {};
     if (L.kind === 'intensity') {
-      let lo = given.fit === 'minmax' ? L.range[0] : L.pct(0.05), hi = given.fit === 'minmax' ? L.range[1] : L.pct(99.95);
+      // fit: 'peak' (histogram peak to the maximum), 'minmax' (the full data range), else percentiles (Auto)
+      let lo = given.fit === 'peak' ? L.peak() : given.fit === 'minmax' ? L.range[0] : L.pct(0.05);
+      let hi = given.fit === 'peak' || given.fit === 'minmax' ? L.range[1] : L.pct(99.95);
       if (!(hi > lo)) { lo = L.range[0]; hi = L.range[1]; }
       if (!(hi > lo)) hi = lo + 1;
       L.disp = {

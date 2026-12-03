@@ -563,7 +563,8 @@ class UI {
       host.append(lo.el, hi.el, h('div', { class: 'btns' },
         h('button', { onclick: () => setLH(L.pct(0.05), L.pct(99.95)), title: 'Saturate 0.05 % at both ends' }, 'Auto'),
         h('button', { onclick: () => setLH(L.pct(1), L.pct(99.5)), title: 'Stronger stretch: 1 % – 99.5 %' }, 'Auto+'),
-        h('button', { onclick: () => setLH(r0, r1) }, 'Min–max'),
+        h('button', { onclick: () => setLH(L.peak(), r1), title: 'From the histogram\'s peak (the background level) to the maximum: the default for opened channels' }, 'Peak–max'),
+        h('button', { onclick: () => setLH(r0, r1), title: 'The full data range' }, 'Min–max'),
         h('button', { onclick: () => { app.layers.filter((q) => q.kind === 'intensity' && q !== L).forEach((q) => { q.disp.lo = q.pct(0.05); q.disp.hi = q.pct(99.95); app.displayChanged(q, { skipList: true }); }); this.refreshLayers(); }, title: 'Auto-contrast every other intensity layer' }, 'Auto all')));
       const cm = selectEl(Colormaps.NAMES, L.disp.cmap, (v) => { L.disp.cmap = v; colRow.style.display = v === 'custom' ? '' : 'none'; hw.draw(); changed(); });
       host.append(row2('Colour map', cm));
