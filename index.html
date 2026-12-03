@@ -26,19 +26,34 @@
     --muted: #8d95a3; --accent: #5ec8a8; --accent-ink: #06231b; --danger: #e5645a; --warn: #e8b04a;
     --ctl: #22262e; --ctl-hover: #282d37;
     --left-def: 300px; --right-def: 340px; /* default side panel widths; js/layout.js sets --left-w / --right-w */
+    /* house fonts: Merriweather Bold / Heavy Italic for headings, Lato Light / Regular for text (fonts/, SIL OFL) */
+    --font-head: Merriweather, Georgia, serif;
+    --font-body: Lato, "Segoe UI", system-ui, sans-serif;
   }
+  @font-face { font-family: Merriweather; font-style: normal; font-weight: 700; font-display: swap; src: url(fonts/merriweather-latin-700-normal.woff2) format('woff2'); }
+  @font-face { font-family: Merriweather; font-style: italic; font-weight: 900; font-display: swap; src: url(fonts/merriweather-latin-900-italic.woff2) format('woff2'); }
+  @font-face { font-family: Lato; font-style: normal; font-weight: 300; font-display: swap; src: url(fonts/lato-latin-300-normal.woff2) format('woff2'); }
+  @font-face { font-family: Lato; font-style: normal; font-weight: 400; font-display: swap; src: url(fonts/lato-latin-400-normal.woff2) format('woff2'); }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
   body {
     background: var(--bg); color: var(--text);
-    font: 13px/1.4 "Segoe UI", system-ui, sans-serif;
+    font: 13px/1.4 var(--font-body);
     display: grid; grid-template-columns: var(--left-w, var(--left-def)) minmax(0, 1fr) var(--right-w, var(--right-def)); grid-template-rows: 46px minmax(0, 1fr) 28px;
     grid-template-areas: "top top top" "left main right" "status status status";
     overflow: hidden;
   }
   header#top { grid-area: top; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
-  .brand { font-weight: 600; font-size: 15px; letter-spacing: .02em; margin-right: 6px; white-space: nowrap; }
-  .brand b { color: var(--accent); font-weight: 600; }
+  .brand { font-family: var(--font-head); font-weight: 700; font-size: 15px; letter-spacing: .01em; margin-right: 6px; white-space: nowrap; }
+  .brand b { color: var(--accent); font-weight: 900; font-style: italic; }
+  #appVer { font-family: var(--font-body); }
+  /* link back to the group's website, styled as a header button */
+  a.hdr-link { color: var(--text); background: var(--ctl); border: 1px solid var(--line); border-radius: 6px; padding: 4px 9px; text-decoration: none; white-space: nowrap; }
+  a.hdr-link:hover { border-color: #47505f; background: var(--ctl-hover); }
+  /* headings: section titles, dialog titles */
+  h2, #infoPanel summary, details.section > summary, .help .help-sec th, .dialog h3 { font-family: var(--font-head); font-weight: 700; }
+  /* explanatory text in Lato Light */
+  p.desc, p.muted { font-weight: 300; }
   .brand-icon { width: 24px; height: 24px; vertical-align: -7px; margin-right: 7px; }
   .sep { width: 1px; height: 24px; background: var(--line); margin: 0 4px; }
   .spacer { flex: 1; }
@@ -53,7 +68,7 @@
   #prog { width: 140px; height: 6px; background: var(--ctl); border-radius: 3px; overflow: hidden; visibility: hidden; flex: none; }
   #progBar { height: 100%; width: 0; background: var(--accent); transition: width .15s; }
   #btnCancel { padding: 1px 8px; font-size: 12px; }
-  h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); margin: 16px 0 8px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 6px; font-weight: 600; }
+  h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); margin: 16px 0 8px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 6px; font-weight: 700; }
   h2:first-child { border-top: none; margin-top: 6px; padding-top: 0; }
   h2 .actions { margin-left: auto; display: flex; gap: 3px; }
   .row { display: grid; grid-template-columns: 96px 1fr 64px; gap: 8px; align-items: center; margin: 5px 0; }
@@ -104,7 +119,7 @@
   .roi-note b { color: var(--text); font-weight: 600; }
   .roi-note button { margin-left: 2px; padding: 1px 8px; }
   .trace-file { color: var(--muted); margin: 2px 0 6px; overflow-wrap: anywhere; }
-  .help .help-sec th { text-align: left; padding: 10px 0 3px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+  .help .help-sec th { text-align: left; padding: 10px 0 3px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 700; }
   .trace-file b { color: var(--text); font-weight: 600; }
   .trace-file.unsaved { color: var(--warn); }
   p.desc { color: var(--muted); font-size: 12px; margin: 4px 0 8px; }
@@ -136,7 +151,7 @@
   details.hist-log ol { margin: 4px 0 0; padding-left: 18px; }
   details summary { cursor: pointer; }
   #infoPanel details { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
-  #infoPanel summary { font-size: 11px; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); font-weight: 600; }
+  #infoPanel summary { font-size: 11px; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); font-weight: 700; }
   table.info { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 12px; }
   table.info th { text-align: left; color: var(--muted); font-weight: normal; padding: 2px 8px 2px 0; vertical-align: top; white-space: nowrap; }
   table.info td { padding: 2px 0; word-break: break-word; }
@@ -174,7 +189,7 @@
   /* analysis */
   details.section { border-top: 1px solid var(--line); padding: 10px 0 6px; }
   details.section:first-child { border-top: none; }
-  details.section > summary { font-size: 11px; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); font-weight: 600; }
+  details.section > summary { font-size: 11px; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); font-weight: 700; }
   .result:empty { display: none; }
   .result { margin-top: 6px; }
   .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 6px 0; }
@@ -267,6 +282,8 @@
 </head>
 <body data-view="3d">
 <header id="top">
+  <a class="hdr-link" href="https://morgangroup-jic.github.io/" target="_blank" rel="noopener" title="The Morgan Group's website (opens in a new tab, so your work here stays open)">Morgan Group</a>
+  <div class="sep"></div>
   <div class="brand"><img class="brand-icon" src="icons/icon-24.png" srcset="icons/icon-24.png 1x, icons/icon-30.png 1.25x, icons/icon-36.png 1.5x, icons/icon-48.png 2x" alt="">Synapto<b>Snap</b> <span id="appVer" style="font-size:10px;font-weight:400;opacity:.55;margin-left:4px"></span></div>
   <button id="btnOpen" class="primary" title="Ctrl+O">Open CZI…</button>
   <input type="file" id="fileInput" accept=".czi,.traces" hidden>

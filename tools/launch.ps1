@@ -50,8 +50,8 @@ try { $listener.Start() } catch { Open-AsFile; exit 2 }   # e.g. the port is use
 Open-App
 
 $types = @{ '.html' = 'text/html; charset=utf-8'; '.js' = 'text/javascript; charset=utf-8'; '.webmanifest' = 'application/manifest+json'
-            '.png' = 'image/png'; '.svg' = 'image/svg+xml'; '.ico' = 'image/x-icon' }
-$allowed = '^(index\.html|manifest\.webmanifest|sw\.js|icon\.(svg|ico)|js/(vendor/)?[\w.-]+\.js|icons/[\w.-]+\.png|tools/[\w.-]+\.html)$'
+            '.png' = 'image/png'; '.svg' = 'image/svg+xml'; '.ico' = 'image/x-icon'; '.woff2' = 'font/woff2' }
+$allowed = '^(index\.html|manifest\.webmanifest|sw\.js|icon\.(svg|ico)|js/(vendor/)?[\w.-]+\.js|icons/[\w.-]+\.png|fonts/[\w.-]+\.woff2|tools/[\w.-]+\.html)$'
 $last = Get-Date
 while ($listener.IsListening) {
   $next = $listener.GetContextAsync()

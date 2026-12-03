@@ -1194,7 +1194,7 @@
     if (!N.list.length && !N.draft && !(editing && N.rejected.length)) return;
     const [sx, sy] = app.spacing;
     ctx.save();
-    ctx.font = '12px Segoe UI, sans-serif'; ctx.textBaseline = 'top'; ctx.textAlign = 'left'; ctx.lineJoin = 'round';
+    ctx.font = '12px Lato, Segoe UI, sans-serif'; ctx.textBaseline = 'top'; ctx.textAlign = 'left'; ctx.lineJoin = 'round';
     const rect = (b) => { const [ax, ay] = view.toScreen(b[0], b[1]), [bx, by] = view.toScreen(b[3], b[4]); return [ax, ay, bx - ax, by - ay]; };
     const label = (txt, x, y, col) => {
       const w = ctx.measureText(txt).width + 8, cw = ctx.canvas.clientWidth || ctx.canvas.width, ch = ctx.canvas.clientHeight || ctx.canvas.height;

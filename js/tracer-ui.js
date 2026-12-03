@@ -415,7 +415,7 @@
     ctx.globalAlpha = alpha; ctx.setLineDash([]);
     ctx.fillStyle = color; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.arc(x, y, 8, 0, 6.2832); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#000'; ctx.font = '700 11px Segoe UI, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#000'; ctx.font = '700 11px Lato, Segoe UI, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(label, x, y + 0.5);
     ctx.restore();
   };
@@ -2920,7 +2920,7 @@
     const hint = ax === 'xy' && app.traceHint ? app.traceHint() : '';
     if (hint) {
       ctx.globalAlpha = 1; ctx.setLineDash([]);
-      ctx.font = '12px Segoe UI, sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+      ctx.font = '12px Lato, Segoe UI, sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
       const W = view.host.clientWidth, H = view.host.clientHeight, pad = 7;
       let txt = hint;
       while (txt.length > 20 && ctx.measureText(txt).width > W - 24) txt = txt.slice(0, -2);

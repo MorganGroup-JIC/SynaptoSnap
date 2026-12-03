@@ -9,6 +9,8 @@ index.html                 layout & styles
 icon.svg, icon.ico         app icon: vector drawing, and a Windows .ico with every size
 icons/                     app icon as PNGs, each drawn for its size (tab, header, taskbar, installed app)
 tools/make-icons.html      draws all the icon files from one design (open it in a browser and save the files)
+fonts/                     house fonts, bundled so the app works offline: Merriweather Bold and Heavy Italic
+                           (headings), Lato Light and Regular (text); Latin subsets from Fontsource 5.1.0, SIL OFL 1.1
 manifest.webmanifest       makes the app installable when served over https (GitHub Pages)
 sw.js                      offline copy of the app for the online / installed version
 tools/launch.ps1           started by SynaptoSnap.bat: serves the app to this computer only, opens or installs it
@@ -52,6 +54,8 @@ js/vendor/fzstd.js         zstd decoder (MIT, © Arjun Barrett)
 **Online (GitHub Pages):** the same files can also be served by GitHub Pages. In the repository's **Settings → Pages**, choose *Deploy from a branch*, `main`, `/ (root)`. The app is at <https://morgangroup-jic.github.io/SynaptoSnap/> (published from `main` since 2026-11-27), where it can be installed the same way and stays up to date with what is pushed. It still runs entirely in the browser (`.czi` files are opened from your disk and never uploaded), but the site itself is public unless the organisation's plan restricts Pages access.
 
 The icon files in `icons/`, `icon.svg` and `icon.ico` are all drawn by `tools/make-icons.html` from one design; the 16–48 px sizes are pixel-snapped so they stay sharp.
+
+**Fonts:** headings (the app name, section titles, dialog titles) use Merriweather Bold, with "Snap" in Heavy Italic; text uses Lato Regular, and explanatory paragraphs Lato Light. Labels drawn on the views (scale bars, axes, nucleus names) use Lato too. The `.woff2` files in `fonts/` are listed in `sw.js` and allowed by `tools/launch.ps1`; a new font file needs adding to both. Characters outside the Latin subset (such as ✓ and ●) fall back to the system font.
 
 ## How the automatic trace works
 
