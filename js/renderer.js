@@ -727,7 +727,7 @@ void main() {
         .forEach((a) => {
           ctx.strokeStyle = a.c; ctx.fillStyle = a.c; ctx.lineWidth = 2;
           ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x0 + a.sx * L, y0 - a.sy * L); ctx.stroke();
-          ctx.font = '600 11px Segoe UI, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.font = '600 11px Lato, Segoe UI, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
           ctx.fillText(a.n, x0 + a.sx * (L + 9), y0 - a.sy * (L + 9));
         });
     }
@@ -740,7 +740,7 @@ void main() {
       const len = nice / umPerPx, x1 = this.overlay.clientWidth - 24, y1 = this.overlay.clientHeight - 24;
       ctx.fillStyle = 'rgba(255,255,255,0.92)';
       ctx.fillRect(x1 - len, y1 - 4, len, 4);
-      ctx.font = '12px Segoe UI, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+      ctx.font = '12px Lato, Segoe UI, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
       ctx.fillText(fmtLen(nice), x1 - len / 2, y1 - 7);
     }
   }

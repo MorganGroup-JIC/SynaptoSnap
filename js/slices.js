@@ -330,7 +330,7 @@ class SliceView {
       const len = nice * this.zoom, X = this.host.clientWidth - 18, Y = this.host.clientHeight - 16;
       ctx.fillStyle = 'rgba(255,255,255,0.9)';
       ctx.fillRect(X - len, Y - 3, len, 3);
-      ctx.font = '11px Segoe UI, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+      ctx.font = '11px Lato, Segoe UI, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
       ctx.fillText(fmtLen(nice), X - len / 2, Y - 5);
     }
     const name = this.axis.toUpperCase();

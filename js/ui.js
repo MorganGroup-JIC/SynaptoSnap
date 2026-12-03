@@ -111,7 +111,7 @@ function lineChart(canvas, o) {
   const draw = (hx) => {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    ctx.font = '10px Segoe UI, sans-serif';
+    ctx.font = '10px Lato, Segoe UI, sans-serif';
     ctx.strokeStyle = grid; ctx.lineWidth = 1; ctx.fillStyle = muted;
     // y ticks
     ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
@@ -239,7 +239,7 @@ class HistWidget {
     if (this.tip != null) {
       const v = H.lo + this.tip * (H.hi - H.lo), bi = Math.min(H.h.length - 1, Math.max(0, Math.floor(this.tip * H.h.length)));
       const txt = fmtNum(v) + '  ·  ' + Math.round(H.h[bi] * (L.data.length / H.total)).toLocaleString() + ' vox';
-      ctx.font = '10px Segoe UI, sans-serif'; ctx.textBaseline = 'top';
+      ctx.font = '10px Lato, Segoe UI, sans-serif'; ctx.textBaseline = 'top';
       const tw = ctx.measureText(txt).width + 8;
       const tx = Math.min(W - tw - 2, Math.max(2, this.tip * W + 6));
       ctx.fillStyle = 'rgba(16,18,22,0.9)'; ctx.fillRect(tx, 10, tw, 15);
