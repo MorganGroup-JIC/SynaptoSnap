@@ -623,6 +623,8 @@ void main() {
   /** One trace's lines and ends on the 3D overlay (tracer-ui.js traceLines / traceEnds); proj: µm point -> screen, or null outside the box. */
   drawTraceSet(ctx, lines, ends, proj) {
     // unpaired axes start from the sides of the ladder they leave (tracer-ui.js: l.o0 / l.o1 screen offsets)
+    // rails follow the axes' real directions, so turning the view twists a ladder instead of swapping its colours (tracer-ui.js)
+    if (lines.junctions && window.traceTwist) { window.traceTwist(lines); window.traceTwistSides(lines, proj); }
     if (lines.junctions && window.traceAttach) window.traceAttach(lines.junctions, proj);
     for (const l of lines) {
       ctx.globalAlpha = l.alpha != null ? l.alpha : 1;
@@ -631,15 +633,17 @@ void main() {
       const S = (l.o0 || l.o1) && window.traceDensify ? window.traceDensify(l, proj).map(proj) : l.pts.map(proj);
       if ((l.o0 || l.o1) && window.traceTaper) window.traceTaper(S, l);
       if (l.ladder && window.strokeLadder) { // a synapsed stretch: two rails with rungs (tracer-ui.js), per run inside the box
-        let run = [], s0 = 0, acc = 0, prev = null;
-        const rails = window.ladderRails ? window.ladderRails(l) : null;
-        const flush = () => { if (run.length > 1) window.strokeLadder(ctx, run, s0, l.width, undefined, rails); run = []; };
-        for (const s of S) {
-          if (!s) { flush(); prev = null; continue; }
+        let run = [], sides = [], s0 = 0, acc = 0, prev = null;
+        // a twisting ladder (l.side) keeps rail a in its own colour; otherwise its side comes from traceAttach (l.flip)
+        const rails = l.side ? [l.colA, l.colB] : window.ladderRails ? window.ladderRails(l) : null;
+        const flush = () => { if (run.length > 1) window.strokeLadder(ctx, run, s0, l.width, undefined, rails, l.side ? sides : null); run = []; sides = []; };
+        S.forEach((s, i) => {
+          if (!s) { flush(); prev = null; return; }
           if (prev) acc += Math.hypot(s[0] - prev[0], s[1] - prev[1]);
           if (!run.length) s0 = acc;
           run.push(s); prev = s;
-        }
+          if (l.side) sides.push(l.side[i]);
+        });
         flush();
         continue;
       }

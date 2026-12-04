@@ -490,7 +490,9 @@
       }
     }
   };
-  window.strokeLadder = function (ctx, P, s0, w, g = ladderGap(w), rails = null) {
+  // side: per point of P, where rail a is, as a fraction of the gap along the +normal (rail b opposite; a twisting
+  // ladder in 3D, traceTwistSides), or null: rail a all along the +normal side
+  window.strokeLadder = function (ctx, P, s0, w, g = ladderGap(w), rails = null, side = null) {
     const n = P.length;
     if (n < 2) return;
     const lw = ctx.lineWidth, step = 5, col = ctx.strokeStyle;
@@ -512,7 +514,7 @@
     [1, -1].forEach((sg, r) => {
       if (rails && r) { ctx.stroke(); ctx.beginPath(); }
       if (rails) ctx.strokeStyle = rails[r];
-      for (let i = 0; i < n; i++) { const x = P[i][0] + sg * nx[i], y = P[i][1] + sg * ny[i]; if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+      for (let i = 0; i < n; i++) { const k = side ? sg * side[i] : sg, x = P[i][0] + k * nx[i], y = P[i][1] + k * ny[i]; if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
     });
     ctx.stroke();
     ctx.strokeStyle = col;
@@ -523,7 +525,7 @@
     for (let i = 1; i < n; i++) {
       const a = P[i - 1], b = P[i], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
       if (L > 1e-9) {
-        const ux = (-dy / L) * g, uy = (dx / L) * g;
+        const k = side ? Math.abs(side[i - 1] + side[i]) / 2 : 1, ux = (-dy / L) * g * k, uy = (dx / L) * g * k; // rungs span the rails
         for (; next < acc + L; next += step) { const f = (next - acc) / L, x = a[0] + dx * f, y = a[1] + dy * f; ctx.moveTo(x + ux, y + uy); ctx.lineTo(x - ux, y - uy); }
       }
       acc += L;
@@ -579,13 +581,106 @@
     for (const { J } of done) if (J.scL.colA && !J.scL.chain) J.scL.flip = J.scL._vote < 0;
     for (const { J, m, nx, ny, g, P } of done) {
       const L = J.scL;
+      // a twisting ladder (3D view, traceTwistSides) has its rails where L.side puts them at that end
+      const ci = J.scEnd ? L.pts.length - 1 : 0;
       m.forEach((y) => {
-        const side = L.colA && y.x.r ? ((y.x.r === 'a') !== !!L.flip ? 1 : -1) : y.geo;
+        const side = L.colA && y.x.r ? (L.side ? (y.x.r === 'a' ? 1 : -1) * L.side[ci] : (y.x.r === 'a') !== !!L.flip ? 1 : -1) : y.geo;
         y.x.L['o' + y.x.end] = [nx * g * side, ny * g * side];
       });
       // a bar closing the ladder there, from one rail to the other (it marks the split, in place of an end dot)
       const h = g + 1.5;
       J.bar = [P[0] - nx * h, P[1] - ny * h, P[0] + nx * h, P[1] + ny * h];
+    }
+  };
+  /**
+   * 3D view. Which side of a ladder each rail is on follows the axes' real directions, not their direction on screen.
+   * Otherwise turning the volume flipped a whole stretch's colours at once, whenever the axes at its ends crossed the
+   * line of sight. traceTwist (view-independent) gives each ladder line of a stretch with lettered axes at its ends
+   * L.N3: at each point, the 3D direction (µm) from the centre line towards rail a. At each such end, the axes'
+   * sideways directions (a towards, b away) give it. Along the stretch it is blended between ends by distance, kept
+   * across the line, and shrinks where the ends disagree (the SC turns over there). traceTwistSides projects it:
+   * L.side, rail a's offset along the screen normal as a fraction of the gap (rail b opposite). Seen from behind, the
+   * rails swap sides by passing each other where the ribbon is edge-on, so each keeps its colour.
+   */
+  window.traceTwist = function (lines) {
+    const groups = new Map(); // stretch (L.chain, or the line) -> [{ p, n }]
+    for (const J of lines.junctions || []) {
+      const L = J.scL;
+      if (!L.colA || L.pts.length < 2) continue;
+      const P = J.scEnd ? L.pts.slice().reverse() : L.pts; // from the junction into the ladder
+      const q = cutAt(P, Math.min(0.3, 0.5 * polyLen(P))).slice(-1)[0];
+      let T = [q[0] - P[0][0], q[1] - P[0][1], q[2] - P[0][2]], lt = Math.hypot(...T);
+      if (lt < 1e-9) continue;
+      T = T.map((v) => v / lt);
+      const N = [0, 0, 0];
+      for (const y of J.members) {
+        if (!y.r || !y.ref) continue;
+        const v = [y.ref[0] - J.p[0], y.ref[1] - J.p[1], y.ref[2] - J.p[2]], d = v[0] * T[0] + v[1] * T[1] + v[2] * T[2];
+        const w = [v[0] - d * T[0], v[1] - d * T[1], v[2] - d * T[2]], lw = Math.hypot(...w), sg = y.r === 'a' ? 1 : -1;
+        if (lw > 1e-6) for (let k = 0; k < 3; k++) N[k] += (sg * w[k]) / lw;
+      }
+      const ln = Math.hypot(...N);
+      if (ln < 1e-6) continue;
+      const key = L.chain || L;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push({ p: J.p, n: N.map((v) => v / ln) });
+    }
+    for (const [key, ends] of groups) for (const L of key.lines || [key]) {
+      const pts = L.pts, n = pts.length, N3 = new Array(n);
+      for (let i = 0; i < n; i++) {
+        const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
+        let T = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        const lt = Math.hypot(...T);
+        T = lt > 1e-9 ? T.map((v) => v / lt) : null;
+        const acc = [0, 0, 0];
+        let ws = 0;
+        for (const e of ends) {
+          const w = 1 / (d3(pts[i], e.p) ** 2 + 0.01), d = T ? e.n[0] * T[0] + e.n[1] * T[1] + e.n[2] * T[2] : 0;
+          for (let k = 0; k < 3; k++) acc[k] += w * (e.n[k] - d * (T ? T[k] : 0));
+          ws += w;
+        }
+        N3[i] = acc.map((v) => v / ws);
+      }
+      L.N3 = N3;
+    }
+  };
+  window.traceTwistSides = function (lines, proj) {
+    const h = 0.1; // µm: a short step, projected
+    for (const L of lines) {
+      if (!L.N3) continue;
+      const pts = L.pts, n = pts.length, S = pts.map(proj), side = new Float64Array(n);
+      // screen px per µm across the line of sight, near this line (the projection's largest stretch)
+      let s = 0;
+      for (let i = 0; i < n && !s; i++) {
+        if (!S[i]) continue;
+        let m00 = 0, m01 = 0, m11 = 0, ok = true;
+        for (let k = 0; k < 3 && ok; k++) {
+          const q = pts[i].slice(); q[k] += h;
+          const Q = proj(q);
+          if (!Q) { ok = false; break; }
+          const ax = (Q[0] - S[i][0]) / h, ay = (Q[1] - S[i][1]) / h;
+          m00 += ax * ax; m01 += ax * ay; m11 += ay * ay;
+        }
+        if (ok) s = Math.sqrt((m00 + m11) / 2 + Math.sqrt(((m00 - m11) / 2) ** 2 + m01 * m01));
+      }
+      if (!(s > 0)) { L.N3 = null; continue; }
+      const e0 = endDir(S, false), e1 = endDir(S, true);
+      let prev = 1;
+      for (let i = 0; i < n; i++) {
+        side[i] = prev;
+        if (!S[i]) continue;
+        // the screen normal as strokeLadder takes it (at the ends: across the last few px)
+        let d = i === 0 ? e0 : i === n - 1 ? e1 : null;
+        if (!d) {
+          const a = S[i - 1] || S[i], b = S[i + 1] || S[i], dx = b[0] - a[0], dy = b[1] - a[1], lt = Math.hypot(dx, dy);
+          if (lt > 1e-9) d = [dx / lt, dy / lt];
+        }
+        const N = L.N3[i], u = d && proj([pts[i][0] + h * N[0], pts[i][1] + h * N[1], pts[i][2] + h * N[2]]);
+        if (!u) continue;
+        const c = ((u[0] - S[i][0]) * -d[1] + (u[1] - S[i][1]) * d[0]) / (h * s);
+        side[i] = prev = Math.max(-1, Math.min(1, 2.5 * c)); // full gap until well turned, then a quick crossing
+      }
+      L.side = side;
     }
   };
   /** Draw the bars traceAttach set on the junctions (alphaOf: the junction's fade, or none). */
