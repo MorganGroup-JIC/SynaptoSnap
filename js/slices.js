@@ -287,7 +287,7 @@ class SliceView {
     if (app.showCrosshair) {
       const [u, v] = this.axis === 'xy' ? [c[0], c[1]] : this.axis === 'xz' ? [c[0], c[2]] : [c[2], c[1]];
       const [sx, sy] = this.toScreen(u + 0.5, v + 0.5);
-      ctx.strokeStyle = 'rgba(199,203,225,0.55)';
+      ctx.strokeStyle = 'rgba(185,200,222,0.55)';
       ctx.lineWidth = 1;
       ctx.setLineDash([4, 4]);
       ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, this.host.clientHeight); ctx.moveTo(0, sy); ctx.lineTo(this.host.clientWidth, sy); ctx.stroke();
@@ -317,9 +317,9 @@ class SliceView {
     const lp = app.profileLine;
     if (lp && this.axis === 'xy') {
       const [ax, ay] = this.toScreen(lp[0] + 0.5, lp[1] + 0.5), [bx, by] = this.toScreen(lp[2] + 0.5, lp[3] + 0.5);
-      ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 2;
+      ctx.strokeStyle = '#debb1d'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
-      ctx.fillStyle = '#ffd166';
+      ctx.fillStyle = '#debb1d';
       ctx.beginPath(); ctx.arc(ax, ay, 3, 0, 6.2832); ctx.arc(bx, by, 3, 0, 6.2832); ctx.fill();
     }
     // scale bar

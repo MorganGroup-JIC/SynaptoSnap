@@ -13,7 +13,7 @@ const FILES = [
   'icons/icon-16.png', 'icons/icon-24.png', 'icons/icon-30.png', 'icons/icon-32.png', 'icons/icon-36.png',
   'icons/icon-48.png', 'icons/icon-64.png', 'icons/icon-192.png', 'icons/icon-256.png', 'icons/icon-512.png',
   'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png',
-  'fonts/merriweather-latin-700-normal.woff2', 'fonts/merriweather-latin-900-italic.woff2', 'fonts/lato-latin-300-normal.woff2',
+  'fonts/lato-latin-300-normal.woff2',
   'fonts/lato-latin-400-normal.woff2',
 ];
 
