@@ -597,8 +597,9 @@
    * Otherwise turning the volume flipped a whole stretch's colours at once, whenever the axes at its ends crossed the
    * line of sight. traceTwist (view-independent) gives each ladder line of a stretch with lettered axes at its ends
    * L.N3: at each point, the 3D direction (µm) from the centre line towards rail a. At each such end, the axes'
-   * sideways directions (a towards, b away) give it. Along the stretch it is blended between ends by distance, kept
-   * across the line, and shrinks where the ends disagree (the SC turns over there). traceTwistSides projects it:
+   * sideways directions (a towards, b away) give it. It is carried along the stretch turning with it (parallel
+   * transport), so bends do not move it round the ladder. Where the two ends disagree (the SC turns over), the
+   * difference is spread evenly along the stretch. traceTwistSides projects it:
    * L.side, rail a's offset along the screen normal as a fraction of the gap (rail b opposite). Seen from behind, the
    * rails swap sides by passing each other where the ribbon is edge-on, so each keeps its colour.
    */
@@ -625,25 +626,80 @@
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push({ p: J.p, n: N.map((v) => v / ln) });
     }
-    for (const [key, ends] of groups) for (const L of key.lines || [key]) {
-      const pts = L.pts, n = pts.length, N3 = new Array(n);
-      for (let i = 0; i < n; i++) {
-        const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
-        let T = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-        const lt = Math.hypot(...T);
-        T = lt > 1e-9 ? T.map((v) => v / lt) : null;
-        const acc = [0, 0, 0];
-        let ws = 0;
-        for (const e of ends) {
-          const w = 1 / (d3(pts[i], e.p) ** 2 + 0.01), d = T ? e.n[0] * T[0] + e.n[1] * T[1] + e.n[2] * T[2] : 0;
-          for (let k = 0; k < 3; k++) acc[k] += w * (e.n[k] - d * (T ? T[k] : 0));
-          ws += w;
-        }
-        N3[i] = acc.map((v) => v / ws);
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const unit = (v) => { const l = Math.hypot(...v); return l > 1e-12 ? v.map((x) => x / l) : null; };
+    const across = (v, T) => unit(T ? v.map((x, k) => x - dot(v, T) * T[k]) : v); // v made square to the line
+    for (const [key, ends] of groups) {
+      // the stretch as one path, in order: its pieces walked end to end (gap links included); idx: each line's
+      // points' places on it
+      const { poly, idx } = stretchPath(key);
+      const n = poly.length;
+      if (n < 2) continue;
+      const T = poly.map((_, i) => unit([0, 1, 2].map((k) => poly[Math.min(n - 1, i + 1)][k] - poly[Math.max(0, i - 1)][k])));
+      // which end of the path each lettered end is at
+      let n0 = null, n1 = null;
+      for (const e of ends) {
+        const d0 = d3(e.p, poly[0]), d1 = d3(e.p, poly[n - 1]);
+        if (Math.min(d0, d1) > 0.05) continue; // not at an end (a closed stretch)
+        if (d0 <= d1) n0 = n0 || e.n; else n1 = n1 || e.n;
       }
-      L.N3 = N3;
+      if (!n0 && !n1) continue;
+      // carried along the path, turning with it (parallel transport: kept square to the line, no twist of its own), so
+      // a bend does not move it round the ladder. From the end that has one; with both, the difference between them
+      // (the SC turning over) is spread evenly along the stretch.
+      const F = new Array(n);
+      if (n0) { F[0] = across(n0, T[0]) || n0; for (let i = 1; i < n; i++) F[i] = across(F[i - 1], T[i]) || F[i - 1]; }
+      else { F[n - 1] = across(n1, T[n - 1]) || n1; for (let i = n - 2; i >= 0; i--) F[i] = across(F[i + 1], T[i]) || F[i + 1]; }
+      let th = 0;
+      if (n0 && n1) { const B = across(n1, T[n - 1]) || n1, Tn = T[n - 1] || [0, 0, 0]; th = Math.atan2(dot(Tn, cross(F[n - 1], B)), dot(F[n - 1], B)); }
+      const N = F;
+      if (th) {
+        const s = [0];
+        for (let i = 1; i < n; i++) s.push(s[i - 1] + d3(poly[i], poly[i - 1]));
+        for (let i = 0; i < n; i++) {
+          const f = s[n - 1] > 0 ? s[i] / s[n - 1] : 0, a = f * th, Ti = T[i];
+          if (!Ti) continue;
+          const c = Math.cos(a), sn = Math.sin(a), tf = cross(Ti, F[i]);
+          N[i] = [0, 1, 2].map((k) => F[i][k] * c + tf[k] * sn);
+        }
+      }
+      for (const [L, ix] of idx) L.N3 = ix.map((j) => N[j]);
     }
   };
+  /**
+   * A synapsed stretch (L.chain, or a single ladder line) as one path in order: { poly: µm points, idx: [[L, the
+   * places of L.pts on poly]] }. Its pieces are walked end to end through the joins traceLines recorded (c.links),
+   * from a free end; gap links add their two points.
+   */
+  function stretchPath(c) {
+    if (!c.lines) return { poly: c.pts.slice(), idx: [[c, c.pts.map((_, j) => j)]] };
+    const lineOf = new Map(c.lines.map((L) => [L.item, L]));
+    const ptsOf = (x) => (lineOf.has(x) ? lineOf.get(x).pts : c.bridgePts(x));
+    const adj = new Map(), items = new Set(lineOf.keys());
+    for (const [[x, ex], [y, ey]] of c.links) {
+      if (!adj.has(x)) adj.set(x, []);
+      if (!adj.has(y)) adj.set(y, []);
+      adj.get(x)[ex] = [y, ey]; adj.get(y)[ey] = [x, ex]; items.add(x); items.add(y);
+    }
+    let start = null;
+    for (const x of items) { const a = adj.get(x) || []; if (!a[0]) { start = [x, 0]; break; } if (!a[1]) { start = [x, 1]; break; } }
+    if (!start) start = [items.values().next().value, 0]; // a closed stretch
+    const poly = [], idx = [], seen = new Set();
+    for (let cur = start; cur && !seen.has(cur[0]); ) {
+      const [x, eIn] = cur;
+      seen.add(x);
+      const P = ptsOf(x), m = P.length, ix = new Array(m);
+      for (let k = 0; k < m; k++) {
+        const j = eIn === 0 ? k : m - 1 - k, p = P[j];
+        if (!poly.length || d3(p, poly[poly.length - 1]) > 1e-9) poly.push(p);
+        ix[j] = poly.length - 1;
+      }
+      if (lineOf.has(x)) idx.push([lineOf.get(x), ix]);
+      cur = (adj.get(x) || [])[1 - eIn];
+    }
+    return { poly, idx };
+  }
   window.traceTwistSides = function (lines, proj) {
     const h = 0.1; // µm: a short step, projected
     for (const L of lines) {
@@ -2827,14 +2883,18 @@
           const item = 1e9 + bi; up.set(item, item); par.set(item, 0); addEnd(b.a, ka, item, 0); addEnd(b.b, ka, item, 1);
         });
         // two pieces meeting at a node: one running in and one out keep the walk's direction, two in (or out) do not
-        for (const list of ends.values()) if (list.length === 2) unite(list[0][0], list[1][0], list[0][1] === list[1][1] ? 1 : 0);
+        const links = [];
+        for (const list of ends.values()) if (list.length === 2) { unite(list[0][0], list[1][0], list[0][1] === list[1][1] ? 1 : 0); links.push(list); }
         const chains = new Map();
         lineOf.forEach((L, i) => {
           if (!up.has(i)) return;
           const [r, p] = find(i);
-          if (!chains.has(r)) chains.set(r, { vote: 0, lines: [] });
-          L.chain = chains.get(r); L.rev = !!p; L.flip = L.rev; L.chain.lines.push(L);
+          if (!chains.has(r)) chains.set(r, { vote: 0, lines: [], links: [] });
+          L.chain = chains.get(r); L.rev = !!p; L.flip = L.rev; L.item = i; L.chain.lines.push(L);
         });
+        // how its pieces join (item, end) to (item, end), so traceTwist can walk a stretch in order; a gap link's points
+        for (const lk of links) { const c = chains.get(find(lk[0][0])[0]); if (c) c.links.push(lk); }
+        for (const c of chains.values()) c.bridgePts = (x) => { const b = t.bridges[x - 1e9]; return [b.pa, b.pb]; };
         const at = new Map();
         lineOf.forEach((L, i) => {
           const e = t.edges[i];
