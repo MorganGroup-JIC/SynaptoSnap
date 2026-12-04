@@ -398,11 +398,15 @@ The data model could already hold this: each node has one synapsed segment and o
 - **3D view: rails follow the axes in 3D** (`traceTwist`, `traceTwistSides`, `strokeLadder(…, side)`; fixed 2026-12-04, reported).
   - **The bug.** Votes are taken on screen, so turning the volume changed them. Whenever an axis at a stretch's end crossed the line of sight, the whole stretch swapped its rail colours at once. Turning the demo through 360° in 10° steps flipped each of its 4 stretches 2–4 times.
   - **What the 3D view does now.** At each stretch end with lettered axes, the axes' sideways directions in µm (across the ladder, a towards and b away) give the direction of rail a.
-  - **Along the stretch:** that direction is blended between the ends by inverse squared distance and kept across the line (`L.N3`). Where the ends disagree it shrinks: the ribbon turns over there.
+  - **Along the stretch** (`stretchPath`, `L.N3`): the stretch's pieces are walked end to end into one path, through the joins `traceLines` records (`chain.links`), gap links included. The direction is carried along it by parallel transport: kept square to the line, with no twist of its own, so it turns round bends with the stretch. From one lettered end, that is all. With both ends lettered, the angle between the carried direction and the far end's is spread evenly along the stretch: the ribbon turns over gradually.
+  - **Bends (fixed the same day, reported).** The first version kept one 3D direction per end and only made it square to the line locally. Round a hairpin the line turns 180°, so near the tip that direction lay along the line. The rails' gap collapsed there and they crossed at the bend.
   - **On screen:** it is projected each frame. Rail a's offset along the screen normal is that projection divided by the full sideways scale, × 2.5, and clipped to ±1 of the gap (`L.side`, rail b opposite). Rungs span the rails.
   - **The result:** each rail keeps its own colour. Seen from behind, the rails pass each other where the ribbon is edge-on, and junction axes leave from their own rail at its current offset.
   - **Unchanged:** stretches without lettered axes, and the slice views, whose projection is fixed, keep the votes above.
-  - **Tested:** the demo with split_test2.traces (4 stretches, 5 junctions) turned through 360° in 1° steps: no colour change at all, and offsets change smoothly. The largest step was 0.35 of the gap, at an end pointing almost straight at the viewer.
+  - **Tested:** the demo with split_test2.traces (4 stretches, 5 junctions) turned through 360° in 1° steps: no colour change at all, and offsets change smoothly. The largest step was 0.39 of the gap, at an end pointing almost straight at the viewer.
+    - A synthetic flat hairpin with a 0.15 µm bend, axes at one end: rail a stays at full width on the same side all round, face-on and tilted 60°.
+    - The same hairpin in 3 pieces (the middle one stored backwards, then a gap link): rail a on the outside of both legs, and the direction unchanged across both joins (0.00°).
+    - A straight stretch whose ends disagree: rail a goes from −1 to +1 smoothly, crossing at the middle (largest step 0.13 per 0.05 µm).
 - **Tested** (scratch rail_test.js, 3 chromosomes, each traced in 3 clicks):
   - each was extended twice from its start end, then from its far end, split, with one axis traced to each side;
   - every node inside a stretch kept rail a on the same side of the line (12 of 12);
