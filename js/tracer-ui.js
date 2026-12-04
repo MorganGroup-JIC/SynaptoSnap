@@ -490,8 +490,8 @@
       }
     }
   };
-  // side: per point of P, where rail a is, as a fraction of the gap along the +normal (rail b opposite; a twisting
-  // ladder in 3D, traceTwistSides), or null: rail a all along the +normal side
+  // side: per point of P, where rail a is, as a fraction of the gap along the +normal (rail b opposite; a ladder seen
+  // as a ribbon in 3D, traceRibbon), or null: rails[0] all along the +normal side
   window.strokeLadder = function (ctx, P, s0, w, g = ladderGap(w), rails = null, side = null) {
     const n = P.length;
     if (n < 2) return;
@@ -539,8 +539,12 @@
    * junctions: from traceLines ({ p: the node, ref: a point a little way along the synapsed segment, members: [{ L:
    * the axis's line, end: 0 | 1, ref: a point a little way along it }] }); proj: µm point -> screen [x, y] (or null).
    * Sets L.o0 / L.o1: the screen offset of the line's first / last point.
+   * sideProj (traceSideProj): where the ladders' sides (L.flip) are decided, if not in proj. They are decided there
+   * first and kept here; only the axes' offsets and the bars are worked out in proj.
    */
-  window.traceAttach = function (junctions, proj) {
+  window.traceAttach = function (junctions, proj, sideProj = null) {
+    const keep = !!sideProj && sideProj !== proj;
+    if (keep) window.traceAttach(junctions, sideProj);
     const done = [], chains = new Set();
     for (const J of junctions || []) { const c = J.scL.chain; if (c) { c.vote = 0; chains.add(c); } else J.scL._vote = 0; }
     for (const J of junctions || []) {
@@ -577,11 +581,13 @@
     // Each rail is one homologue (rail a lighter, b darker), so an axis leaves from its own rail. A synapsed stretch's
     // rail a is drawn on the side most of the axes at its ends head to, all along it (its ends can disagree: the SC
     // turned over, and one crosses). Stretches with no axes keep rail a on the walk's +n side (L.flip = L.rev).
-    for (const c of chains) { const f = c.vote < 0; for (const L of c.lines) L.flip = f !== !!L.rev; }
-    for (const { J } of done) if (J.scL.colA && !J.scL.chain) J.scL.flip = J.scL._vote < 0;
+    if (!keep) {
+      for (const c of chains) { const f = c.vote < 0; for (const L of c.lines) L.flip = f !== !!L.rev; }
+      for (const { J } of done) if (J.scL.colA && !J.scL.chain) J.scL.flip = J.scL._vote < 0;
+    }
     for (const { J, m, nx, ny, g, P } of done) {
       const L = J.scL;
-      // a twisting ladder (3D view, traceTwistSides) has its rails where L.side puts them at that end
+      // a ribbon (3D view, traceRibbon) has its rails where L.side puts them at that end
       const ci = J.scEnd ? L.pts.length - 1 : 0;
       m.forEach((y) => {
         const side = L.colA && y.x.r ? (L.side ? (y.x.r === 'a' ? 1 : -1) * L.side[ci] : (y.x.r === 'a') !== !!L.flip ? 1 : -1) : y.geo;
@@ -593,118 +599,41 @@
     }
   };
   /**
-   * 3D view. Which side of a ladder each rail is on follows the axes' real directions, not their direction on screen.
-   * Otherwise turning the volume flipped a whole stretch's colours at once, whenever the axes at its ends crossed the
-   * line of sight. traceTwist (view-independent) gives each ladder line of a stretch with lettered axes at its ends
-   * L.N3: at each point, the 3D direction (µm) from the centre line towards rail a. At each such end, the axes'
-   * sideways directions (a towards, b away) give it. It is carried along the stretch turning with it (parallel
-   * transport), so bends do not move it round the ladder. Where the two ends disagree (the SC turns over), the
-   * difference is spread evenly along the stretch. traceTwistSides projects it:
-   * L.side, rail a's offset along the screen normal as a fraction of the gap (rail b opposite). Seen from behind, the
-   * rails swap sides by passing each other where the ribbon is edge-on, so each keeps its colour.
+   * Where every view decides which side of a ladder each rail is on (traceAttach's sideProj): the XY plane, looking
+   * down z as the XY view does, at a fixed 60 px per µm. It ignores zoom, pan and the clipping box. Every view keeps
+   * those sides, so turning the 3D view, zooming, or switching to XZ / YZ never recolours a ladder. Following a pair
+   * along its length, rail a stays on the same side of it from every angle. Seen from behind, a junction's axes can
+   * then cross the ladder to reach their own rails, as they already did where both of a split's axes head one way.
    */
-  window.traceTwist = function (lines) {
-    const groups = new Map(); // stretch (L.chain, or the line) -> [{ p, n }]
-    for (const J of lines.junctions || []) {
-      const L = J.scL;
-      if (!L.colA || L.pts.length < 2) continue;
-      const P = J.scEnd ? L.pts.slice().reverse() : L.pts; // from the junction into the ladder
-      const q = cutAt(P, Math.min(0.3, 0.5 * polyLen(P))).slice(-1)[0];
-      let T = [q[0] - P[0][0], q[1] - P[0][1], q[2] - P[0][2]], lt = Math.hypot(...T);
-      if (lt < 1e-9) continue;
-      T = T.map((v) => v / lt);
-      const N = [0, 0, 0];
-      for (const y of J.members) {
-        if (!y.r || !y.ref) continue;
-        const v = [y.ref[0] - J.p[0], y.ref[1] - J.p[1], y.ref[2] - J.p[2]], d = v[0] * T[0] + v[1] * T[1] + v[2] * T[2];
-        const w = [v[0] - d * T[0], v[1] - d * T[1], v[2] - d * T[2]], lw = Math.hypot(...w), sg = y.r === 'a' ? 1 : -1;
-        if (lw > 1e-6) for (let k = 0; k < 3; k++) N[k] += (sg * w[k]) / lw;
-      }
-      const ln = Math.hypot(...N);
-      if (ln < 1e-6) continue;
-      const key = L.chain || L;
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push({ p: J.p, n: N.map((v) => v / ln) });
-    }
-    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-    const unit = (v) => { const l = Math.hypot(...v); return l > 1e-12 ? v.map((x) => x / l) : null; };
-    const across = (v, T) => unit(T ? v.map((x, k) => x - dot(v, T) * T[k]) : v); // v made square to the line
-    for (const [key, ends] of groups) {
-      // the stretch as one path, in order: its pieces walked end to end (gap links included); idx: each line's
-      // points' places on it
-      const { poly, idx } = stretchPath(key);
-      const n = poly.length;
-      if (n < 2) continue;
-      const T = poly.map((_, i) => unit([0, 1, 2].map((k) => poly[Math.min(n - 1, i + 1)][k] - poly[Math.max(0, i - 1)][k])));
-      // which end of the path each lettered end is at
-      let n0 = null, n1 = null;
-      for (const e of ends) {
-        const d0 = d3(e.p, poly[0]), d1 = d3(e.p, poly[n - 1]);
-        if (Math.min(d0, d1) > 0.05) continue; // not at an end (a closed stretch)
-        if (d0 <= d1) n0 = n0 || e.n; else n1 = n1 || e.n;
-      }
-      if (!n0 && !n1) continue;
-      // carried along the path, turning with it (parallel transport: kept square to the line, no twist of its own), so
-      // a bend does not move it round the ladder. From the end that has one; with both, the difference between them
-      // (the SC turning over) is spread evenly along the stretch.
-      const F = new Array(n);
-      if (n0) { F[0] = across(n0, T[0]) || n0; for (let i = 1; i < n; i++) F[i] = across(F[i - 1], T[i]) || F[i - 1]; }
-      else { F[n - 1] = across(n1, T[n - 1]) || n1; for (let i = n - 2; i >= 0; i--) F[i] = across(F[i + 1], T[i]) || F[i + 1]; }
-      let th = 0;
-      if (n0 && n1) { const B = across(n1, T[n - 1]) || n1, Tn = T[n - 1] || [0, 0, 0]; th = Math.atan2(dot(Tn, cross(F[n - 1], B)), dot(F[n - 1], B)); }
-      const N = F;
-      if (th) {
-        const s = [0];
-        for (let i = 1; i < n; i++) s.push(s[i - 1] + d3(poly[i], poly[i - 1]));
-        for (let i = 0; i < n; i++) {
-          const f = s[n - 1] > 0 ? s[i] / s[n - 1] : 0, a = f * th, Ti = T[i];
-          if (!Ti) continue;
-          const c = Math.cos(a), sn = Math.sin(a), tf = cross(Ti, F[i]);
-          N[i] = [0, 1, 2].map((k) => F[i][k] * c + tf[k] * sn);
-        }
-      }
-      for (const [L, ix] of idx) L.N3 = ix.map((j) => N[j]);
-    }
-  };
+  window.traceSideProj = function () { return SIDE_PROJ; };
+  const SIDE_PROJ = (p) => [p[0] * 60, p[1] * 60];
   /**
-   * A synapsed stretch (L.chain, or a single ladder line) as one path in order: { poly: µm points, idx: [[L, the
-   * places of L.pts on poly]] }. Its pieces are walked end to end through the joins traceLines recorded (c.links),
-   * from a free end; gap links add their two points.
+   * 3D view: each ladder as a flat ribbon lying in the XY drawing, turned with the volume.
+   * - Its rail a is on the side the XY view draws it (L.flip), across the line within the XY plane: N = ±(−Ty, Tx, 0).
+   * - From any angle, L.side is where N falls on screen: rail a's offset along the screen normal as a fraction of the
+   *   gap, × 2.5 and clipped to ±1, so the rails stay apart until the ribbon is nearly edge-on. Rail b is opposite.
+   * - Turned round about the vertical, a ladder's top rail stays on top and left and right swap, as for any object.
+   *   Turned over about the horizontal, top and bottom swap. Looking down z, it is drawn exactly as in the XY view.
+   * - Where the line runs along z (seen as a point in XY), the nearest direction across it is kept. A line that runs
+   *   along z all the way stays flat (L.flip).
    */
-  function stretchPath(c) {
-    if (!c.lines) return { poly: c.pts.slice(), idx: [[c, c.pts.map((_, j) => j)]] };
-    const lineOf = new Map(c.lines.map((L) => [L.item, L]));
-    const ptsOf = (x) => (lineOf.has(x) ? lineOf.get(x).pts : c.bridgePts(x));
-    const adj = new Map(), items = new Set(lineOf.keys());
-    for (const [[x, ex], [y, ey]] of c.links) {
-      if (!adj.has(x)) adj.set(x, []);
-      if (!adj.has(y)) adj.set(y, []);
-      adj.get(x)[ex] = [y, ey]; adj.get(y)[ey] = [x, ex]; items.add(x); items.add(y);
-    }
-    let start = null;
-    for (const x of items) { const a = adj.get(x) || []; if (!a[0]) { start = [x, 0]; break; } if (!a[1]) { start = [x, 1]; break; } }
-    if (!start) start = [items.values().next().value, 0]; // a closed stretch
-    const poly = [], idx = [], seen = new Set();
-    for (let cur = start; cur && !seen.has(cur[0]); ) {
-      const [x, eIn] = cur;
-      seen.add(x);
-      const P = ptsOf(x), m = P.length, ix = new Array(m);
-      for (let k = 0; k < m; k++) {
-        const j = eIn === 0 ? k : m - 1 - k, p = P[j];
-        if (!poly.length || d3(p, poly[poly.length - 1]) > 1e-9) poly.push(p);
-        ix[j] = poly.length - 1;
-      }
-      if (lineOf.has(x)) idx.push([lineOf.get(x), ix]);
-      cur = (adj.get(x) || [])[1 - eIn];
-    }
-    return { poly, idx };
-  }
-  window.traceTwistSides = function (lines, proj) {
+  window.traceRibbon = function (lines, proj) {
     const h = 0.1; // µm: a short step, projected
     for (const L of lines) {
-      if (!L.N3) continue;
-      const pts = L.pts, n = pts.length, S = pts.map(proj), side = new Float64Array(n);
+      L.side = null;
+      if (!L.ladder || !L.colA) continue;
+      const pts = L.pts, n = pts.length, sg = L.flip ? -1 : 1, N = new Array(n);
+      let last = null;
+      for (let i = 0; i < n; i++) {
+        const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
+        const tx = b[0] - a[0], ty = b[1] - a[1], lt = Math.hypot(tx, ty, b[2] - a[2]), lxy = Math.hypot(tx, ty);
+        if (lt > 1e-9 && lxy > 0.2 * lt) last = [(-ty / lxy) * sg, (tx / lxy) * sg, 0];
+        N[i] = last;
+      }
+      const first = N.find(Boolean);
+      if (!first) continue;
+      for (let i = 0; i < n && !N[i]; i++) N[i] = first;
+      const S = pts.map(proj), side = new Float64Array(n);
       // screen px per µm across the line of sight, near this line (the projection's largest stretch)
       let s = 0;
       for (let i = 0; i < n && !s; i++) {
@@ -719,7 +648,7 @@
         }
         if (ok) s = Math.sqrt((m00 + m11) / 2 + Math.sqrt(((m00 - m11) / 2) ** 2 + m01 * m01));
       }
-      if (!(s > 0)) { L.N3 = null; continue; }
+      if (!(s > 0)) continue;
       const e0 = endDir(S, false), e1 = endDir(S, true);
       let prev = 1;
       for (let i = 0; i < n; i++) {
@@ -731,10 +660,10 @@
           const a = S[i - 1] || S[i], b = S[i + 1] || S[i], dx = b[0] - a[0], dy = b[1] - a[1], lt = Math.hypot(dx, dy);
           if (lt > 1e-9) d = [dx / lt, dy / lt];
         }
-        const N = L.N3[i], u = d && proj([pts[i][0] + h * N[0], pts[i][1] + h * N[1], pts[i][2] + h * N[2]]);
+        const u = d && proj([pts[i][0] + h * N[i][0], pts[i][1] + h * N[i][1], pts[i][2] + h * N[i][2]]);
         if (!u) continue;
         const c = ((u[0] - S[i][0]) * -d[1] + (u[1] - S[i][1]) * d[0]) / (h * s);
-        side[i] = prev = Math.max(-1, Math.min(1, 2.5 * c)); // full gap until well turned, then a quick crossing
+        side[i] = prev = Math.max(-1, Math.min(1, 2.5 * c));
       }
       L.side = side;
     }
@@ -1735,17 +1664,17 @@
     },
     /**
      * The letter of the rail that the ladder ending at node n has on the side that axis segment E heads to from there, as
-     * it is drawn in the XY view with E's own pull on the ladder's sides left out; null if there is none to tell. A fresh
+     * its sides are decided for every view (looking down z, traceSideProj) with E's own pull on them left out; null if
+     * there is none to tell. A fresh
      * split's first axis, or an axis joining another chromosome's ladder with both rails free, takes that letter: the
      * ladder then keeps its colours, and the axis leaves from its own rail.
      */
     traceRailLetter(E, n) {
-      const t = this.trace, e = t.edges[E], v = this.sliceViews && this.sliceViews.xy, [sx, sy] = this.spacing;
+      const t = this.trace, e = t.edges[E];
       if (!e || !t.nodes[n]) return null;
-      const proj = v && v.host && v.host.clientWidth ? (p) => v.toScreen(p[0] / sx + 0.5, p[1] / sy + 0.5) : (p) => [p[0] * 60, p[1] * 60];
       const lines = this.traceLines();
       if (!lines.junctions) return null;
-      traceAttach(lines.junctions, proj);
+      traceAttach(lines.junctions, SIDE_PROJ); // where every view's sides are decided (traceSideProj)
       const J = lines.junctions.find((j) => j.p === t.nodes[n]), y = J && J.members.find((m) => m.L.pts === e.pts);
       if (!y || !y.geo) return null;
       const c = J.scL.chain, vote = (c ? c.vote : J.scL._vote) - (y.contrib || 0);
@@ -2883,18 +2812,14 @@
           const item = 1e9 + bi; up.set(item, item); par.set(item, 0); addEnd(b.a, ka, item, 0); addEnd(b.b, ka, item, 1);
         });
         // two pieces meeting at a node: one running in and one out keep the walk's direction, two in (or out) do not
-        const links = [];
-        for (const list of ends.values()) if (list.length === 2) { unite(list[0][0], list[1][0], list[0][1] === list[1][1] ? 1 : 0); links.push(list); }
+        for (const list of ends.values()) if (list.length === 2) unite(list[0][0], list[1][0], list[0][1] === list[1][1] ? 1 : 0);
         const chains = new Map();
         lineOf.forEach((L, i) => {
           if (!up.has(i)) return;
           const [r, p] = find(i);
-          if (!chains.has(r)) chains.set(r, { vote: 0, lines: [], links: [] });
-          L.chain = chains.get(r); L.rev = !!p; L.flip = L.rev; L.item = i; L.chain.lines.push(L);
+          if (!chains.has(r)) chains.set(r, { vote: 0, lines: [] });
+          L.chain = chains.get(r); L.rev = !!p; L.flip = L.rev; L.chain.lines.push(L);
         });
-        // how its pieces join (item, end) to (item, end), so traceTwist can walk a stretch in order; a gap link's points
-        for (const lk of links) { const c = chains.get(find(lk[0][0])[0]); if (c) c.links.push(lk); }
-        for (const c of chains.values()) c.bridgePts = (x) => { const b = t.bridges[x - 1e9]; return [b.pa, b.pb]; };
         const at = new Map();
         lineOf.forEach((L, i) => {
           const e = t.edges[i];
@@ -3103,7 +3028,7 @@
     };
     const segs = [], scr = (p) => { const m = map(p); return view.toScreen(m[0] + 0.5, m[1] + 0.5); };
     // unpaired axes start from the rails of the ladder they leave (o0 / o1: screen offsets at their first / last point)
-    traceAttach(lines.junctions, scr);
+    traceAttach(lines.junctions, scr, SIDE_PROJ); // sides as decided in XY (traceSideProj), the same in every view
     // Each line is drawn in runs: stretches inside the clipping box (as in 3D) whose fade (alpha, in steps of 0.05)
     // is the same, each as one path. s0: screen distance along the line where the run starts (ladder rungs).
     for (const l of lines) {

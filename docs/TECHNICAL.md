@@ -395,18 +395,21 @@ The data model could already hold this: each node has one synapsed segment and o
   - An axis joining another chromosome's ladder end with both rails free joins as the rail on its side.
   - Adding axes therefore never recolours a ladder. Where both axes of a split head the same way, the second crosses over to its own rail.
 - Where the two ends of a stretch disagree (the SC turned over), one end's axes cross.
-- **3D view: rails follow the axes in 3D** (`traceTwist`, `traceTwistSides`, `strokeLadder(…, side)`; fixed 2026-12-04, reported).
-  - **The bug.** Votes are taken on screen, so turning the volume changed them. Whenever an axis at a stretch's end crossed the line of sight, the whole stretch swapped its rail colours at once. Turning the demo through 360° in 10° steps flipped each of its 4 stretches 2–4 times.
-  - **What the 3D view does now.** At each stretch end with lettered axes, the axes' sideways directions in µm (across the ladder, a towards and b away) give the direction of rail a.
-  - **Along the stretch** (`stretchPath`, `L.N3`): the stretch's pieces are walked end to end into one path, through the joins `traceLines` records (`chain.links`), gap links included. The direction is carried along it by parallel transport: kept square to the line, with no twist of its own, so it turns round bends with the stretch. From one lettered end, that is all. With both ends lettered, the angle between the carried direction and the far end's is spread evenly along the stretch: the ribbon turns over gradually.
-  - **Bends (fixed the same day, reported).** The first version kept one 3D direction per end and only made it square to the line locally. Round a hairpin the line turns 180°, so near the tip that direction lay along the line. The rails' gap collapsed there and they crossed at the bend.
-  - **On screen:** it is projected each frame. Rail a's offset along the screen normal is that projection divided by the full sideways scale, × 2.5, and clipped to ±1 of the gap (`L.side`, rail b opposite). Rungs span the rails.
-  - **The result:** each rail keeps its own colour. Seen from behind, the rails pass each other where the ribbon is edge-on, and junction axes leave from their own rail at its current offset.
-  - **Unchanged:** stretches without lettered axes, and the slice views, whose projection is fixed, keep the votes above.
-  - **Tested:** the demo with split_test2.traces (4 stretches, 5 junctions) turned through 360° in 1° steps: no colour change at all, and offsets change smoothly. The largest step was 0.39 of the gap, at an end pointing almost straight at the viewer.
-    - A synthetic flat hairpin with a 0.15 µm bend, axes at one end: rail a stays at full width on the same side all round, face-on and tilted 60°.
-    - The same hairpin in 3 pieces (the middle one stored backwards, then a gap link): rail a on the outside of both legs, and the direction unchanged across both joins (0.00°).
-    - A straight stretch whose ends disagree: rail a goes from −1 to +1 smoothly, crossing at the middle (largest step 0.13 per 0.05 µm).
+- **Sides decided once, for every view** (`traceSideProj`, `traceAttach(junctions, proj, sideProj)`; 2026-12-04, reported).
+  - **The bug.** Each view voted in its own projection, so turning the 3D view recoloured ladders. Whenever an axis at a stretch's end crossed the line of sight, the whole stretch swapped. XZ and YZ could also disagree with XY, and zooming or the clipping box could tip a vote.
+  - **Sides.** The votes are taken once, in the XY plane looking down z at a fixed 60 px/µm (`SIDE_PROJ`). Every view keeps the `L.flip` they give: 3D at any angle, XY / XZ / YZ, any zoom. Only the axes' offsets and the bars are worked out in the view itself. `traceRailLetter` votes in the same projection, so new axes still never recolour a ladder.
+  - **3D: a ribbon lying in the XY drawing** (`traceRibbon`, `strokeLadder(…, side)`).
+    - At each point, rail a's direction is across the line within the XY plane, on the side the XY view draws it: N = ±(−Ty, Tx, 0). Where the line runs along z, the nearest direction is kept.
+    - Each frame, N is projected. Rail a's offset along the screen normal is the projected N divided by the full sideways scale, × 2.5 and clipped to ±1 of the gap (`L.side`); rail b is opposite. Rungs span the rails, and junction axes leave from their own rail at its current offset.
+    - **What it means:** the ladder turns like any object. Spun round about the vertical, its top rail stays on top and left and right swap; turned over about the horizontal, top and bottom swap. Looking down z, it is drawn exactly as in the XY view.
+  - **Two earlier attempts the user rejected:**
+    - **PRs #10 / #11:** a ribbon oriented by the axes' own 3D directions. Those can point at the viewer, so seen from behind every pair swapped sides. Reverted.
+    - **Same sides relative to the line's own direction in every view:** seen from behind, a ladder running across the screen runs the other way, so its top rail went to the bottom.
+  - **Tested** on the demo with inv_test.traces (10 stretches, 12 junctions):
+    - **Spun 180° about the vertical:** each light rail's screen offset (x, y) became (−x, y), so top stayed top (9 of 9 clearly visible; 1 nearly edge-on).
+    - **Turned 180° about the horizontal:** it became (x, −y) (9 of 9).
+    - **Looking down z:** rail a was on the XY view's side at full width at every point (379 of 379).
+    - The XY, XZ and YZ views agree with each other (flat ladders with the same `L.flip`).
 - **Tested** (scratch rail_test.js, 3 chromosomes, each traced in 3 clicks):
   - each was extended twice from its start end, then from its far end, split, with one axis traced to each side;
   - every node inside a stretch kept rail a on the same side of the line (12 of 12);
