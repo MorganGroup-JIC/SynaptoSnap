@@ -395,6 +395,14 @@ The data model could already hold this: each node has one synapsed segment and o
   - An axis joining another chromosome's ladder end with both rails free joins as the rail on its side.
   - Adding axes therefore never recolours a ladder. Where both axes of a split head the same way, the second crosses over to its own rail.
 - Where the two ends of a stretch disagree (the SC turned over), one end's axes cross.
+- **3D view: rails follow the axes in 3D** (`traceTwist`, `traceTwistSides`, `strokeLadder(…, side)`; fixed 2026-12-04, reported).
+  - **The bug.** Votes are taken on screen, so turning the volume changed them. Whenever an axis at a stretch's end crossed the line of sight, the whole stretch swapped its rail colours at once. Turning the demo through 360° in 10° steps flipped each of its 4 stretches 2–4 times.
+  - **What the 3D view does now.** At each stretch end with lettered axes, the axes' sideways directions in µm (across the ladder, a towards and b away) give the direction of rail a.
+  - **Along the stretch:** that direction is blended between the ends by inverse squared distance and kept across the line (`L.N3`). Where the ends disagree it shrinks: the ribbon turns over there.
+  - **On screen:** it is projected each frame. Rail a's offset along the screen normal is that projection divided by the full sideways scale, × 2.5, and clipped to ±1 of the gap (`L.side`, rail b opposite). Rungs span the rails.
+  - **The result:** each rail keeps its own colour. Seen from behind, the rails pass each other where the ribbon is edge-on, and junction axes leave from their own rail at its current offset.
+  - **Unchanged:** stretches without lettered axes, and the slice views, whose projection is fixed, keep the votes above.
+  - **Tested:** the demo with split_test2.traces (4 stretches, 5 junctions) turned through 360° in 1° steps: no colour change at all, and offsets change smoothly. The largest step was 0.35 of the gap, at an end pointing almost straight at the viewer.
 - **Tested** (scratch rail_test.js, 3 chromosomes, each traced in 3 clicks):
   - each was extended twice from its start end, then from its far end, split, with one axis traced to each side;
   - every node inside a stretch kept rail a on the same side of the line (12 of 12);
