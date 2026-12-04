@@ -429,7 +429,8 @@
   const readNames = () => { try { return JSON.parse(localStorage.getItem(RKEY) || '{}') || {}; } catch (e) { return {}; } };
   const writeNames = (m) => { try { localStorage.setItem(RKEY, JSON.stringify(m)); } catch (e) { /* storage off */ } };
   const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
-  const COLOR = { active: '#ffffff', traced: '#7bd88f', proposed: '#5ec8f0', other: '#ffd166', rejected: '#ff6b6b' };
+  // the house state colours (index.html :root): teal done, gold to do, coral left out; proposals in a light steel blue
+  const COLOR = { active: '#ffffff', traced: '#77c3b9', proposed: '#96a8c1', other: '#debb1d', rejected: '#ec585b' };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const unsaved = (t) => !!t && (t.edits || 0) > (t.savedEdits || 0);
 
@@ -1183,8 +1184,8 @@
   };
   /**
    * The regions on an XY slice view: with no nucleus selected (the whole image) and in Edit regions. Proposed ones
-   * dashed blue, others yellow, traced ones green, the selected one white (with handles in Edit regions); left-out
-   * proposals dashed red in Edit regions.
+   * dashed steel blue, others gold, traced ones teal, the selected one white (with handles in Edit regions); left-out
+   * proposals dashed coral red in Edit regions.
    */
   window.drawRegionsOverlay = function (view, ctx) {
     const app = view.app, N = app._nuc;
@@ -1233,8 +1234,10 @@
   Object.assign(UI.prototype, {
     buildNucleiSection() {
       this.nucHost = h('div');
-      return h('details', { class: 'section', open: true }, h('summary', null, 'Nuclei (several in one image)'),
-        h('p', { class: 'desc' }, 'One region per nucleus, each with its own trace and its own .traces file. Find nuclei proposes a region around each whole, clean nucleus (on the ZYP1 channel); add, change or delete regions with Edit regions. Picking a nucleus frames it and switches to its trace; tracing (automatic or by hand) works inside its region.'),
+      return h('details', { class: 'section', open: true },
+        explain(h('summary', null, 'Nuclei (several in one image)'), 'One region per nucleus, each with its own trace and its own .traces file. Find nuclei proposes a region around each whole, clean nucleus (on the ZYP1 channel); add, change or delete regions with Edit regions.\n\n' +
+          'Click a region to frame it and work on its trace; tracing (automatic or by hand) works inside its region. N / Shift+N go to the next / previous one. Whole image shows every nucleus\'s trace at once.\n\n' +
+          'With one selected, the clipping box sliders (Render tab) change its region, depth included.'),
         this.nucHost);
     },
     refreshNuclei() {
@@ -1290,8 +1293,7 @@
         h('button', { title: 'Open several .traces files at once: each goes to the nucleus whose region holds most of it (a region is made around it where there is none; a nucleus that already has another trace asks first)', onclick: () => SNTTraces.pickTraces(app, { multi: true }) }, 'Open trace files…'));
       host.append(h('label', { class: 'sub' }, 'Channels'), ...roleRows, ...(guessBtn ? [h('div', { class: 'btns' }, guessBtn)] : []), btns);
       if (N.info) host.append(h('p', { class: 'muted small' }, N.info));
-      host.append(table, files,
-        h('p', { class: 'muted small' }, 'Click a region to frame it and work on its trace; N / Shift+N go to the next / previous one. Whole image shows every nucleus\'s trace at once. With one selected, the clipping box sliders (Render tab) change its region, depth included.'));
+      host.append(table, files);
     },
   });
 })();

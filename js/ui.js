@@ -53,6 +53,72 @@ function check(label, value, onChange, hint) {
   c.addEventListener('change', () => onChange(c.checked));
   return h('label', { class: 'check', title: hint || null }, c, label);
 }
+/**
+ * Section explanations. explain(header, text) gives a section header (an h2, or a section's summary) an explanation, shown
+ * in a callout when the pointer rests on the header for a moment or the header has keyboard focus; an empty text
+ * removes it. Blank lines in the text separate paragraphs. Returns the header.
+ */
+function explain(el, text) {
+  if (text) {
+    el.dataset.tip = text; el.classList.add('has-tip');
+    if (el.tagName !== 'SUMMARY' && !el.hasAttribute('tabindex')) el.tabIndex = 0;   // so the keyboard reaches it too
+  } else { delete el.dataset.tip; el.classList.remove('has-tip'); }
+  return el;
+}
+(() => {
+  const DELAY = 550, GRACE = 250;   // ms: resting before it opens; time to move onto it before it closes
+  let box = null, owner = null, tShow = 0, tHide = 0;
+  const tipOf = (n) => (n && n.closest ? n.closest('.has-tip') : null);
+  const ensure = () => {
+    if (box) return box;
+    box = h('div', { id: 'callout', role: 'tooltip' });
+    box.addEventListener('mouseenter', () => clearTimeout(tHide));   // it can be read and its text selected
+    box.addEventListener('mouseleave', () => hideSoon());
+    document.body.append(box);
+    return box;
+  };
+  function show(t) {
+    clearTimeout(tShow); clearTimeout(tHide);
+    const b = ensure();
+    if (owner && owner !== t) owner.removeAttribute('aria-describedby');
+    owner = t;
+    b.textContent = '';
+    for (const para of t.dataset.tip.split(/\n\s*\n/)) b.append(h('p', null, para.trim()));
+    const r = t.getBoundingClientRect(), w = Math.min(340, innerWidth - 16);
+    b.style.width = w + 'px';
+    b.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+    b.classList.add('on');
+    const bh = b.offsetHeight;
+    b.style.top = (r.bottom + 6 + bh > innerHeight - 8 ? Math.max(8, r.top - bh - 6) : r.bottom + 6) + 'px';   // below, or above when it would not fit
+    t.setAttribute('aria-describedby', 'callout');
+  }
+  function hide() {
+    clearTimeout(tShow); clearTimeout(tHide);
+    if (box) box.classList.remove('on');
+    if (owner) owner.removeAttribute('aria-describedby');
+    owner = null;
+  }
+  function hideSoon() { clearTimeout(tHide); tHide = setTimeout(hide, GRACE); }
+  document.addEventListener('mouseover', (e) => {
+    const t = tipOf(e.target);
+    if (!t) return;
+    if (t === owner) { clearTimeout(tHide); return; }
+    clearTimeout(tShow);
+    tShow = setTimeout(() => { if (t.isConnected && t.matches(':hover')) show(t); }, DELAY);
+  });
+  document.addEventListener('mouseout', (e) => {
+    const t = tipOf(e.target);
+    if (!t || t.contains(e.relatedTarget)) return;
+    clearTimeout(tShow);
+    if (t === owner) hideSoon();
+  });
+  document.addEventListener('focusin', (e) => { const t = e.target; if (t.classList && t.classList.contains('has-tip') && t.matches(':focus-visible')) show(t); });
+  document.addEventListener('focusout', (e) => { if (e.target === owner) hide(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && owner) hide(); }, true);   // Esc still reaches the app
+  document.addEventListener('mousedown', (e) => { if (owner && !box.contains(e.target)) hide(); }, true);
+  addEventListener('scroll', (e) => { if (owner && !(box && box.contains(e.target))) hide(); }, true);
+  addEventListener('resize', () => { if (owner) hide(); });
+})();
 function download(blob, name) {
   const a = h('a', { href: URL.createObjectURL(blob), download: name });
   document.body.append(a); a.click(); a.remove();
@@ -152,12 +218,12 @@ function lineChart(canvas, o) {
         ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(X(s.x[bi]), Y(s.y[bi]), 3.5, 0, 6.3); ctx.fill();
       });
       const bw = 150, bh = 14 * lines.length + 8, bx = hx + 8 + bw > W ? hx - bw - 8 : hx + 8;
-      ctx.fillStyle = 'rgba(16,18,22,0.92)'; ctx.fillRect(bx, pad.t, bw, bh);
+      ctx.fillStyle = 'rgba(15,19,21,0.92)'; ctx.fillRect(bx, pad.t, bw, bh);
       ctx.textAlign = 'left'; ctx.textBaseline = 'top';
       lines.forEach((l, i) => {
-        if (typeof l === 'string') { ctx.fillStyle = '#e6e8ec'; ctx.fillText(l, bx + 6, pad.t + 4); return; }
+        if (typeof l === 'string') { ctx.fillStyle = '#e8ebed'; ctx.fillText(l, bx + 6, pad.t + 4); return; }
         ctx.fillStyle = l[2]; ctx.fillRect(bx + 6, pad.t + 7 + i * 14, 8, 2);
-        ctx.fillStyle = '#e6e8ec'; ctx.fillText(l[0].slice(0, 16) + ': ' + l[1], bx + 18, pad.t + 4 + i * 14);
+        ctx.fillStyle = '#e8ebed'; ctx.fillText(l[0].slice(0, 16) + ': ' + l[1], bx + 18, pad.t + 4 + i * 14);
       });
     }
   };
@@ -242,8 +308,8 @@ class HistWidget {
       ctx.font = '10px Lato, Segoe UI, sans-serif'; ctx.textBaseline = 'top';
       const tw = ctx.measureText(txt).width + 8;
       const tx = Math.min(W - tw - 2, Math.max(2, this.tip * W + 6));
-      ctx.fillStyle = 'rgba(16,18,22,0.9)'; ctx.fillRect(tx, 10, tw, 15);
-      ctx.fillStyle = '#e6e8ec'; ctx.fillText(txt, tx + 4, 12);
+      ctx.fillStyle = 'rgba(15,19,21,0.9)'; ctx.fillRect(tx, 10, tw, 15);
+      ctx.fillStyle = '#e8ebed'; ctx.fillText(txt, tx + 4, 12);
     }
   }
 }
@@ -635,12 +701,12 @@ class UI {
       $$('button', seg).forEach((b) => b.classList.toggle('on', b.dataset.mode === rs.mode));
       dens.el.style.display = rs.mode === 'dvr' ? '' : 'none';
       att.el.style.display = rs.mode === 'amip' ? '' : 'none';
-      isoHint.style.display = rs.mode === 'iso' ? '' : 'none';
     };
     const dens = sliderRow({ label: 'Density', min: 0.02, max: 10, log: true, step: 0.01, value: rs.density, onInput: (v) => { rs.density = v; R(); } });
     const att = sliderRow({ label: 'Attenuation', min: 0.1, max: 50, log: true, step: 0.1, value: rs.attenuation, onInput: (v) => { rs.attenuation = v; R(); } });
-    const isoHint = h('p', { class: 'muted small' }, 'Each visible layer is drawn as a surface at its Iso level (left panel). Opacity below 1 makes surfaces see-through.');
-    host.append(h('h2', null, 'Rendering'), seg, dens.el, att.el, isoHint,
+    host.append(explain(h('h2', null, 'Rendering'), 'How the 3D view draws the visible layers. Hover over a mode for what it does.\n\n' +
+        'Iso-surface draws each visible layer as a surface at its Iso level (left panel); an opacity below 1 makes the surfaces see-through.'),
+      seg, dens.el, att.el,
       sliderRow({ label: 'Quality', min: 0.25, max: 4, log: true, step: 0.05, value: rs.quality, hint: 'Samples per voxel along each ray', onInput: (v) => { rs.quality = v; R(); } }).el);
     const proj = selectEl([['ortho', 'Orthographic'], ['persp', 'Perspective']], rs.ortho ? 'ortho' : 'persp', (v) => { rs.ortho = v === 'ortho'; fov.el.style.display = rs.ortho ? 'none' : ''; R(); });
     const fov = sliderRow({ label: 'Field of view', min: 10, max: 80, step: 1, value: 30, onInput: (v) => { app.renderer && (app.renderer.camera.fov = v); R(); } });
@@ -662,16 +728,17 @@ class UI {
     const plane = rs.plane;
     const pAxis = selectEl([['x', 'X'], ['y', 'Y'], ['z', 'Z'], ['view', 'Facing camera']], plane.axis, (v) => { plane.axis = v; R(); });
     const pPos = sliderRow({ label: 'Position', min: 0, max: 1, step: 0.001, value: plane.pos, onInput: (v) => { plane.pos = v; R(); } });
-    host.append(h('h2', null, 'Clipping box'), this.clipHost,
+    host.append(explain(h('h2', null, 'Clipping box'), 'Every view (3D, Slice, Ortho, max projection) hides what lies outside the box.\n\n' +
+        'Tracing, spots, measurements and the pattern spectrum (Analyze tab) also look only inside it; their results stay in whole-image coordinates.\n\n' +
+        'With a nucleus selected (Analyze › Nuclei), the sliders change that nucleus\'s region.'), this.clipHost,
       h('div', { class: 'btns' }, h('button', { onclick: () => { if (app.nucActive && app.nucActive()) return app.nucSelect(null); rs.box = [0, 0, 0, 1, 1, 1]; this.refreshRender(); app.boxChanged(); } }, 'Reset box'), h('button', { onclick: () => { this.showTab('process'); app.cropToBox(); } , title: 'Permanently crop every layer to the box' }, 'Crop data to box')),
-      h('h2', null, 'Clipping plane'), check('Enable clipping plane', plane.on, (v) => { plane.on = v; R(); }), row2('Normal', pAxis), pPos.el, check('Flip side', plane.flip, (v) => { plane.flip = v; R(); }));
+      explain(h('h2', null, 'Clipping plane'), 'Cuts the 3D view along a plane, to look inside the volume. Flip side shows the other half.'), check('Enable clipping plane', plane.on, (v) => { plane.on = v; R(); }), row2('Normal', pAxis), pPos.el, check('Flip side', plane.flip, (v) => { plane.flip = v; R(); }));
     // camera
     const view = (v) => app.resetCamera(v);
     this.autoRot = check('Auto-rotate (Space)', rs.autoRotate, (v) => { rs.autoRotate = v; R(); });
-    host.append(h('h2', null, 'Camera'),
+    host.append(explain(h('h2', null, 'Camera'), 'In the 3D view: drag to rotate, Shift-drag or right-drag to pan, Alt-drag to roll, the wheel to zoom, and double-click to reset.'),
       h('div', { class: 'btns' }, h('button', { onclick: () => view('oblique') }, '3D'), h('button', { onclick: () => view('xy') }, 'XY'), h('button', { onclick: () => view('xz') }, 'XZ'), h('button', { onclick: () => view('yz') }, 'YZ')),
-      this.autoRot, sliderRow({ label: 'Speed (°/s)', min: 2, max: 120, step: 1, value: rs.rotSpeed, onInput: (v) => { rs.rotSpeed = v; } }).el,
-      h('p', { class: 'muted small' }, 'Drag = rotate · Shift/right-drag = pan · Alt-drag = roll · wheel = zoom · double-click = reset.'));
+      this.autoRot, sliderRow({ label: 'Speed (°/s)', min: 2, max: 120, step: 1, value: rs.rotSpeed, onInput: (v) => { rs.rotSpeed = v; } }).el);
     syncMode();
   }
   refreshRender() {
@@ -686,7 +753,6 @@ class UI {
       const b = sliderRow({ label: ax + ' max', min: 0, max: n, step: 1, value: Math.round(rs.box[k + 3] * n), onInput: (v) => { rs.box[k + 3] = Math.max(v / n, rs.box[k] + 1 / n); app.boxChanged(); if (app.nucBoxEdited) app.nucBoxEdited(); this.refreshRoiNote(); } });
       host.append(a.el, b.el);
     });
-    host.append(h('p', { class: 'muted small' }, 'Every view (3D, Slice, Ortho, max projection) hides what lies outside the box. Tracing, spots, measurements and the pattern spectrum (Analyze tab) also look only inside it; their results stay in whole-image coordinates.'));
     this.refreshRenderInfo();
     this.refreshRoiNote();
   }
@@ -723,9 +789,9 @@ class UI {
     this.formHost = h('div');
     sel.addEventListener('change', () => this.showOp(sel.value));
     this.opSelect = sel;
-    host.append(h('h2', null, 'Operation'), sel, this.formHost,
-      h('h2', null, 'Whole volume'),
-      h('p', { class: 'muted small' }, 'These change the geometry of every layer.'),
+    this.opHead = h('h2', null, 'Operation');   // explains the chosen operation (showOp)
+    host.append(this.opHead, sel, this.formHost,
+      explain(h('h2', null, 'Whole volume'), 'These change the geometry of every layer.'),
       h('div', { class: 'btns' },
         h('button', { onclick: () => app.cropToBox(), title: 'Uses the clipping box from the Render tab' }, 'Crop to clipping box'),
         h('button', { onclick: () => app.binVolume(2, 1) }, 'Bin 2×2 (XY)'),
@@ -737,7 +803,8 @@ class UI {
   showOp(id) {
     if (this.opForm) this.opForm.stopPreview();
     this.opSelect.value = id;
-    this.opForm = new OpForm(this, OP_INDEX[id]);
+    this.opForm = new OpForm(this, OP_INDEX[id], { noDesc: true });
+    explain(this.opHead, OP_INDEX[id].desc);
     this.formHost.innerHTML = '';
     this.formHost.append(this.opForm.el);
   }
@@ -754,7 +821,7 @@ class UI {
   buildAnalyzeTab() {
     const app = this.app, host = $('#tab-analyze');
     this.anaForms = {};
-    const sec = (title, sub, form, resHost) => h('details', { class: 'section', open: true }, h('summary', null, title), sub ? h('p', { class: 'desc' }, sub) : null, form ? form.el : null, resHost);
+    const sec = (title, sub, form, resHost) => h('details', { class: 'section', open: true }, explain(h('summary', null, title), sub), form ? form.el : null, resHost);
     // spots
     this.anaForms.spots = new OpForm(this, ANALYSIS_DEFS.spots, { noDesc: true, applyLabel: 'Detect spots', onApply: (inp, p) => this.runSpots(inp, p) });
     this.spotsRes = h('div', { class: 'result' });
@@ -795,7 +862,7 @@ class UI {
     const app = this.app, src = inp[0];
     const r = await app.runOp(Object.assign({}, ANALYSIS_DEFS.spots, { short: () => 'Spots' }), [src], p);
     if (!r) return;
-    app.points = { list: r.res.points, visible: true, color: '#ffd166', size: 3, diameter: +p.diameter, name: 'Spots · ' + src.name, source: src.name };
+    app.points = { list: r.res.points, visible: true, color: '#debb1d', size: 3, diameter: +p.diameter, name: 'Spots · ' + src.name, source: src.name };
     this.refreshLayers();
     this.refreshAnalyzeResults();
     app.requestRender();
@@ -864,7 +931,7 @@ class UI {
     const hi = v[Math.floor(v.length * 0.99)] * 1.15 || 1, nb = 30, bins = new Array(nb).fill(0);
     v.forEach((x) => { bins[Math.min(nb - 1, Math.floor(x / hi * nb))]++; });
     const cv = h('canvas', { class: 'chart' });
-    requestAnimationFrame(() => lineChart(cv, { series: [{ name: 'Spots', color: '#ffd166', x: bins.map((_, i) => (i + 0.5) * hi / nb), y: bins }], xLabel: 'Nearest-neighbour distance (µm)', xUnit: 'µm' }));
+    requestAnimationFrame(() => lineChart(cv, { series: [{ name: 'Spots', color: '#debb1d', x: bins.map((_, i) => (i + 0.5) * hi / nb), y: bins }], xLabel: 'Nearest-neighbour distance (µm)', xUnit: 'µm' }));
     return cv;
   }
   _table() {
@@ -925,7 +992,7 @@ class UI {
     const n = S.k.length, xs = [], ys = [];
     for (let i = 1; i < n; i++) { xs.push(S.k[i]); ys.push(S.power[i]); }
     requestAnimationFrame(() => lineChart(cv, {
-      series: [{ name: 'Power', color: '#7b88b3', x: xs, y: ys }], xLabel: 'Spatial frequency (cycles/µm)', xUnit: 'cyc/µm', logY: true,
+      series: [{ name: 'Power', color: '#7f9bc4', x: xs, y: ys }], xLabel: 'Spatial frequency (cycles/µm)', xUnit: 'cyc/µm', logY: true,
       marker: S.peakK ? { x: S.peakK, label: 'λ = ' + fmtNum(S.wavelength) + ' µm' } : null, xFmt: (v) => v.toFixed(2),
     }));
     const kind = S.order == null ? '' : S.order > 0.5 ? 'stripes (strongly oriented)' : S.order > 0.2 ? 'partly oriented' : 'isotropic (spots / labyrinth)';
@@ -962,8 +1029,8 @@ class UI {
     this.expInfo = h('p', { class: 'muted small' });
     this.expName = h('input', { type: 'text', placeholder: 'file name.czi' });
     const E = this.exp, upd = () => this.refreshExportInfo();
-    host.append(h('h2', null, 'Export CZI'),
-      h('p', { class: 'desc' }, 'Writes the chosen layers as channels of a new uncompressed .czi with voxel size, channel names/colours, display settings and the processing history in the metadata. Opens in ZEN, Fiji/Bio-Formats, napari and Python (pylibCZIrw, aicspylibczi).'),
+    host.append(explain(h('h2', null, 'Export CZI'), 'Writes the chosen layers as channels of a new uncompressed .czi with voxel size, channel names/colours, display settings and the processing history in the metadata.\n\n' +
+        'Opens in ZEN, Fiji/Bio-Formats, napari and Python (pylibCZIrw, aicspylibczi).'),
       h('label', { class: 'sub' }, 'Layers → channels'), this.expLayers,
       row2('Region', selectEl([['all', 'Whole volume'], ['box', 'Clipping box only']], E.region, (v) => { E.region = v; upd(); })),
       row2('Values', selectEl([['raw', 'Data values'], ['display', 'Apply display contrast & gamma']], E.values, (v) => { E.values = v; upd(); }), 'Apply display bakes the current Min/Max/Gamma into the exported intensities'),
@@ -975,8 +1042,8 @@ class UI {
       h('h2', null, 'Images & movies'),
       h('div', { class: 'btns' }, h('button', { onclick: () => app.snapshot(1) }, 'Snapshot PNG'), h('button', { onclick: () => app.snapshot(2), title: 'Re-renders the 3D view at twice the resolution' }, 'Snapshot 2×'), h('button', { onclick: () => app.snapshot(4) }, '4×')),
       h('div', { class: 'btns' }, h('button', { onclick: () => app.recordTurntable(8) }, 'Record 360° turntable (WebM)')),
-      h('h2', null, 'Tables'),
-      h('p', { class: 'muted small' }, 'Spot lists, object measurements, spectra and line profiles export from the Analyze tab; the processing log from the Process tab.'));
+      explain(h('h2', null, 'Tables'), 'Spot lists, object measurements, spectra and line profiles export from the Analyze tab; the processing log from the Process tab.'),
+      h('p', { class: 'muted small' }, 'In the Analyze and Process tabs.'));
   }
   exportOptions() {
     const ids = $$('input[type=checkbox]', this.expLayers).filter((c) => c.checked).map((c) => +c.value);
