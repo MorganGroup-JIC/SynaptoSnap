@@ -623,9 +623,13 @@ void main() {
   /** One trace's lines and ends on the 3D overlay (tracer-ui.js traceLines / traceEnds); proj: µm point -> screen, or null outside the box. */
   drawTraceSet(ctx, lines, ends, proj) {
     // unpaired axes start from the sides of the ladder they leave (tracer-ui.js: l.o0 / l.o1 screen offsets)
-    // rails follow the axes' real directions, so turning the view twists a ladder instead of swapping its colours (tracer-ui.js)
-    if (lines.junctions && window.traceTwist) { window.traceTwist(lines); window.traceTwistSides(lines, proj); }
-    if (lines.junctions && window.traceAttach) window.traceAttach(lines.junctions, proj);
+    // The ladders' sides are decided once, as the XY view draws them (tracer-ui.js traceSideProj). Each ladder is then a
+    // flat ribbon lying in that drawing, turned with the volume (traceRibbon): seen from behind, what was on top stays
+    // on top, as for any object turned round, and only left and right swap.
+    const sp = window.traceSideProj ? window.traceSideProj() : null;
+    if (sp && lines.junctions) window.traceAttach(lines.junctions, sp);
+    if (sp && window.traceRibbon) window.traceRibbon(lines, proj);
+    if (lines.junctions && window.traceAttach) window.traceAttach(lines.junctions, proj, sp);
     for (const l of lines) {
       ctx.globalAlpha = l.alpha != null ? l.alpha : 1;
       ctx.strokeStyle = l.color; ctx.lineWidth = l.width; ctx.setLineDash(l.dash || []);
@@ -634,7 +638,7 @@ void main() {
       if ((l.o0 || l.o1) && window.traceTaper) window.traceTaper(S, l);
       if (l.ladder && window.strokeLadder) { // a synapsed stretch: two rails with rungs (tracer-ui.js), per run inside the box
         let run = [], sides = [], s0 = 0, acc = 0, prev = null;
-        // a twisting ladder (l.side) keeps rail a in its own colour; otherwise its side comes from traceAttach (l.flip)
+        // a ribbon (l.side) has rail a where l.side puts it, in its own colour; otherwise its side is l.flip's
         const rails = l.side ? [l.colA, l.colB] : window.ladderRails ? window.ladderRails(l) : null;
         const flush = () => { if (run.length > 1) window.strokeLadder(ctx, run, s0, l.width, undefined, rails, l.side ? sides : null); run = []; sides = []; };
         S.forEach((s, i) => {
