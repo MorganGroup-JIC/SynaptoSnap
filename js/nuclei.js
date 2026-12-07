@@ -432,6 +432,11 @@
   const COLOR = { active: '#ffffff', traced: '#77c3b9', proposed: '#96a8c1', other: '#debb1d', rejected: '#ec585b' };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const unsaved = (t) => !!t && (t.edits || 0) > (t.savedEdits || 0);
+  // A region box (voxels [x0, y0, z0, x1, y1, z1], end exclusive) as a slice view sees it: [u0, v0, u1, v1] along that
+  // view's image axes (XY: x, y; XZ: x, z; YZ: z, y), and back. So one box is drawn and edited the same way in every pane.
+  const AX = { xy: [0, 1], xz: [0, 2], yz: [2, 1] };
+  const uvOf = (b, axis) => { const [i, j] = AX[axis]; return [b[i], b[j], b[i + 3], b[j + 3]]; };
+  const withUV = (b, axis, q) => { const [i, j] = AX[axis], o = b.slice(); o[i] = q[0]; o[j] = q[1]; o[i + 3] = q[2]; o[j + 3] = q[3]; return o; };
   /** How much two region boxes overlap in XY, as a share of the smaller (0–1). */
   const nucOverlap = (a, b) => {
     const ix = Math.max(0, Math.min(a[3], b[3]) - Math.max(a[0], b[0])), iy = Math.max(0, Math.min(a[4], b[4]) - Math.max(a[1], b[1]));
@@ -655,13 +660,48 @@
     /** Remember the regions (boxes, names, which is selected) for Ctrl+Z in Edit regions. */
     nucSnapshot() {
       const N = this.nucState();
-      N.undo.push({ list: N.list.map((r) => ({ r, box: r.box.slice(), name: r.name })), active: N.active });
+      N.undo.push({ list: N.list.map((r) => ({ r, box: r.box.slice(), name: r.name })), active: N.active, rejected: N.rejected.slice() });
       if (N.undo.length > 50) N.undo.shift();
+    },
+    /**
+     * Accept left-out proposal i (Edit regions: Enter, or Accept in the Nuclei panel): it becomes a region like any
+     * other, with its depth from the signal (nucZRange) as for one you draw, kept by Find nuclei, and selected so it can
+     * be adjusted straight away.
+     */
+    nucAcceptRejected(i) {
+      const N = this._nuc, c = N && N.rejected[i];
+      if (!c) return;
+      this.nucSnapshot();
+      const z = this.nucZRange([c.box[0], c.box[1], 0, c.box[3], c.box[4], this.dims[2]]);
+      const r = this.nucAdd([c.box[0], c.box[1], z[0], c.box[3], c.box[4], z[1]], { source: 'proposed' });
+      r.edited = true;
+      N.rejected = N.rejected.filter((x) => x !== c); N.rejSel = null;
+      const ad = this.nucAdoptImageTrace();
+      this.nucSelect(r.id);
+      if (this.view === 'ortho') this.nucCursorTo(r);
+      N.info = `Accepted ${r.name} (left out as ${c.why[0]}).` + this.nucAdoptNote(ad);
+      this.status(N.info);
+      this.ui.refreshNuclei(); this.requestRender(); // (3D too: its region boxes)
+    },
+    /** Remove left-out proposal i from the list (Edit regions: Delete, or Delete in the Nuclei panel). */
+    nucDismissRejected(i) {
+      const N = this._nuc, c = N && N.rejected[i];
+      if (!c) return;
+      this.nucSnapshot();
+      N.rejected = N.rejected.filter((x) => x !== c); N.rejSel = null;
+      this.ui.refreshNuclei(); this.requestRender(); // (3D too: its region boxes)
+    },
+    /** In Ortho, the slices through the middle of region r, so its XZ and YZ panes show it. */
+    nucCursorTo(r) {
+      const b = r.box;
+      this.cursor = [(b[0] + b[3] - 1) >> 1, (b[1] + b[4] - 1) >> 1, (b[2] + b[5] - 1) >> 1];
+      this.cursorChanged();
     },
     nucUndo() {
       const N = this._nuc;
       if (!N || !N.undo.length) return this.toast('No region change to undo');
       const s = N.undo.pop();
+      if (s.rejected) { N.rejected = s.rejected; N.rejSel = null; }
       if (N.active != null && !s.list.some((x) => x.r.id === N.active)) this.nucSelect(null, { noView: true });
       const had = new Set(N.list);
       N.list = s.list.map((x) => { x.r.box = x.box; x.r.name = x.name; return x.r; });
@@ -670,7 +710,7 @@
       for (const r of had) if (!N.list.includes(r)) { const t = this.nucTraceOf(r); if (t && t.maskLocal && !keepT.has(t)) this.nucClearLabels(t); }
       for (const r of N.list) if (!had.has(r)) this.nucRefillLabels(this.nucTraceOf(r));
       if (s.active !== N.active) this.nucSelect(s.active, { noView: this.tool === 'regions' });
-      this.ui.refreshNuclei(); this.requestRender('2d');
+      this.ui.refreshNuclei(); this.requestRender(); // (3D too: its region boxes)
     },
     async nucDelete(id) {
       const N = this._nuc, r = N && N.list.find((x) => x.id === id);
@@ -688,7 +728,7 @@
       if (!r || !name || !name.trim()) return;
       this.nucSnapshot();
       r.name = name.trim();
-      this.ui.refreshNuclei(); this.ui.refreshTrace(); this.requestRender('2d');
+      this.ui.refreshNuclei(); this.ui.refreshTrace(); this.requestRender(); // (3D too: its region boxes)
     },
     /**
      * A region's notes (free text, per nucleus). They are saved in the regions file (Export…), not in the .traces files:
@@ -829,6 +869,7 @@
       if (ad && N.lastAdopt) added -= N.lastAdopt.dropped.length;
       // what was left out, but not where a nucleus with a trace is: the trace says that one is a nucleus
       const traced = N.list.filter((r) => { const t = this.nucTraceOf(r); return t && t.edges && t.edges.length; });
+      N.rejSel = null;
       N.rejected = R.rejected.filter((c) => c.area >= 0.3 * R.typical).map((c) => ({ box: toBox(c), why: c.why }))
         .filter((c) => !traced.some((r) => nucOverlap(r.box, c.box) > 0.5));
       const kinds = {};
@@ -837,7 +878,7 @@
         (N.rejected.length ? ` Left out ${N.rejected.length} (${Object.entries(kinds).map(([k, n]) => n + ' ' + k).join(', ')}): dashed red in ✎ Edit regions, where you can draw any of them in.` : '') +
         this.nucAdoptNote(ad);
       this.status(N.info);
-      this.ui.refreshNuclei(); this.requestRender('2d');
+      this.ui.refreshNuclei(); this.requestRender(); // (3D too: its region boxes)
     },
     /** Edit regions: the whole image with every region; drag to draw, move or resize, Delete, Ctrl+Z. */
     nucEditToggle(on = this.tool !== 'regions') {
@@ -850,56 +891,82 @@
       } else {
         this.tool = null;
         this._nucDrag = null;
-        if (this._nuc) this._nuc.draft = null;
+        if (this._nuc) { this._nuc.draft = null; this._nuc.rejSel = null; }
         for (const v of Object.values(this.sliceViews || {})) v.canvas.style.cursor = '';
         const r = this.nucActive();
         this.nucAnimateBox(r ? this.nucNorm(r.box) : [0, 0, 0, 1, 1, 1]);
       }
       this.ui.syncTool(); this.ui.refreshNuclei(); this.requestRender();
     },
-    /** The region and part of it (corner, edge, inside) under a point of an XY view, for Edit regions. */
+    /**
+     * What is under a point of a slice view in Edit regions: a region and the part of it (corner, edge, inside), as the
+     * view sees its box (XY: x, y; XZ: x, z; YZ: z, y), or a left-out proposal ({ rej: index }; it can only be selected).
+     */
     nucHit(view, mx, my) {
       const N = this._nuc;
       if (!N) return null;
+      // the round ✓ / ✕ buttons beside the selected box come first
+      for (const b of view._nucBtns || []) if (Math.hypot(mx - b.cx, my - b.cy) <= b.R + 2) return { btn: b };
       const order = N.list.slice().sort((a, b) => (a.id === N.active ? -1 : b.id === N.active ? 1 : 0)), g = 6;
       for (const r of order) {
-        const [ax, ay] = view.toScreen(r.box[0], r.box[1]), [bx, by] = view.toScreen(r.box[3], r.box[4]);
+        const q = uvOf(r.box, view.axis), [ax, ay] = view.toScreen(q[0], q[1]), [bx, by] = view.toScreen(q[2], q[3]);
         if (mx < ax - g || mx > bx + g || my < ay - g || my > by + g) continue;
         const mode = (Math.abs(my - ay) <= g ? 'n' : Math.abs(my - by) <= g ? 's' : '') + (Math.abs(mx - ax) <= g ? 'w' : Math.abs(mx - bx) <= g ? 'e' : '');
         if (mode) return { r, mode };
         if (mx > ax && mx < bx && my > ay && my < by) return { r, mode: 'move' };
       }
+      // left-out proposals (dashed red), the selected one first
+      const rs = N.rejected.map((c, i) => i).sort((a, b) => (a === N.rejSel ? -1 : b === N.rejSel ? 1 : 0));
+      for (const i of rs) {
+        const q = uvOf(N.rejected[i].box, view.axis), [ax, ay] = view.toScreen(q[0], q[1]), [bx, by] = view.toScreen(q[2], q[3]);
+        if (mx >= ax - 3 && mx <= bx + 3 && my >= ay - 3 && my <= by + 3) return { rej: i };
+      }
       return null;
     },
-    /** Edit regions: the mouse in the XY view (type 'hover', 'down', 'move', 'up'). */
+    /**
+     * Edit regions: the mouse in a slice view (type 'hover', 'down', 'move', 'up'). In XY: draw a new region on empty
+     * image, move or resize one. In XZ / YZ (Ortho), the same box is moved or resized along that pane's axes: its depth
+     * there; a drag on empty image pans. A click selects a region (in Ortho the slices then go through it) or a left-out
+     * proposal (Enter accepts it, Delete removes it).
+     */
     nucPointer(type, view, mx, my) {
-      const N = this.nucState(), [W, H, D] = this.dims, [u, v] = view.toImage(mx, my);
+      const N = this.nucState(), [W, H, D] = this.dims, [u, v] = view.toImage(mx, my), axis = view.axis;
       if (type === 'hover') {
         const hit = this.nucHit(view, mx, my);
-        view.canvas.style.cursor = hit ? { move: 'move', n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', ne: 'nesw-resize', sw: 'nesw-resize', nw: 'nwse-resize', se: 'nwse-resize' }[hit.mode] : 'crosshair';
+        view.canvas.title = hit && hit.btn ? { acc: 'Accept: make it a region (Enter)', dis: 'Remove it from the list (Delete)', del: 'Delete this region (Delete)' }[hit.btn.act] : '';
+        view.canvas.style.cursor = hit ? (hit.btn || hit.rej != null ? 'pointer' : { move: 'move', n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', ne: 'nesw-resize', sw: 'nesw-resize', nw: 'nwse-resize', se: 'nwse-resize' }[hit.mode]) : axis === 'xy' ? 'crosshair' : '';
         return;
       }
       if (type === 'down') {
         const hit = this.nucHit(view, mx, my);
-        this._nucDrag = { hit, u0: u, v0: v, mx0: mx, my0: my, moved: false, box0: hit ? hit.r.box.slice() : null };
+        this._nucDrag = { btn: hit && hit.btn ? hit.btn : null, hit: hit && hit.r ? hit : null, rej: hit && hit.rej != null ? hit.rej : null, u0: u, v0: v, mx0: mx, my0: my, cx0: view.cx, cy0: view.cy, moved: false, box0: hit && hit.r ? hit.r.box.slice() : null };
         return;
       }
       const d = this._nucDrag;
       if (!d) return;
       if (type === 'move') {
         if (!d.moved && Math.hypot(mx - d.mx0, my - d.my0) < 4) return;
+        if (d.btn) { d.moved = true; return; }
+        if (!d.hit && axis !== 'xy') { // XZ / YZ: no new regions there; a drag pans
+          d.moved = true;
+          view.cx = d.cx0 - (mx - d.mx0) / view.zoom; view.cy = d.cy0 - (my - d.my0) / view.zoom; view.fitted = false;
+          view.draw(); this.syncOrtho(view);
+          return;
+        }
         if (!d.moved) { d.moved = true; this.nucSnapshot(); }
         const du = Math.round(u - d.u0), dv = Math.round(v - d.v0);
         if (d.hit) {
-          const b = d.box0.slice(), m = d.hit.mode, min = Math.max(4, Math.round(1 / this.spacing[0]));
-          if (m === 'move') { const dx = clamp(du, -b[0], W - b[3]), dy = clamp(dv, -b[1], H - b[4]); b[0] += dx; b[3] += dx; b[1] += dy; b[4] += dy; }
+          // the box along this view's axes; the smallest size: 1 µm across, 0.3 µm deep
+          const [i, j] = AX[axis], lim = [W, H, D], mn = (k) => (k === 2 ? Math.max(2, Math.round(0.3 / this.spacing[2])) : Math.max(4, Math.round(1 / this.spacing[k])));
+          const U = lim[i], V = lim[j], q = uvOf(d.box0, axis), m = d.hit.mode;
+          if (m === 'move') { const dx = clamp(du, -q[0], U - q[2]), dy = clamp(dv, -q[1], V - q[3]); q[0] += dx; q[2] += dx; q[1] += dy; q[3] += dy; }
           else {
-            if (m.includes('w')) b[0] = clamp(b[0] + du, 0, b[3] - min);
-            if (m.includes('e')) b[3] = clamp(b[3] + du, b[0] + min, W);
-            if (m.includes('n')) b[1] = clamp(b[1] + dv, 0, b[4] - min);
-            if (m.includes('s')) b[4] = clamp(b[4] + dv, b[1] + min, H);
+            if (m.includes('w')) q[0] = clamp(q[0] + du, 0, q[2] - mn(i));
+            if (m.includes('e')) q[2] = clamp(q[2] + du, q[0] + mn(i), U);
+            if (m.includes('n')) q[1] = clamp(q[1] + dv, 0, q[3] - mn(j));
+            if (m.includes('s')) q[3] = clamp(q[3] + dv, q[1] + mn(j), V);
           }
-          d.hit.r.box = b; d.hit.r.edited = true;
+          d.hit.r.box = withUV(d.box0, axis, q); d.hit.r.edited = true;
         } else {
           N.draft = [clamp(Math.floor(Math.min(d.u0, u)), 0, W), clamp(Math.floor(Math.min(d.v0, v)), 0, H), clamp(Math.ceil(Math.max(d.u0, u)), 0, W), clamp(Math.ceil(Math.max(d.v0, v)), 0, H)];
         }
@@ -908,7 +975,23 @@
       }
       // up
       this._nucDrag = null;
-      if (!d.moved) { if (d.hit) this.nucSelect(d.hit.r.id); else if (N.active != null) this.nucSelect(null); return; }
+      if (d.btn) { // a ✓ / ✕ button (a drag that started on one does nothing)
+        if (!d.moved) { const b = d.btn; view.canvas.title = ''; if (b.act === 'acc') this.nucAcceptRejected(b.i); else if (b.act === 'dis') this.nucDismissRejected(b.i); else this.nucDelete(b.id); }
+        return;
+      }
+      if (!d.moved) {
+        if (d.rej != null) { // a left-out proposal: selected (the region selection goes, so Delete means this one)
+          if (N.active != null) this.nucSelect(null);
+          N.rejSel = d.rej;
+          this.ui.refreshNuclei(); this.requestRender(); // (3D too: its region boxes)
+          return;
+        }
+        N.rejSel = null;
+        if (d.hit) { this.nucSelect(d.hit.r.id); if (this.view === 'ortho') this.nucCursorTo(d.hit.r); } else if (N.active != null) this.nucSelect(null);
+        this.ui.refreshNuclei(); this.requestRender(); // (3D too: its region boxes)
+        return;
+      }
+      if (!d.hit && axis !== 'xy') return; // a pan
       if (!d.hit && N.draft) {
         const [x0, y0, x1, y1] = N.draft;
         N.draft = null;
@@ -920,7 +1003,7 @@
         if (ad) { N.info = this.nucAdoptNote(ad).trim(); this.status(N.info); }
         this.nucSelect(r.id);
       }
-      this.ui.refreshNuclei(); this.requestRender('2d');
+      this.ui.refreshNuclei(); this.requestRender(); // (3D too: its region boxes)
     },
 
     // ------------------------------------------------------------ labels of nuclei traces (one layer for all)
@@ -1152,7 +1235,7 @@
         for (const L of this.nucChannels()) { const role = d.channels[L.name]; if (ROLES.includes(role) && !(m[L.id] && m[L.id].how === 'set') && !Object.values(m).some((v) => v.role === role && v.how === 'set')) m[L.id] = { role, how: 'file' }; }
       }
       if (skipped) notes.push(`${skipped} region${skipped === 1 ? '' : 's'} could not be placed`);
-      N.rejected = [];
+      N.rejected = []; N.rejSel = null;
       const ad = this.nucAdoptImageTrace();
       // Save (Ctrl+S) writes back to this file. As opened, nothing is unsaved, unless something here was added to what
       // the file holds (kept notes or regions, a region grown or made for a trace)
@@ -1329,46 +1412,107 @@
    */
   window.drawRegionsOverlay = function (view, ctx) {
     const app = view.app, N = app._nuc;
-    if (!N || view.axis !== 'xy' || !app.dims) return;
-    const editing = app.tool === 'regions', act = app.nucActive();
+    view._nucBtns = []; // the round buttons drawn this time (nucHit)
+    if (!N || !app.dims) return;
+    const editing = app.tool === 'regions', act = app.nucActive(), axis = view.axis;
+    // XZ and YZ (Ortho) show the boxes only in Edit regions, where their depth is edited
+    if (axis !== 'xy' && !editing) return;
     if (!editing && act) return; // a nucleus is shown: its region is the clipping box
     if (!N.list.length && !N.draft && !(editing && N.rejected.length)) return;
-    const [sx, sy] = app.spacing;
+    const [sx, sy, sz] = app.spacing;
     ctx.save();
     ctx.font = '12px Lato, Segoe UI, sans-serif'; ctx.textBaseline = 'top'; ctx.textAlign = 'left'; ctx.lineJoin = 'round';
-    const rect = (b) => { const [ax, ay] = view.toScreen(b[0], b[1]), [bx, by] = view.toScreen(b[3], b[4]); return [ax, ay, bx - ax, by - ay]; };
+    const rect = (b) => { const q = uvOf(b, axis), [ax, ay] = view.toScreen(q[0], q[1]), [bx, by] = view.toScreen(q[2], q[3]); return [ax, ay, bx - ax, by - ay]; };
     const label = (txt, x, y, col) => {
       const w = ctx.measureText(txt).width + 8, cw = ctx.canvas.clientWidth || ctx.canvas.width, ch = ctx.canvas.clientHeight || ctx.canvas.height;
       x = clamp(x, 2, Math.max(2, cw - w - 2)); y = clamp(y, 2, Math.max(2, ch - 19));
       ctx.globalAlpha = 0.75; ctx.fillStyle = '#000'; ctx.fillRect(x, y, w, 17);
       ctx.globalAlpha = 1; ctx.fillStyle = col; ctx.fillText(txt, x + 4, y + 2);
     };
-    if (editing) for (const c of N.rejected) {
-      const [x, y, w, h] = rect(c.box);
-      ctx.globalAlpha = 0.8; ctx.setLineDash([3, 4]); ctx.strokeStyle = COLOR.rejected; ctx.lineWidth = 1; ctx.strokeRect(x, y, w, h); ctx.setLineDash([]);
-      label('left out: ' + c.why[0], x, y + h + 2, COLOR.rejected);
-    }
+    // Edit regions: round buttons beside the selected box's top-right corner, one under the other (n): ✓ accepts a
+    // left-out proposal, ✕ removes it, or deletes a region. Enter / Delete do the same.
+    const button = (cx0, cy0, act, ref, n = 0) => {
+      if (!editing) return;
+      const cw = ctx.canvas.clientWidth || ctx.canvas.width, ch = ctx.canvas.clientHeight || ctx.canvas.height, R = 10;
+      const cx = clamp(cx0 + 14, R + 2, cw - R - 2), cy = clamp(cy0 + 10 + n * 24, R + 2, ch - R - 2), col = act === 'acc' ? COLOR.traced : COLOR.rejected;
+      ctx.save(); ctx.globalAlpha = 1; ctx.setLineDash([]);
+      ctx.beginPath(); ctx.arc(cx, cy, R, 0, 6.2832); ctx.fillStyle = 'rgba(15,19,21,0.92)'; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = col; ctx.stroke();
+      ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.beginPath();
+      if (act === 'acc') { ctx.moveTo(cx - 4.5, cy + 0.5); ctx.lineTo(cx - 1.2, cy + 3.8); ctx.lineTo(cx + 4.8, cy - 3.8); }
+      else { ctx.moveTo(cx - 3.8, cy - 3.8); ctx.lineTo(cx + 3.8, cy + 3.8); ctx.moveTo(cx + 3.8, cy - 3.8); ctx.lineTo(cx - 3.8, cy + 3.8); }
+      ctx.stroke(); ctx.restore();
+      view._nucBtns.push(Object.assign({ cx, cy, R, act }, ref));
+    };
+    // in XZ / YZ a box the slice does not cut through is faint: it lies in front of or behind this pane
+    const k = axis === 'xz' ? 1 : axis === 'yz' ? 0 : -1, at = k >= 0 ? app.cursor[k] : 0;
+    const flat = window.isProjected && isProjected(app, axis); // a projection shows every depth
+    const cut = (b) => k < 0 || flat || (at >= b[k] && at < b[k + 3]);
+    if (editing) N.rejected.forEach((c, i) => {
+      const [x, y, w, h] = rect(c.box), on = i === N.rejSel;
+      ctx.globalAlpha = on ? 1 : cut(c.box) ? 0.8 : 0.35; ctx.setLineDash(on ? [] : [3, 4]); ctx.strokeStyle = COLOR.rejected; ctx.lineWidth = on ? 2.2 : 1;
+      if (on) { ctx.strokeStyle = '#000'; ctx.lineWidth = 4.5; ctx.strokeRect(x, y, w, h); ctx.strokeStyle = COLOR.rejected; ctx.lineWidth = 2.2; }
+      ctx.strokeRect(x, y, w, h); ctx.setLineDash([]);
+      if (axis === 'xy' || on) label('left out: ' + c.why[0], x, y + h + 2, COLOR.rejected);
+      if (on) { button(x + w, y, 'acc', { i }); button(x + w, y, 'dis', { i }, 1); }
+    });
     ctx.globalAlpha = 1;
     for (const r of N.list) {
       const [x, y, w, h] = rect(r.box), on = r.id === N.active, t = app.nucTraceOf(r), traced = !!(t && t.edges && t.edges.length);
       const col = on ? COLOR.active : traced ? COLOR.traced : r.source === 'proposed' ? COLOR.proposed : COLOR.other;
+      ctx.globalAlpha = on || cut(r.box) ? 1 : 0.4;
       ctx.strokeStyle = '#000'; ctx.lineWidth = on ? 4.5 : 3; ctx.strokeRect(x, y, w, h);
       ctx.strokeStyle = col; ctx.lineWidth = on ? 2.2 : 1.4;
       ctx.setLineDash(r.source === 'proposed' && !traced && !on ? [7, 4] : []);
       ctx.strokeRect(x, y, w, h); ctx.setLineDash([]);
-      label(r.name + (traced ? (unsaved(t) ? '  ●' : '  ✓') : ''), x, y - 19 >= 0 ? y - 19 : y + 2, col);
+      // names in XY; in XZ / YZ the selected one, with its depth
+      if (axis === 'xy') label(r.name + (traced ? (unsaved(t) ? '  ●' : '  ✓') : ''), x, y - 19 >= 0 ? y - 19 : y + 2, col);
+      else if (on) label(`${r.name} · z ${(r.box[2] * sz).toFixed(2)}–${(r.box[5] * sz).toFixed(2)} µm`, x, y - 19 >= 0 ? y - 19 : y + 2, col);
       if (editing && on) {
         ctx.fillStyle = '#fff'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
         for (const [hx, hy] of [[x, y], [x + w / 2, y], [x + w, y], [x, y + h / 2], [x + w, y + h / 2], [x, y + h], [x + w / 2, y + h], [x + w, y + h]]) { ctx.fillRect(hx - 4, hy - 4, 8, 8); ctx.strokeRect(hx - 4, hy - 4, 8, 8); }
+        button(x + w, y, 'del', { id: r.id });
       }
     }
-    if (N.draft) {
+    ctx.globalAlpha = 1;
+    if (N.draft && axis === 'xy') {
       const [x0, y0, x1, y1] = N.draft, [x, y, w, h] = rect([x0, y0, 0, x1, y1, 1]);
       ctx.setLineDash([5, 4]); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.strokeRect(x, y, w, h); ctx.setLineDash([]);
       label(`${((x1 - x0) * sx).toFixed(1)} × ${((y1 - y0) * sy).toFixed(1)} µm`, x, y + h + 2, '#fff');
     }
     ctx.restore();
   };
+
+  // 3D (the 3D view and Ortho's 3D pane): the regions as wireframe boxes wherever the slice views show them (Edit regions,
+  // or the whole image with no nucleus selected), coloured as there; in Edit regions the left-out proposals too, dashed red
+  if (typeof VolumeRenderer !== 'undefined') {
+    const orig3 = VolumeRenderer.prototype.drawOverlay;
+    VolumeRenderer.prototype.drawOverlay = function (o) {
+      orig3.call(this, o);
+      const app = window.app, N = app && app._nuc;
+      if (!N || !app.dims || !this.octx) return;
+      const editing = app.tool === 'regions';
+      if (!editing && N.active != null) return; // a nucleus is shown: its region is the clipping box
+      const boxes = N.list.map((r) => {
+        const t = app.nucTraceOf(r), traced = !!(t && t.edges && t.edges.length), on = r.id === N.active;
+        return { b: r.box, on, col: on ? COLOR.active : traced ? COLOR.traced : r.source === 'proposed' ? COLOR.proposed : COLOR.other, dash: r.source === 'proposed' && !traced && !on };
+      });
+      if (editing) N.rejected.forEach((c, i) => boxes.push({ b: c.box, on: i === N.rejSel, col: COLOR.rejected, dash: i !== N.rejSel }));
+      if (!boxes.length) return;
+      const M = this.lastMatrices || this.matrices(), [W, H, D] = app.dims, ctx = this.octx;
+      const E = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
+      ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      // the selected one last, on top
+      for (const x of boxes.sort((p, q) => p.on - q.on)) {
+        const b = x.b, C = [];
+        for (let i = 0; i < 8; i++) C.push(this.project([(i & 1 ? b[3] : b[0]) / W, (i & 2 ? b[4] : b[1]) / H, (i & 4 ? b[5] : b[2]) / D], M));
+        ctx.beginPath();
+        for (const [a, c] of E) if (C[a] && C[c]) { ctx.moveTo(C[a][0], C[a][1]); ctx.lineTo(C[c][0], C[c][1]); }
+        ctx.globalAlpha = 0.85; ctx.setLineDash([]); ctx.strokeStyle = '#000'; ctx.lineWidth = x.on ? 4 : 2.6; ctx.stroke();
+        ctx.globalAlpha = 1; ctx.setLineDash(x.dash ? [5, 4] : []); ctx.strokeStyle = x.col; ctx.lineWidth = x.on ? 2 : 1.2; ctx.stroke();
+      }
+      ctx.restore();
+    };
+  }
 
   // ------------------------------------------------------------ the Nuclei panel (Analyze tab)
   Object.assign(UI.prototype, {
@@ -1377,7 +1521,7 @@
       return h('details', { class: 'section', open: true },
         explain(h('summary', null, 'Nuclei (several in one image)'), 'One region per nucleus, each with its own trace and its own .traces file. Find nuclei proposes a region around each whole, clean nucleus (on the ZYP1 channel); add, change or delete regions with Edit regions.\n\n' +
           'Click a region to frame it and work on its trace; tracing (automatic or by hand) works inside its region. N / Shift+N go to the next / previous one. Whole image shows every nucleus\'s trace at once.\n\n' +
-          'With one selected, the clipping box sliders (Render tab) change its region, depth included.\n\n' +
+          'Edit regions: draw, move and resize regions in XY; in Ortho, set their depth in the XZ and YZ panes. Click a left-out proposal (dashed red) for its ✓ (accept) and ✕ (remove) buttons; a selected region has ✕ too. The 3D view shows the boxes as well.\n\n' +
           'Notes: each nucleus has its own (the box under the list, with one selected; the whole image\'s with none, as one nucleus the size of the volume; ✎ marks those with notes). Place notes in the image puts notes on the image itself: click the point a note is about, then where its text goes. M shows or hides them.\n\n' +
           'Save (Ctrl+S) saves the regions and all notes as {image}.regions whenever they changed (Export… saves a copy anywhere). To open them again, drop the image in together with its .regions file (and its .traces files), or pick them all in Open…. A trace you open is always its own nucleus: Find nuclei never leaves it out. The .traces files are left exactly as SNT reads them.'),
         this.nucHost);
@@ -1414,7 +1558,7 @@
         } }, 'Guess the channels');
       const btns = h('div', { class: 'btns' },
         h('button', { class: 'primary', title: 'Propose a region around each whole, clean nucleus. Conservative: nuclei cut by the image edge, smeared or damaged ones, fragments and nuclei that cannot be told apart are left out (shown dashed red in Edit regions). Regions you drew, changed or traced are kept.', onclick: () => app.nucFind() }, 'Find nuclei'),
-        h('button', { class: editing ? 'on' : null, title: 'Show the whole image with every region: drag to draw a new region, drag a region or its edges to move or resize it, click one to select it, Delete removes it, Ctrl+Z undoes. Esc or this button again goes back to the selected nucleus.', onclick: () => app.nucEditToggle() }, editing ? '✓ Done editing (Esc)' : '✎ Edit regions'),
+        h('button', { class: editing ? 'on' : null, title: 'Show the whole image with every region: drag to draw a new region, drag a region or its edges to move or resize it, click one to select it, Delete removes it, Ctrl+Z undoes. In Ortho, the XZ and YZ panes show each region\'s depth: drag its edges there. Click a dashed red (left-out) box to select it, then ✓ accepts it and ✕ removes it (or Enter / Delete); a selected region\'s ✕ deletes it. Esc or this button again goes back to the selected nucleus.', onclick: () => app.nucEditToggle() }, editing ? '✓ Done editing (Esc)' : '✎ Edit regions'),
         h('button', { title: 'Load regions saved with Export (.regions, or .json from earlier versions). They replace these; each trace goes with the new region that holds it, and a traced region that matches none is kept', onclick: () => app.nucImport() }, 'Import…'),
         h('button', { disabled: !(N.list.length || (N.pins && N.pins.length) || (N.imageNote || '').trim()) || null, title: 'Save the regions (boxes, names, notes, notes placed in the image, channel roles) as ' + app.nucRegionsName() + '; drop it in with the image (and its .traces files) to open them together', onclick: () => app.nucExport() }, 'Export…'));
       // the regions

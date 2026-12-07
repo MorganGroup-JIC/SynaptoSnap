@@ -31,7 +31,7 @@ Files with several scenes or time points, or very large files, open a dialog whe
 
 ## Viewing
 
-- **Views:** 3D, Slice (with a Z slider) and Ortho (XY/XZ/YZ + 3D). Keys `1` `2` `3`. In Ortho the three slice panes move together: one scale, XY and XZ lined up in x, XY and YZ in y, so zooming or panning one moves the others.
+- **Views:** 3D, Slice (with a Z slider) and Ortho (XY/XZ/YZ + 3D). Keys `1` `2` `3`. **Max projection**, beside the view buttons, shows maximum projections instead of single slices: in Slice through all Z; in Ortho in every pane, each through its own depth (XY along Z, XZ along Y, YZ along X). Slice and Ortho each keep their own setting. In Ortho the three slice panes move together: one scale, XY and XZ lined up in x, XY and YZ in y, so zooming or panning one moves the others.
 - **Channels** (left panel): a histogram with draggable min/max, the **Auto**, **Auto+**, **Peak–max** and **Min–max** buttons, gamma, opacity and colour maps. Channels of an opened file start at Peak–max: from the histogram's peak (the background level) to the maximum, so the background is black and nothing bright is clipped. Values clipped at either end of the range (such as zeros after SIM reconstruction) are not taken as the peak. Layers made by processing start at Auto.
 - **3D rendering** (Render tab): MIP, attenuated MIP, translucent blending, iso-surfaces, MinIP or average, with up to 6 layers plus one labels layer. Very large stacks are reduced for the 3D display only; slices, processing and export always use the full data.
 - **Clipping:** a box (X/Y/Z min/max) and a clipping plane, in the Render tab. The box hides everything outside it in every view: 3D, Slice, Ortho and the max projection (which then covers only the box's Z range); traces and spots outside it are hidden too. The 3D view turns around the middle of the box and zooms to it (a zoom you set yourself is kept; R or a double-click frames the box again). Slice and Ortho frame the box (double-click a view to frame it again), and the slice cursor moves into the box when it would fall outside. It also sets the region the Analyze tab works on (see [Analysis](#analysis-analyze-tab)).
@@ -84,13 +84,15 @@ A field with many nuclei gets **one region per nucleus**, each with its own trac
     - smeared or damaged ones (tracks spilling out, tails sticking out);
     - fragments, and touching nuclei it cannot tell apart;
     - nuclei whose box can't be cut down to them alone, because part of a neighbour lies inside their own outline's box (touching or interlocking nuclei).
-  - What it left out is shown dashed red in Edit regions, with the reason. Draw a region there yourself if you want one.
+  - What it left out is shown dashed red in Edit regions, with the reason. Click one to select it: its ✓ button (or `Enter`) makes it a region, with its depth set automatically; its ✕ button (or `Delete`) removes it from the list.
   - Running it again replaces only earlier proposals you have not changed or traced.
 - **✎ Edit regions** shows the whole image with every region:
   - drag on the XY view to draw a new one, which gets its depth automatically;
   - drag a region to move it, or its edges and corners to resize it;
+  - in Ortho, the XZ and YZ panes show the same boxes from the side: drag a box's top or bottom edge there to set its depth (it starts at the automatic one). Clicking a region moves those panes through its middle;
   - click one to select it;
-  - `Delete` removes the selected region, `Ctrl+Z` undoes, and `Esc` (or the button) is done.
+  - the selected region has a ✕ button beside its corner (or press `Delete`) to delete it; `Ctrl+Z` undoes, and `Esc` (or the button) is done.
+  - the 3D view (and Ortho's 3D pane) shows the regions as wireframe boxes, here and whenever the whole image is shown;
 - **Pick a nucleus** by clicking its row, or with `N` / `Shift+N`.
   - The clipping box moves smoothly to it, and its trace becomes the one shown and edited. The trace of the nucleus you left is kept with it.
   - With a nucleus selected, the clipping box sliders (Render tab) change its region. Double-click a name to rename it.

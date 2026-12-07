@@ -255,6 +255,8 @@
   .pin-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #debb1d; border: 1px solid #000; }
   .pin-txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   #zbar .check { margin: 0; white-space: nowrap; }
+  #projWrap { margin: 0 0 0 4px; white-space: nowrap; }
+  body[data-view="3d"] #projWrap, body:not(.has-data) #projWrap { display: none; }
   ol.log { margin: 4px 0; padding-left: 20px; font-size: 12px; max-height: 200px; overflow: auto; color: var(--text); }
   ol.log li { margin: 2px 0; }
   .checklist { display: flex; flex-direction: column; gap: 0; max-height: 220px; overflow: auto; }
@@ -318,6 +320,7 @@
     <button data-view="xy" title="Single XY slice (2)">Slice</button>
     <button data-view="ortho" title="Orthogonal XY / XZ / YZ + 3D (3)">Ortho</button>
   </div>
+  <label class="check" id="projWrap" title="Show maximum projections instead of single slices: through all Z in Slice; in Ortho, each pane through its own depth (XY along Z, XZ along Y, YZ along X). Inside the clipping box."><input type="checkbox" id="projXY"> Max projection</label>
   <button id="btnSnap" title="Save the current view as PNG">Snapshot</button>
   <div class="spacer"></div>
   <span id="fileLabel"></span>
@@ -347,7 +350,7 @@
     <div class="view" id="vxz"></div>
     <div class="view" id="vyz"></div>
   </div>
-  <div id="zbar"><span class="muted">Z</span><input type="range" id="zSlider" min="1" max="1" value="1"><span id="zLabel"></span><label class="check" title="Show the maximum projection through all Z slices"><input type="checkbox" id="projXY"> Max projection</label></div>
+  <div id="zbar"><span class="muted">Z</span><input type="range" id="zSlider" min="1" max="1" value="1"><span id="zLabel"></span></div>
   <div id="dropHint">
     <div class="big">Drop a .czi file here</div>
     <div>or use <b>Open CZI…</b> — or try the <b>Demo volume</b></div>

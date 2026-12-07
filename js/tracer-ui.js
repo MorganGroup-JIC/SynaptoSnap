@@ -1375,9 +1375,25 @@
       const v = at.view, ax = v.axis, i = v.index, a = at.u - 0.5, b = at.v - 0.5, [W, H, D] = this.dims;
       const p = ax === 'xy' ? [a, b, i] : ax === 'xz' ? [a, i, b] : [i, b, a];
       if (p[0] < -0.5 || p[1] < -0.5 || p[2] < -0.5 || p[0] > W - 0.5 || p[1] > H - 0.5 || p[2] > D - 0.5) return null;
-      if (isProjected(this, ax)) {
+      if (isProjected(this, ax) && ax === 'xy') {
         const r = this.roiBox(), c = r.full ? TracePath.depthCandidates(C, p) : TracePath.depthCandidates(C, p, 3, 0.25, 6, r.z0, r.z0 + r.d); // the projection's Z range
         if (c.length) return c;
+      } else if (isProjected(this, ax)) {
+        // an Ortho side pane's projection (XZ along Y, YZ along X): the brightest place along that depth, inside the
+        // clipping box (3 × 3 around the click), then snapped as on a slice
+        const k = ax === 'xz' ? 1 : 0, r = this.roiBox(), lo = k ? r.y0 : r.x0, hi = lo + (k ? r.h : r.w), P = W * H, q = p.map(Math.round);
+        let best = -Infinity, bk = q[k];
+        for (let t = lo; t < hi; t++) {
+          q[k] = t;
+          for (let d1 = -1; d1 <= 1; d1++) for (let d2 = -1; d2 <= 1; d2++) {
+            const s = q.slice(), [i1, i2] = [0, 1, 2].filter((j) => j !== k);
+            s[i1] += d1; s[i2] += d2;
+            if (s[0] < 0 || s[1] < 0 || s[2] < 0 || s[0] >= W || s[1] >= H || s[2] >= D) continue;
+            const val = C.at(s[2] * P + s[1] * W + s[0]);
+            if (val > best) { best = val; bk = t; }
+          }
+        }
+        p[k] = bk;
       }
       const slice = ax === 'xy' ? 2 : ax === 'xz' ? 1 : 0, r = [3, 3, 2];
       r[slice] = slice === 2 ? 2 : 6;
@@ -1572,7 +1588,9 @@
       if (!cands) return;
       const sp = this.spacing, deep = cands.length > 1;
       let p = cands[0].map((x, i) => x * sp[i]);
-      const flatZ = deep || (straight && isProjected(this, at.view.axis)); // the click has no depth of its own
+      // the click has no depth of its own: on the XY max projection (Slice) or an Ortho pane's projection; dk: that depth's axis
+      const dk = at.view.axis === 'xy' ? 2 : at.view.axis === 'xz' ? 1 : 0;
+      const flatZ = deep || (straight && isProjected(this, at.view.axis));
       if (straight) { // exactly the clicked position in the plane; its depth below
         const v = at.view, a = at.u - 0.5, b = at.v - 0.5, i = v.index;
         p = (v.axis === 'xy' ? [a, b, i] : v.axis === 'xz' ? [a, i, b] : [i, b, a]).map((x, j) => x * sp[j]);
@@ -1581,7 +1599,7 @@
       let src, from = null, k = tip.k, chain = tip.chain != null ? tip.chain : null, own = [], fresh = true, ax = null;
       if (tip.kind === 'point') { src = tip.src || [this.traceVox(tip.p)]; if (tip.node != null) from = tip.node; }
       else if (tip.kind === 'trace') { // extend from the selected trace's end nearest to the click (in XY when its depth is open)
-        const dist = (q) => (flatZ ? Math.hypot(q[0] - p[0], q[1] - p[1]) : d3(q, p));
+        const dist = (q) => (flatZ ? Math.hypot(...[0, 1, 2].filter((j) => j !== dk).map((j) => q[j] - p[j])) : d3(q, p));
         // not from a split whose two axes are both traced already
         from = tip.ends.filter((n) => goOnAt(t, n, k).ok).reduce((b, n) => (b == null || dist(t.nodes[n]) < dist(t.nodes[b]) ? n : b), null);
         if (from == null) return this.toast('Both axes already leave this split: click near an end to go on from there');
@@ -1594,8 +1612,8 @@
         // On a max projection the click has no depth: of the bright layers under it, the one nearest the start's
         // depth (the start's own depth if there is none). In a slice it is the slice's.
         if (flatZ) {
-          const zs = cands.map((c) => c[2] * sp[2]);
-          p[2] = zs.length ? zs.reduce((b, z) => (Math.abs(z - pa[2]) < Math.abs(b - pa[2]) ? z : b)) : pa[2];
+          const zs = cands.map((c) => c[dk] * sp[dk]);
+          p[dk] = zs.length ? zs.reduce((b, z) => (Math.abs(z - pa[dk]) < Math.abs(b - pa[dk]) ? z : b)) : pa[dk];
         }
         G = this.traceStraightPath(pa, p);
       } else G = this.tracePathVox(src, cands, img);
@@ -3185,7 +3203,8 @@
     ctx.restore();
   };
   /** The XY panel shows a max projection only in the single-slice view (Ortho always shows planes). */
-  window.isProjected = (app, axis) => axis === 'xy' && app.projectXY && app.view === 'xy';
+  // a view shows a max projection: Slice's XY (projectXY), or every Ortho pane along its own depth (projectOrtho)
+  window.isProjected = (app, axis) => (app.view === 'ortho' ? !!app.projectOrtho : axis === 'xy' && !!app.projectXY && app.view === 'xy');
   /** Half-thickness (µm) of the slab around a slice whose traces are drawn solid. */
   window.traceDepth = (app) => (app.traceDepth > 0 ? app.traceDepth : 0.15);
   /** Screen projector for hit-testing on a slice view (only nearby parts unless projecting). */
@@ -3575,7 +3594,7 @@
       } else if (app.tool !== 'trace' && this.traceProjAuto) {
         // leaving Edit mode: back to single slices, unless max projection was switched off and on again by hand meanwhile
         this.traceProjAuto = false;
-        if (app.projectXY) { app.projectXY = false; box.checked = false; app.displayVersion++; app.requestRender('2d'); }
+        if (app.projectXY) { app.projectXY = false; if (app.view !== 'ortho') box.checked = false; app.displayVersion++; app.requestRender('2d'); }
       }
       this.syncTool();
       this.refreshTrace();

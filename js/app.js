@@ -305,7 +305,7 @@ class App {
     this.table = null;
     this.trace = null;
     if (this.tool === 'trace') this.tool = null;
-    if (this.ui.traceProjAuto) { this.ui.traceProjAuto = false; this.projectXY = false; $('#projXY').checked = false; } // Edit mode's max projection
+    if (this.ui.traceProjAuto) { this.ui.traceProjAuto = false; this.projectXY = false; if (this.view !== 'ortho') $('#projXY').checked = false; } // Edit mode's max projection
     this.selectedLabel = 0;
     this.profileLine = null;
     this.history = [];
@@ -477,6 +477,9 @@ class App {
     this.view = v;
     document.body.dataset.view = v;
     $$('#viewSeg button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
+    // the Max projection box beside the view buttons shows this view's setting (Slice and Ortho each have their own)
+    const pb = $('#projXY');
+    if (pb) pb.checked = v === 'ortho' ? !!this.projectOrtho : !!this.projectXY;
     this.layoutViews();
     this.requestRender();
   }
@@ -699,7 +702,10 @@ class App {
       const k = e.key;
       // Edit regions: Delete removes the selected region, Ctrl+Z undoes a region edit
       if (this.tool === 'regions') {
-        if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); const r = this.nucActive(); if (r) this.nucDelete(r.id); return; }
+        // a left-out proposal selected: Delete removes it, Enter accepts it; otherwise Delete deletes the selected region
+        const rs = this._nuc && this._nuc.rejSel != null ? this._nuc.rejSel : null;
+        if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); if (rs != null) this.nucDismissRejected(rs); else { const r = this.nucActive(); if (r) this.nucDelete(r.id); } return; }
+        if (k === 'Enter' && rs != null) { e.preventDefault(); this.nucAcceptRejected(rs); return; }
         if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z') { e.preventDefault(); this.nucUndo(); return; }
       }
       // N / Shift+N: the next / previous nucleus

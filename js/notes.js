@@ -212,23 +212,27 @@
       return null;
     },
     /**
-     * The anchor for a click at (u, v) of a slice view: the clicked point at the slice's depth; on a max projection,
-     * at the brightest depth under it (on the ZYP1 channel, else the first one shown), within the clipping box.
+     * The anchor for a click at (u, v) of a slice view: the clicked point at the slice's depth; on a max projection
+     * (Slice's XY, or an Ortho pane's), at the brightest depth under it along that view's own depth (on the ZYP1 channel,
+     * else the first one shown), within the clipping box.
      */
     pinAnchorAt(view, u, v) {
       const p = viewPoint(this, view, u, v, sliceDepth(this, view));
       if (!projected(this, view)) return p;
-      const [W, H, D] = this.dims, [, , sz] = this.spacing, N = W * H * D;
+      const [W, H, D] = this.dims, sp = this.spacing, N = W * H * D, lim = [W, H, D];
       const L = (this.nucRole && this.nucRole('ZYP1')) || this.layers.find((x) => x.kind === 'intensity' && x.disp.visible && x.data && x.data.length === N);
       if (!L) return p;
-      const x0 = Math.round(u - 0.5), y0 = Math.round(v - 0.5), b = this.rs.box;
-      const z0 = Math.max(0, Math.floor(b[2] * D)), z1 = Math.min(D, Math.ceil(b[5] * D));
-      let best = -Infinity, bz = Math.round(p[2] / sz);
-      for (let z = z0; z < z1; z++) for (let y = Math.max(0, y0 - 1); y <= Math.min(H - 1, y0 + 1); y++) for (let x = Math.max(0, x0 - 1); x <= Math.min(W - 1, x0 + 1); x++) {
-        const val = L.data[(z * H + y) * W + x];
-        if (val > best) { best = val; bz = z; }
+      const k = view.axis === 'xy' ? 2 : view.axis === 'xz' ? 1 : 0, r = this.roiBox();
+      const lo = [r.x0, r.y0, r.z0][k], hi = lo + [r.w, r.h, r.d][k];
+      const q = p.map((x, j) => Math.round(x / sp[j])), [i1, i2] = [0, 1, 2].filter((j) => j !== k);
+      let best = -Infinity, bk = q[k];
+      for (let t = Math.max(0, lo); t < Math.min(lim[k], hi); t++) for (let d1 = -1; d1 <= 1; d1++) for (let d2 = -1; d2 <= 1; d2++) {
+        const s = q.slice(); s[k] = t; s[i1] += d1; s[i2] += d2;
+        if (s[i1] < 0 || s[i2] < 0 || s[i1] >= lim[i1] || s[i2] >= lim[i2]) continue;
+        const val = L.data[(s[2] * H + s[1]) * W + s[0]];
+        if (val > best) { best = val; bk = t; }
       }
-      p[2] = bz * sz;
+      p[k] = bk * sp[k];
       return p;
     },
     /** Pointer events of a slice view while the Notes tool is on (slices.js). */

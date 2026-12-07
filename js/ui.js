@@ -509,7 +509,8 @@ class UI {
         h('button', { onclick: () => { this.closeModal(); makeSCDemo(app); this.showTab('analyze'); } }, 'Sparse pachytene — 4 short SCs'),
         h('button', { onclick: () => { this.closeModal(); makeDemoVolume(app); } }, 'Turing pattern — spots and stripes'))),
       [h('button', { onclick: () => this.closeModal() }, 'Cancel')]));
-    $('#projXY').addEventListener('change', (e) => { app.projectXY = e.target.checked; this.traceProjAuto = false; /* your choice wins over Edit mode's */ app.displayVersion++; app.requestRender('2d'); if (this.refreshTraceSelection) this.refreshTraceSelection(); });
+    // Max projection (by the view buttons): the Slice view's (projectXY) or the Ortho view's (projectOrtho), each kept apart
+    $('#projXY').addEventListener('change', (e) => { if (app.view === 'ortho') app.projectOrtho = e.target.checked; else { app.projectXY = e.target.checked; this.traceProjAuto = false; } /* your choice wins over Edit mode's */ app.displayVersion++; app.requestRender('2d'); if (this.refreshTraceSelection) this.refreshTraceSelection(); });
     $$('#viewSeg button').forEach((b) => b.addEventListener('click', () => app.setView(b.dataset.view)));
     $('#btnSnap').addEventListener('click', () => app.snapshot(1));
     $('#btnHelp').addEventListener('click', () => this.toggleHelp());

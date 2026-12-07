@@ -64,6 +64,35 @@ function projectedXY(app, L, z0 = 0, z1 = app.dims[2], rect = null) {
   return out;
 }
 
+/* Maximum projection for the Ortho side panes, inside the clipping box r (app.roiBox()): XZ along Y, YZ along X. Laid
+   out as the pane sees it (XZ: w = W, h = D, u = x, v = z; YZ: w = D, h = H, u = z, v = y), row by row. Cached per
+   layer and pane, by box (and, for masks and labels, by version, since those are edited in place). */
+function projectedSide(app, L, axis, r) {
+  const [W, H, D] = app.dims, P = W * H, a = L.data;
+  const key = [r.x0, r.y0, r.z0, r.w, r.h, r.d].join(',') + (L.kind === 'intensity' ? '' : '|' + L.version);
+  const c = L._projSide || (L._projSide = {});
+  if (c[axis] && c[axis].src === a && c[axis].key === key) return c[axis].out;
+  const x0 = Math.max(0, r.x0), x1 = Math.min(W, r.x0 + r.w), y0 = Math.max(0, r.y0), y1 = Math.min(H, r.y0 + r.h), z0 = Math.max(0, r.z0), z1 = Math.min(D, r.z0 + r.d);
+  let out;
+  if (axis === 'xz') {
+    out = new a.constructor(W * D);
+    for (let z = z0; z < z1; z++) {
+      const o = z * W;
+      for (let y = y0; y < y1; y++) { const s = z * P + y * W; for (let x = x0; x < x1; x++) { const v = a[s + x]; if (v > out[o + x]) out[o + x] = v; } }
+    }
+  } else {
+    out = new a.constructor(D * H);
+    for (let z = z0; z < z1; z++) for (let y = y0; y < y1; y++) {
+      const s = z * P + y * W;
+      let m = a[s + x0];
+      for (let x = x0 + 1; x < x1; x++) if (a[s + x] > m) m = a[s + x];
+      out[y * D + z] = m;
+    }
+  }
+  c[axis] = { src: a, key, out };
+  return out;
+}
+
 /* The clipping box in a view's pixel coordinates, or null when it covers the whole image. u/v are the view's
    horizontal/vertical pixels; out: the slice shown lies outside the box (never for the max projection);
    z0/z1: the box's Z range (what the max projection covers). Slices hide everything outside it, as 3D does. */
@@ -80,13 +109,14 @@ function compositeSlice(app, axis, index, preview) {
   const proj = isProjected(app, axis);
   const clip = sliceClip(app, axis, index, proj);
   if (clip && clip.out) return new ImageData(g0.w, g0.h);   // the slice is outside the clipping box: transparent
-  const g = proj ? Object.assign({}, g0, { base: 0 }) : g0;
+  // a projection is laid out as the view sees it, row by row
+  const g = proj ? Object.assign({}, g0, { base: 0, du: 1, dv: g0.w }) : g0;
   const { w, h, base, du, dv } = g, n = w * h;
   // With a clipping box only its part of the slice is made (the rest stays transparent, so the view's background
   // shows): on a 2560 × 2560 image, making every pixel of every layer took most of a second after each edit.
   const U0 = clip ? Math.max(0, clip.u0) : 0, U1 = clip ? Math.min(w, clip.u1) : w, V0 = clip ? Math.max(0, clip.v0) : 0, V1 = clip ? Math.min(h, clip.v1) : h;
   const rect = clip ? { x0: clip.u0, y0: clip.v0, x1: clip.u1, y1: clip.v1 } : null; // for the XY projection, u / v are x / y
-  const src = (L) => (proj ? (clip ? projectedXY(app, L, clip.z0, clip.z1, rect) : projectedXY(app, L)) : L.data);
+  const src = (L) => (!proj ? L.data : axis !== 'xy' ? projectedSide(app, L, axis, app.roiBox()) : clip ? projectedXY(app, L, clip.z0, clip.z1, rect) : projectedXY(app, L));
   const acc = new Uint16Array(n * 3);
   const layers = app.layers.slice().reverse().filter((L) => L.disp.visible);
   // intensity layers: additive
@@ -396,8 +426,8 @@ class SliceView {
         this.app.pinPointer('down', this, mx, my, e);
         return;
       }
-      // Edit regions (nuclei.js): drag to draw, move or resize a region in the XY view; Shift+drag pans
-      if (this.app.tool === 'regions' && this.axis === 'xy' && e.button === 0 && !e.shiftKey) {
+      // Edit regions (nuclei.js): drag to draw, move or resize a region in XY; in XZ / YZ (Ortho) its depth too; Shift+drag pans
+      if (this.app.tool === 'regions' && e.button === 0 && !e.shiftKey) {
         this.drag = { regions: true };
         this.app.nucPointer('down', this, mx, my, e);
         return;
@@ -427,7 +457,7 @@ class SliceView {
       // Erase: the eraser's circle follows the mouse (while dragging, the stroke redraws the view anyway)
       else if (this.app.tool === 'trace' && tr && tr.clickMode === 'erase') { this.app.traceHoverAt = { view: this, u, v }; if (!this.drag) this.draw(); }
       else if (this.app.traceHoverAt) { this.app.traceHoverAt = null; this.draw(); }
-      if (this.app.tool === 'regions' && this.axis === 'xy' && !this.drag) this.app.nucPointer('hover', this, mx, my, e);
+      if (this.app.tool === 'regions' && !this.drag) this.app.nucPointer('hover', this, mx, my, e);
       if (this.app.tool === 'notes' && !this.drag) this.app.pinPointer('hover', this, mx, my, e);
       if (!this.drag) return;
       if (this.drag.regions) { this.app.nucPointer('move', this, mx, my, e); return; }
