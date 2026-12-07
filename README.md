@@ -75,7 +75,7 @@ A field with many nuclei gets **one region per nucleus**, each with its own trac
 
 - **Channels:** say which channel shows what (ZYP1, ASY1, HEI10, DAPI), or click **Guess the channels**.
   - The guess uses the excitation wavelength for DAPI (405 nm) and the images for the rest: ZYP1 is the most line-like channel, HEI10 the most spot-like, and ASY1 the next most line-like.
-  - Check the guess. Roles you set are remembered by channel name for the next file.
+  - Check the guess. **Guess the channels** guesses every channel again, replacing what is set, and can be pressed any time. Roles belong to the image: a new file starts with none (Find nuclei guesses them), and the roles saved in an image's regions file come back with it.
   - Chromosomes are traced on the ZYP1 channel, and unpaired axes after a split follow ASY1.
 - **Find nuclei** proposes a region around each whole, clean nucleus, from the ZYP1 max projection. It takes 1–3 s on a 2048 × 2048 × 111 stack. Its depth is set from where the nucleus's signal is.
   - Each region holds one nucleus only. Its margin (up to 0.6 µm) is cut back on any side where it would take in another nucleus's tracks.

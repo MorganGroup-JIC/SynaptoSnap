@@ -425,9 +425,8 @@
     ASY1: 'chromosome axes: unpaired axes follow it after a split',
     HEI10: 'crossover foci', DAPI: 'DNA',
   };
-  const RKEY = 'synaptoSnap.channelRoles'; // { channel name: role, or 'none' }
-  const readNames = () => { try { return JSON.parse(localStorage.getItem(RKEY) || '{}') || {}; } catch (e) { return {}; } };
-  const writeNames = (m) => { try { localStorage.setItem(RKEY, JSON.stringify(m)); } catch (e) { /* storage off */ } };
+  // Roles used to be remembered by channel name across files (this key); no longer, so the stale list is dropped
+  try { localStorage.removeItem('synaptoSnap.channelRoles'); } catch (e) { /* storage off */ }
   const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
   // the house state colours (index.html :root): teal done, gold to do, coral left out; proposals in a light steel blue
   const COLOR = { active: '#ffffff', traced: '#77c3b9', proposed: '#96a8c1', other: '#debb1d', rejected: '#ec585b' };
@@ -454,20 +453,18 @@
       return (orig.length ? orig : all).slice().sort((a, b) => (a.source && b.source ? (a.source.c - b.source.c) || 0 : 0));
     },
     /**
-     * Each channel's role: { [layer id]: { role, how: 'set' | 'remembered' | 'guessed', why } }. Roles you set are
-     * remembered by channel name for the next file; guess: also guess the others from the image (a few seconds once).
+     * Each channel's role: { [layer id]: { role, how: 'set' | 'file' | 'guessed', why } }, for this image only. Each image
+     * starts with none: roles are no longer carried over from earlier files by channel name (Zeiss names such as
+     * "ChS1-T1" repeat across files, so an earlier file's choices came back where they did not belong, and kept
+     * guessing from filling those channels). A regions file brings the roles saved with it ('file').
+     * guess: also guess the channels with no role yet from the image (a few seconds once; Find nuclei).
+     * guess 'all': guess every channel again, replacing whatever was there (the Guess the channels button).
      */
     nucRoleMap(guess = false) {
       const chans = this.nucChannels(), key = chans.map((L) => L.id).join(',');
       let R = this._nucRoles;
-      if (!R || R.key !== key) {
-        R = this._nucRoles = { key, map: {}, guessed: false };
-        const names = readNames();
-        for (const L of chans) {
-          if (ROLES.includes(names[L.name])) R.map[L.id] = { role: names[L.name], how: 'remembered' };
-          else if (names[L.name] === 'none') R.map[L.id] = { role: '', how: 'remembered' };
-        }
-      }
+      if (!R || R.key !== key) R = this._nucRoles = { key, map: {}, guessed: false };
+      if (guess === 'all') { R.map = {}; R.guessed = false; }
       if (guess && !R.guessed && chans.length) {
         R.guessed = true;
         const taken = new Set(Object.values(R.map).map((v) => v.role)), free = chans.filter((L) => !R.map[L.id]);
@@ -483,13 +480,11 @@
       const m = this.nucRoleMap();
       return this.nucChannels().find((L) => m[L.id] && m[L.id].role === role) || null;
     },
-    /** Set a channel's role ('' for none); remembered by channel name. A role is held by one channel at a time. */
+    /** Set a channel's role ('' for none), for this image (saved in its regions file). A role is held by one channel at a time. */
     nucSetRole(L, role) {
-      const m = this.nucRoleMap(), names = readNames();
-      if (role) for (const C of this.nucChannels()) if (C !== L && m[C.id] && m[C.id].role === role) { delete m[C.id]; delete names[C.name]; }
+      const m = this.nucRoleMap();
+      if (role) for (const C of this.nucChannels()) if (C !== L && m[C.id] && m[C.id].role === role) delete m[C.id];
       m[L.id] = { role: role || '', how: 'set' };
-      names[L.name] = role || 'none';
-      writeNames(names);
       // the ZYP1 channel is what chromosomes are traced on: the tracing form follows
       const f = role === 'ZYP1' && this.ui.anaForms && this.ui.anaForms.trace, s = f && f.inputSel && f.inputSel[0];
       if (s && [...s.options].some((o) => o.value === String(L.id)) && s.value !== String(L.id)) { s.value = String(L.id); f.inputChanged(0); }
@@ -1154,7 +1149,7 @@
       // channel roles from the file, for channels with no role set here
       if (d.channels && typeof d.channels === 'object') {
         const m = this.nucRoleMap();
-        for (const L of this.nucChannels()) { const role = d.channels[L.name]; if (ROLES.includes(role) && !(m[L.id] && m[L.id].how === 'set') && !Object.values(m).some((v) => v.role === role && v.how === 'set')) m[L.id] = { role, how: 'remembered' }; }
+        for (const L of this.nucChannels()) { const role = d.channels[L.name]; if (ROLES.includes(role) && !(m[L.id] && m[L.id].how === 'set') && !Object.values(m).some((v) => v.role === role && v.how === 'set')) m[L.id] = { role, how: 'file' }; }
       }
       if (skipped) notes.push(`${skipped} region${skipped === 1 ? '' : 's'} could not be placed`);
       N.rejected = [];
@@ -1396,13 +1391,27 @@
       // the channels and what each shows
       const roleRows = chans.map((L) => {
         const v = map[L.id], ex = L.source && L.source.meta && L.source.meta.excitation;
-        const sel = h('select', { title: 'What this channel shows. ' + ROLES.map((r) => r + ': ' + ROLE_TIP[r]).join('; ') + '. Remembered by channel name for the next file.', onchange: (ev) => app.nucSetRole(L, ev.target.value) },
+        const sel = h('select', { title: 'What this channel shows. ' + ROLES.map((r) => r + ': ' + ROLE_TIP[r]).join('; ') + '. For this image; saved in its regions file.', onchange: (ev) => app.nucSetRole(L, ev.target.value) },
           h('option', { value: '' }, '—'), ROLES.map((r) => h('option', { value: r, selected: v && v.role === r ? true : null }, r)));
-        const how = v ? (v.how === 'guessed' ? 'guessed' + (v.why ? ' (' + v.why + ')' : '') : v.how === 'remembered' ? 'remembered' : 'set by you') : '';
+        const how = v ? (v.how === 'guessed' ? 'guessed' + (v.why ? ' (' + v.why + ')' : '') : v.how === 'file' ? 'from the regions file' : 'set by you') : '';
         return h('div', { class: 'row2', title: how }, h('label', null, L.name + (ex ? ` · ${ex} nm` : '')), h('div', { class: 'inline' }, sel, h('span', { class: 'muted small' }, v && v.role ? (v.how === 'guessed' ? ' guessed' : '') : '')));
       });
-      const guessed = app._nucRoles && app._nucRoles.guessed;
-      const guessBtn = guessed ? null : h('button', { title: 'Guess which channel is which from the images (and the excitation wavelengths in the file): DAPI, ZYP1, ASY1, HEI10. A few seconds on a large stack. Channels you set are kept.', onclick: () => { app.status('Guessing the channels…'); setTimeout(() => { app.nucRoleMap(true); this.refreshNuclei(); app.status('Channels guessed from the image: check them'); }, 30); } }, 'Guess the channels');
+      // always there: guesses every channel again from the image, replacing what is set (a choice, never refused)
+      const guessBtn = h('button', { title: 'Guess which channel is which from the images (and the excitation wavelengths in the file): DAPI, ZYP1, ASY1, HEI10. Every channel is guessed again, replacing what is set now. A few seconds on a large stack.',
+        onclick: () => {
+          app.status('Guessing the channels…');
+          setTimeout(() => {
+            const before = JSON.stringify(app.nucRoleMap());
+            const m = app.nucRoleMap('all');
+            // the ZYP1 channel is what chromosomes are traced on: the tracing form follows
+            const z = app.nucRole('ZYP1');
+            if (z) app.nucSetRole(z, 'ZYP1');
+            if (z) m[z.id].how = 'guessed';
+            this.refreshNuclei();
+            const n = Object.values(m).filter((x) => x.role).length;
+            app.status(n ? `Channels guessed from the image (${app.nucChannels().map((L) => L.name + ' ' + ((m[L.id] && m[L.id].role) || '—')).join(', ')}): check them` + (JSON.stringify(m) === before ? ' (the same as before)' : '') : 'No channel could be told from the image: set them by hand');
+          }, 30);
+        } }, 'Guess the channels');
       const btns = h('div', { class: 'btns' },
         h('button', { class: 'primary', title: 'Propose a region around each whole, clean nucleus. Conservative: nuclei cut by the image edge, smeared or damaged ones, fragments and nuclei that cannot be told apart are left out (shown dashed red in Edit regions). Regions you drew, changed or traced are kept.', onclick: () => app.nucFind() }, 'Find nuclei'),
         h('button', { class: editing ? 'on' : null, title: 'Show the whole image with every region: drag to draw a new region, drag a region or its edges to move or resize it, click one to select it, Delete removes it, Ctrl+Z undoes. Esc or this button again goes back to the selected nucleus.', onclick: () => app.nucEditToggle() }, editing ? '✓ Done editing (Esc)' : '✎ Edit regions'),

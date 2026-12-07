@@ -490,7 +490,9 @@ The data model could already hold this: each node has one synapsed segment and o
 | HEI10 | the most spot-like, if its blob score is ≥ 0.2 and ≥ 1.3× the next one |
 | ASY1 | the most line-like one left |
 
-On `6-SIM Processing-06` this gives T4 = DAPI (405 nm), T2 = ZYP1, T3 = ASY1 and T1 = HEI10, which is right. It takes 2.8 s for 4 channels, mostly the max projections. Roles are stored by channel name in localStorage. `traceSCChannel` prefers ZYP1 and the axis channel falls back to ASY1.
+On `6-SIM Processing-06` this gives T4 = DAPI (405 nm), T2 = ZYP1, T3 = ASY1 and T1 = HEI10, which is right. It takes 2.8 s for 4 channels, mostly the max projections.
+
+**Roles belong to the image** (fixed 2026-12-07, reported: "the last channels I put in seem to be there by default and pressing guess channels changes nothing (even when the selected channel for each of them is the null option)"). Roles used to be stored by channel name in localStorage and applied to the next file. Zeiss names such as `T1-Cam` repeat across files, so an earlier file's choices came back. A remembered or chosen role, "—" included, also counted as set, and guessing only filled channels with none, so *Guess the channels* changed nothing, and it then disappeared for that image. Now a new image starts with no roles; *Guess the channels* stays and guesses every channel again (`nucRoleMap('all')`), replacing what is set; Find nuclei still guesses only channels with no role (`nucRoleMap(true)`); a regions file brings its saved roles (`how: 'file'`). The old localStorage key is removed. Tested on the 1804 crop: with every channel set to "—", Guess gave T2 = ZYP1, T1 = ASY1, T4 = DAPI (T3 left unset), again on a second press; reopening the image started with none. `traceSCChannel` prefers ZYP1 and the axis channel falls back to ASY1.
 
 **Proposals** (`proposeNuclei`, on the ZYP1 max projection):
 1. Max-pool to ~0.25 µm pixels. *Track* pixels are those above 20% of the robust range over the median.
