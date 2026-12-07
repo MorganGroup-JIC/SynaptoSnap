@@ -313,6 +313,7 @@ class SliceView {
     if (window.drawNucleiTraces) drawNucleiTraces(this, ctx);   // the other nuclei's traces (nuclei.js)
     drawTraceOverlay(this, ctx);
     if (window.drawRegionsOverlay) drawRegionsOverlay(this, ctx);   // nuclei (nuclei.js)
+    if (window.drawNotePins) drawNotePins(this, ctx);   // notes placed in the image (notes.js)
     // line profile
     const lp = app.profileLine;
     if (lp && this.axis === 'xy') {
@@ -389,6 +390,12 @@ class SliceView {
         this.draw();
         return;
       }
+      // Place notes (notes.js): click a point, then where the text goes; drag a note to move it, or the image to pan
+      if (this.app.tool === 'notes' && e.button === 0 && !e.shiftKey) {
+        this.drag = { notes: true };
+        this.app.pinPointer('down', this, mx, my, e);
+        return;
+      }
       // Edit regions (nuclei.js): drag to draw, move or resize a region in the XY view; Shift+drag pans
       if (this.app.tool === 'regions' && this.axis === 'xy' && e.button === 0 && !e.shiftKey) {
         this.drag = { regions: true };
@@ -421,8 +428,10 @@ class SliceView {
       else if (this.app.tool === 'trace' && tr && tr.clickMode === 'erase') { this.app.traceHoverAt = { view: this, u, v }; if (!this.drag) this.draw(); }
       else if (this.app.traceHoverAt) { this.app.traceHoverAt = null; this.draw(); }
       if (this.app.tool === 'regions' && this.axis === 'xy' && !this.drag) this.app.nucPointer('hover', this, mx, my, e);
+      if (this.app.tool === 'notes' && !this.drag) this.app.pinPointer('hover', this, mx, my, e);
       if (!this.drag) return;
       if (this.drag.regions) { this.app.nucPointer('move', this, mx, my, e); return; }
+      if (this.drag.notes) { this.app.pinPointer('move', this, mx, my, e); return; }
       if (this.drag.line) {
         const lp = this.app.profileLine;
         if (e.shiftKey) { // snap to horizontal / vertical
@@ -455,6 +464,7 @@ class SliceView {
       const d = this.drag;
       this.drag = null;
       if (d.regions) { const r = cv.getBoundingClientRect(); this.app.nucPointer('up', this, e.clientX - r.left, e.clientY - r.top, e); return; }
+      if (d.notes) { const r = cv.getBoundingClientRect(); this.app.pinPointer('up', this, e.clientX - r.left, e.clientY - r.top, e); return; }
       if (d.line) { this.app.profileDone(); return; }
       if (d.guide) {
         if (d.moved) { if (this.app.traceStroke && this.app.traceStroke.erase) this.app.traceEraseEnd(); else this.app.traceGuideEnd(); this.draw(); return; }
@@ -490,7 +500,7 @@ class SliceView {
     cv.addEventListener('pointercancel', () => { if (this.drag && this.drag.guide) { this.app.traceStroke = null; this.draw(); } this.drag = null; });
     cv.addEventListener('pointerleave', () => { this.app.hover(null); if (this.app.traceHoverAt && this.app.traceHoverAt.view === this) { this.app.traceHoverAt = null; this.draw(); } });
     // while tracing or erasing, quick clicks are not a request to refit the view; a double-click or a right-click finishes a trace
-    const clicking = () => this.app.tool === 'trace' && this.app.trace && (this.app.trace.clickMode === 'trace' || this.app.trace.clickMode === 'erase');
+    const clicking = () => this.app.tool === 'notes' || (this.app.tool === 'trace' && this.app.trace && (this.app.trace.clickMode === 'trace' || this.app.trace.clickMode === 'erase'));
     cv.addEventListener('dblclick', () => { if (clicking()) return; this.fit(); this.app.requestRender('2d'); });
     cv.addEventListener('contextmenu', (e) => { if (this.app.tool === 'trace') e.preventDefault(); });
   }

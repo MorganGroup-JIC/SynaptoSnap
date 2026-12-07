@@ -207,7 +207,7 @@ class App {
     if (!window.showOpenFilePicker) return $('#fileInput').click();
     let handle;
     try {
-      [handle] = await window.showOpenFilePicker({ types: [{ description: 'CZI images and SNT traces', accept: { 'application/octet-stream': ['.czi', '.traces'] } }] });
+      [handle] = await window.showOpenFilePicker({ types: [{ description: 'CZI images, SNT traces, SynaptoSnap regions', accept: { 'application/octet-stream': ['.czi', '.traces', '.regions'] } }] });
     } catch (e) { if (e.name !== 'AbortError') $('#fileInput').click(); return; }
     this.openFile(await handle.getFile(), handle);
   }
@@ -225,6 +225,7 @@ class App {
   async openFile(file, handle = null) {
     if (!file) return;
     if (/\.traces$/i.test(file.name)) return this.openTracesFile(file, handle);
+    if (/\.regions$/i.test(file.name)) return this.nucImportFile ? this.nucImportFile(file, handle) : null;   // nuclei regions (nuclei.js)
     this.decodePool();   // start the decoding workers now: they get ready while the header is read and the dialog is open
     const r = await this.task('Reading ' + file.name + '…', async () => {
       const info = await this.worker.call('czi.open', { file });
@@ -234,6 +235,9 @@ class App {
     const meta = this.czi.parseMetadata(r.xml);
     const sel = await this.ui.loadDialog(r.summary, meta, file);
     if (!sel) { this.status('Loading cancelled.'); return; }
+    // its regions file ({base}.regions beside it, nuclei.js), looked for now: the click on Load still lets the browser
+    // ask to read the folder, which it would not by the time the image is decoded
+    const regionsAt = handle && this.nucFindRegionsFile ? this.nucFindRegionsFile(handle, file.name).catch(() => null) : null;
     const res = await this.task('Decoding image data…', (p) => this.loadPlanes(file, sel, p));
     if (!res) return;
     // big stacks take a moment to go to the GPU: say so before the window is busy with it
@@ -260,11 +264,12 @@ class App {
     if (r.summary.dims.T && r.summary.dims.T.length > 1) parts.push('t ' + sel.t);
     this.setVolume({
       name: file.name.replace(/\.czi$/i, '') + (parts.length ? ' (' + parts.join(', ') + ')' : ''),
-      fileName: file.name, dims: [res.width, res.height, res.depth], spacing: [sx, sy, sz],
+      fileName: file.name, fileHandle: handle, dims: [res.width, res.height, res.depth], spacing: [sx, sy, sz],
       meta, xml: r.xml, summary: r.summary, channels: chans, bin: res.bin, selection: sel,
     });
     this.status(`Loaded ${file.name}: ${res.width}×${res.height}×${res.depth}, ${chans.length} channel(s) in ${this.lastTaskTime.toFixed(1)} s` + (noScale ? ' — no voxel size in metadata, assuming 1 µm (edit under File info).' : ''));
     if (noScale) this.toast('No voxel size found in the metadata — set it under File info.', 'warn');
+    if (regionsAt) { const v = this.vol; regionsAt.then((f) => { if (this.vol === v && this.nucRegionsFound) this.nucRegionsFound(f); }); }
   }
 
   setVolume(v) {
@@ -630,7 +635,8 @@ class App {
       // is gone after this event)
       const items = [...(e.dataTransfer.items || [])].filter((it) => it.kind === 'file');
       const isT = (f) => /\.traces$/i.test(f.name);
-      const hps = files.map((f, i) => (isT(f) && items[i] && items[i].getAsFileSystemHandle ? items[i].getAsFileSystemHandle().then((h) => (h && h.kind === 'file' ? h : null), () => null) : null));
+      // (and on a .czi, so the regions file beside it can be found: nuclei.js)
+      const hps = files.map((f, i) => ((isT(f) || /\.(czi|regions)$/i.test(f.name)) && items[i] && items[i].getAsFileSystemHandle ? items[i].getAsFileSystemHandle().then((h) => (h && h.kind === 'file' ? h : null), () => null) : null));
       // several .traces files: each to its own nucleus (Analyze › Nuclei), as Open trace files… does
       const tr = files.map((file, i) => ({ file, i })).filter((x) => isT(x.file));
       if (tr.length > 1 && this.nucOpenTraces) { Promise.all(tr.map((x) => hps[x.i])).then((hs) => this.nucOpenTraces(tr.map((x, k) => ({ file: x.file, handle: hs[k] })))); return; }
@@ -644,13 +650,17 @@ class App {
         // with a trace: Save (back to its file, or Save as… if it has none); Shift: Save as…. Without a trace: Export tab
         e.preventDefault();
         if (e.repeat || !$('#modal').classList.contains('hidden')) return;   // not again while a dialog is open
-        if (!this.trace) this.ui.showTab('export');
+        // without a trace, but with regions or notes (nuclei.js): those are what Save saves
+        if (!this.trace && this.nucHasContent && this.nucHasContent()) {
+          if (this.nucRegionsDirty()) this.nucWriteRegions(); else this.status('Nothing to save: the regions and notes are saved' + (this._nuc.regionsFile ? ' in ' + this._nuc.regionsFile.name : ''));
+        } else if (!this.trace) this.ui.showTab('export');
         else if (e.shiftKey) this.saveTracesAs({ unassigned: !!this.ui.sntUnassigned });
         else this.saveTraces();
         return;
       }
       if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
       if (e.key === 'Escape' && this.tool === 'regions') { this.nucEditToggle(false); return; }
+      if (this.tool === 'notes' && this.pinKey && this.pinKey(e)) return;   // Place notes: Esc, Delete, Ctrl+Z (notes.js)
       if (e.key === 'Escape') {
         if (this.tool === 'trace' && this.trace) {
           const t = this.trace;
@@ -703,6 +713,7 @@ class App {
         if (L) { L.disp.visible = !L.disp.visible; this.displayChanged(L); }
       } else if (k === 'h' || k === 'H') this.ui.toggleHelp();
       else if ((k === 't' || k === 'T') && this.trace && !e.ctrlKey && !e.metaKey && !e.altKey) this.traceToggleVisible();
+      else if ((k === 'm' || k === 'M') && this.pinToggleShown && !e.ctrlKey && !e.metaKey && !e.altKey) this.pinToggleShown(); // notes in the image (notes.js)
       else if ((k === '[' || k === ']') && this.trace) this.traceStepSegment(k === ']' ? 1 : -1); // previous / next segment along the chromosome (Segs dropdown)
       else if (k === 'Delete' && this.selected && e.shiftKey) this.removeLayer(this.selectedId);
     });

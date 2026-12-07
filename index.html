@@ -248,6 +248,12 @@
   button.mini { padding: 0 6px; min-width: 0; line-height: 16px; font-size: 13px; }
   table.nuc-list td:nth-child(2) { max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
   table.nuc-list td:first-child { width: 14px; padding-right: 0; }
+  /* notes placed in the image (notes.js) */
+  .pin-list { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 6px; max-height: 180px; overflow-y: auto; }
+  .pin-list .pin-item { display: flex; align-items: center; gap: 6px; text-align: left; white-space: normal; padding: 3px 6px; background: transparent; border-color: transparent; }
+  .pin-list .pin-item.on { border-color: var(--line-strong); background: var(--ctl); }
+  .pin-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #debb1d; border: 1px solid #000; }
+  .pin-txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   #zbar .check { margin: 0; white-space: nowrap; }
   ol.log { margin: 4px 0; padding-left: 20px; font-size: 12px; max-height: 200px; overflow: auto; color: var(--text); }
   ol.log li { margin: 2px 0; }
@@ -302,7 +308,7 @@
 <header id="top">
   <div class="brand"><img class="brand-icon" src="icon.svg" alt="">Synapto<b>Snap</b> <span id="appVer" style="font-size:10px;font-weight:400;opacity:.55;margin-left:4px"></span></div>
   <button id="btnOpen" class="primary" title="Ctrl+O">Open CZI…</button>
-  <input type="file" id="fileInput" accept=".czi,.traces" hidden>
+  <input type="file" id="fileInput" accept=".czi,.traces,.regions" hidden>
   <button id="btnDemo" title="Generate a synthetic multi-channel stack to try the tools">Demo volume</button>
   <button id="btnUpdate" class="primary" hidden title="A newer version of SynaptoSnap has been published. Reload to use it (you are asked first if there are unsaved changes).">Reload for the new version</button>
   <button id="btnInstall" hidden title="Install SynaptoSnap as an app: its own window, a Start-menu entry and a sharp taskbar icon; it also starts without a network connection">Install app</button>
@@ -391,6 +397,7 @@
 <script src="js/tracer-ui.js"></script>
 <script src="js/traces-io.js"></script>
 <script src="js/nuclei.js"></script>
+<script src="js/notes.js"></script>
 <script>
   window.app = new App();
   document.getElementById('appVer').textContent = 'v' + APP_VERSION;

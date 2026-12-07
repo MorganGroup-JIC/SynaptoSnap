@@ -433,6 +433,29 @@
   const COLOR = { active: '#ffffff', traced: '#77c3b9', proposed: '#96a8c1', other: '#debb1d', rejected: '#ec585b' };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const unsaved = (t) => !!t && (t.edits || 0) > (t.savedEdits || 0);
+  /** How much two region boxes overlap in XY, as a share of the smaller (0–1). */
+  const nucOverlap = (a, b) => {
+    const ix = Math.max(0, Math.min(a[3], b[3]) - Math.max(a[0], b[0])), iy = Math.max(0, Math.min(a[4], b[4]) - Math.max(a[1], b[1]));
+    return (ix * iy) / Math.max(1, Math.min((a[3] - a[0]) * (a[4] - a[1]), (b[3] - b[0]) * (b[4] - b[1])));
+  };
+  // Folders allowed for finding regions files beside images (nucAllowFolder), kept in this browser's IndexedDB
+  let idb = null;
+  const kv = (mode, fn) => (idb || (idb = new Promise((res, rej) => {
+    const q = indexedDB.open('synaptosnap', 1);
+    q.onupgradeneeded = () => q.result.createObjectStore('kv');
+    q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error);
+  }))).then((db) => new Promise((res, rej) => { const q = fn(db.transaction('kv', mode).objectStore('kv')); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }));
+  const dataFolders = () => kv('readonly', (s) => s.get('dataFolders')).then((v) => (Array.isArray(v) ? v : []), () => []);
+  /** May this page write to file or folder handle h? Asks the browser when it has not said yet. */
+  async function canWrite(h) {
+    try { return (await h.queryPermission({ mode: 'readwrite' })) === 'granted' || (await h.requestPermission({ mode: 'readwrite' })) === 'granted'; } catch (e) { return false; }
+  }
+  async function rememberFolder(dir) {
+    const list = await dataFolders();
+    for (const x of list) { try { if (await x.isSameEntry(dir)) return; } catch (e) { /* gone */ } }
+    list.push(dir);
+    await kv('readwrite', (s) => s.put(list.slice(-12), 'dataFolders')).catch(() => {});
+  }
 
   Object.assign(App.prototype, {
     // ------------------------------------------------------------ channel roles
@@ -499,7 +522,9 @@
 
     // ------------------------------------------------------------ regions
     nucState() {
-      return this._nuc || (this._nuc = { list: [], active: null, nextId: 1, imageTrace: null, imageRef: null, rejected: [], undo: [], info: '', labels: null, draft: null });
+      // pins: notes placed in the image (notes.js); imageNote: the whole image's notes (as a region's r.note)
+      return this._nuc || (this._nuc = { list: [], active: null, nextId: 1, imageTrace: null, imageRef: null, rejected: [], undo: [], info: '', labels: null, draft: null,
+        pins: [], pinUndo: [], nextPin: 0, imageNote: '' });
     },
     nucActive() { const N = this._nuc; return N && N.active != null ? N.list.find((r) => r.id === N.active) || null : null; },
     /** A region's trace (the one being edited for the selected region). */
@@ -565,21 +590,30 @@
       return true;
     },
     /**
-     * The whole image's trace (opened or traced before there were regions) goes to the region that holds it (at least
-     * 80 % of it, as nucRegionFor) when that region has no trace yet, as if it had been opened with the regions there:
-     * its labels move into the layer all nuclei share. One that spans several nuclei stays with the whole image.
-     * Returns the region it went to, or null.
+     * The whole image's trace (opened or traced before there were regions) is a nucleus the user has given, and is taken
+     * as one: once there are regions it always gets one. It goes to the region holding at least half of it (as opening a
+     * trace file does) when that region has no trace yet, and the region grows to hold all of it; otherwise it gets a
+     * region of its own around its paths. Proposals (Find nuclei, untouched) that its region then mostly covers go: the
+     * trace says that is one nucleus. Its labels move into the layer all nuclei share. Returns the region, or null.
      */
-    nucAdoptImageTrace() {
+    nucAdoptImageTrace(always = false) {
       const N = this._nuc;
-      if (!N || !N.list.length) return null;
+      // (always: Find nuclei ran, so regions are in use, even if it found none)
+      if (!N || (!N.list.length && !always)) return null;
+      N.lastAdopt = null;
       const whole = N.active == null, t = whole ? this.trace : N.imageTrace;
       if (!t || !t.edges || !t.edges.length || t.maskLocal) return null;
       const fit = this.nucRegionFor(t);
-      if (!fit || fit.f < 0.8) return null;
-      const r = fit.r, t0 = this.nucTraceOf(r);
-      if (t0 && t0.edges && t0.edges.length) return null;
-      this.nucFitTrace(r, t);
+      let r = fit && fit.f >= 0.5 ? fit.r : null, made = false;
+      if (r) { const t0 = this.nucTraceOf(r); if (t0 && t0.edges && t0.edges.length) r = null; }
+      if (r) this.nucFitTrace(r, t);
+      else {
+        const nm = t.file && t.file.name ? t.file.name.replace(/\.traces$/i, '') : undefined;
+        r = this.nucAdd(this.nucBoxAround(t), { name: nm, source: nm ? 'imported' : 'drawn' });
+        made = true;
+      }
+      const dropped = this.nucDropCovered(r);
+      N.lastAdopt = { r, made, dropped };
       t.tip = null; t.sel = null; t.anchor = null; t.linkFrom = null; t.sugg = null;
       const oldL = t.labelsLayer, oldM = t.maskLayer;
       if (oldL || oldM) {
@@ -602,8 +636,27 @@
     },
     /** What nucAdoptImageTrace did, for the line under the Nuclei buttons ('' when it did nothing). */
     nucAdoptNote(r) {
-      const t = r && this.nucTraceOf(r);
-      return t ? ` The whole image's trace${t.file ? ' (' + t.file.name + ')' : ''} lies in ${r.name}, so it is now that nucleus's trace.` : '';
+      const t = r && this.nucTraceOf(r), a = this._nuc && this._nuc.lastAdopt && this._nuc.lastAdopt.r === r ? this._nuc.lastAdopt : null;
+      if (!t) return '';
+      const name = `The whole image's trace${t.file ? ' (' + t.file.name + ')' : ''}`;
+      return (a && a.made ? ` ${name} is a nucleus of its own: it has a region around it now (${r.name}).` : ` ${name} lies in ${r.name}, so it is now that nucleus's trace.`) +
+        (a && a.dropped.length ? ` ${a.dropped.length === 1 ? 'A proposed region it covers' : a.dropped.length + ' proposed regions it covers'} (${a.dropped.join(', ')}) went: the trace is one nucleus.` : '');
+    },
+    /**
+     * Proposed regions (Find nuclei, not edited, no trace) that region r, holding a trace, mostly covers (over half of
+     * the smaller in XY) go: the trace says that is one nucleus. Returns their names.
+     */
+    nucDropCovered(r) {
+      const N = this._nuc, b = r.box, gone = [];
+      N.list = N.list.filter((q) => {
+        if (q === r || q.source !== 'proposed' || q.edited || q.id === N.active) return true;
+        const t = this.nucTraceOf(q);
+        if (t && t.edges && t.edges.length) return true;
+        if (nucOverlap(q.box, b) <= 0.5) return true;
+        gone.push(q.name);
+        return false;
+      });
+      return gone;
     },
     /** A region box (voxels [x0, y0, z0, x1, y1, z1], end exclusive) as a clipping box (0–1). */
     nucNorm(b) { const [W, H, D] = this.dims; return [b[0] / W, b[1] / H, b[2] / D, b[3] / W, b[4] / H, b[5] / D]; },
@@ -662,9 +715,11 @@
      * (closing the page asks first).
      */
     nucSetNote(id, text) {
-      const N = this._nuc, r = N && N.list.find((x) => x.id === id);
-      if (!r || (r.note || '') === text) return;
-      r.note = text;
+      const N = this.nucState(), r = id != null ? N.list.find((x) => x.id === id) : null;
+      if (id != null && !r) return;
+      // id null: the whole image's notes (one nucleus the size of the volume, while there are no regions)
+      if (((r ? r.note : N.imageNote) || '') === text) return;
+      if (r) r.note = text; else N.imageNote = text;
       N.notesUnsaved = true;
     },
     /**
@@ -778,24 +833,25 @@
       this.nucSnapshot();
       if (N.active != null) { const a = this.nucActive(); if (a && a.source === 'proposed' && !a.edited && !this.nucTraceOf(a)) this.nucSelect(null, { noView: true }); }
       N.list = N.list.filter((r) => r.source !== 'proposed' || r.edited || this.nucTraceOf(r));
-      const overlap = (a, b) => {
-        const ix = Math.max(0, Math.min(a[3], b[3]) - Math.max(a[0], b[0])), iy = Math.max(0, Math.min(a[4], b[4]) - Math.max(a[1], b[1]));
-        return (ix * iy) / Math.max(1, Math.min((a[3] - a[0]) * (a[4] - a[1]), (b[3] - b[0]) * (b[4] - b[1])));
-      };
       let added = 0;
       for (const c of R.kept) {
         const b = toBox(c);
-        if (N.list.some((r) => overlap(r.box, b) > 0.5)) continue;
+        if (N.list.some((r) => nucOverlap(r.box, b) > 0.5)) continue;
         const z = this.nucZRange(b, L);
         b[2] = z[0]; b[5] = z[1];
         this.nucAdd(b, { source: 'proposed' });
         added++;
       }
-      N.rejected = R.rejected.filter((c) => c.area >= 0.3 * R.typical).map((c) => ({ box: toBox(c), why: c.why }));
+      // A trace opened (or made) before there were regions is a nucleus the user has given: it always gets a region,
+      // even where the search found none or left that nucleus out (nucAdoptImageTrace)
+      const ad = this.nucAdoptImageTrace(true);
+      if (ad && N.lastAdopt) added -= N.lastAdopt.dropped.length;
+      // what was left out, but not where a nucleus with a trace is: the trace says that one is a nucleus
+      const traced = N.list.filter((r) => { const t = this.nucTraceOf(r); return t && t.edges && t.edges.length; });
+      N.rejected = R.rejected.filter((c) => c.area >= 0.3 * R.typical).map((c) => ({ box: toBox(c), why: c.why }))
+        .filter((c) => !traced.some((r) => nucOverlap(r.box, c.box) > 0.5));
       const kinds = {};
       for (const c of N.rejected) { const k = c.why[0].replace(/ \(.*/, ''); kinds[k] = (kinds[k] || 0) + 1; }
-      // a trace opened (or made) before there were regions: to its nucleus
-      const ad = this.nucAdoptImageTrace();
       N.info = `Found ${added} nucle${added === 1 ? 'us' : 'i'} on ${L.name} in ${((performance.now() - t0) / 1000).toFixed(1)} s.` +
         (N.rejected.length ? ` Left out ${N.rejected.length} (${Object.entries(kinds).map(([k, n]) => n + ' ' + k).join(', ')}): dashed red in ✎ Edit regions, where you can draw any of them in.` : '') +
         this.nucAdoptNote(ad);
@@ -952,52 +1008,117 @@
     nucAnyUnsaved() {
       const N = this._nuc;
       if (!N) return false;
-      return !!N.notesUnsaved || N.list.some((r) => unsaved(this.nucTraceOf(r))) || (N.active != null && unsaved(N.imageTrace));
+      return this.nucRegionsDirty() || N.list.some((r) => unsaved(this.nucTraceOf(r))) || (N.active != null && unsaved(N.imageTrace));
     },
-    /** Export the regions (and the channel roles) as a JSON file. */
-    async nucExport() {
+    /** The regions file's name: the image's, with .regions for .czi (opening an image finds it beside it). */
+    nucRegionsName() {
+      const v = this.vol || {};
+      return (v.fileName ? v.fileName.replace(/\.czi$/i, '') : v.name || 'image') + '.regions';
+    },
+    /** Anything for a regions file: regions, notes, or notes placed in the image. */
+    nucHasContent() {
       const N = this._nuc;
-      if (!N || !N.list.length) return this.toast('There are no regions to export');
+      return !!N && (N.list.length > 0 || (N.pins && N.pins.length > 0) || !!(N.imageNote || '').trim());
+    },
+    /**
+     * The regions file's contents: the regions, their notes and the notes placed in the image, and the channel roles.
+     * Notes in no region (the whole image's) go at the top level.
+     */
+    nucRegionsData() {
+      const N = this.nucState(), pins = N.pins || [];
       const [W, H, D] = this.dims, sp = this.spacing, roles = {}, map = this.nucRoleMap();
       for (const L of this.nucChannels()) if (map[L.id] && map[L.id].role) roles[L.name] = map[L.id].role;
       const um = (a, b, s) => [+(a * s).toFixed(4), +(b * s).toFixed(4)];
-      const data = {
+      const pt = (p) => p.map((v) => +v.toFixed(4)), pinOut = (p) => ({ text: p.text || '', at: pt(p.at), label: pt(p.label) });
+      const pinsOf = (r) => (this.pinsOf ? this.pinsOf(r) : r ? [] : pins).map(pinOut);
+      return {
         format: 'synaptosnap-regions', version: 1, app: typeof APP_VERSION !== 'undefined' ? APP_VERSION : '',
-        image: { name: this.vol ? this.vol.name : '', dims: [W, H, D], spacing: sp }, channels: roles,
+        image: { name: this.vol ? this.vol.name : '', file: this.vol && this.vol.fileName ? this.vol.fileName : '', dims: [W, H, D], spacing: sp }, channels: roles,
+        // the whole image's notes, and its placed notes that lie in no region (all of them, while there are no regions)
+        note: N.imageNote || '', pins: pinsOf(null),
         regions: N.list.map((r) => {
           const t = this.nucTraceOf(r);
           return { name: r.name, source: r.source, voxels: { x: [r.box[0], r.box[3]], y: [r.box[1], r.box[4]], z: [r.box[2], r.box[5]] },
             um: { x: um(r.box[0], r.box[3], sp[0]), y: um(r.box[1], r.box[4], sp[1]), z: um(r.box[2], r.box[5], sp[2]) }, trace: t && t.file ? t.file.name : null,
-            note: r.note || '' };
+            note: r.note || '', pins: pinsOf(r) };
         }),
       };
-      try {
-        const res = await saveFileAs(() => new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }), (this.vol ? this.vol.name : 'image') + '_regions.json', { description: 'SynaptoSnap regions', mime: 'application/json', ext: ['.json'] });
-        if (res) {
-          N.notesUnsaved = false;
-          const nn = N.list.filter((r) => r.note && r.note.trim()).length;
-          this.status(`Saved ${N.list.length} region${N.list.length === 1 ? '' : 's'}` + (nn ? ` (${nn} with notes)` : '') + ` to ${res.name}` + (res.handle ? '' : ' (in your downloads)'));
-          this.ui.refreshNuclei();
-        }
-      } catch (e) { this.error('Could not save the regions: ' + e.message); }
     },
+    /** The contents as they matter for saving (not the app version): compared with what was last saved or opened. */
+    nucRegionsSig(data = this.nucRegionsData()) { const d = Object.assign({}, data); delete d.app; return JSON.stringify(d); },
+    /** Regions or notes not in their file: there is no file yet, or they changed since it was saved or opened. */
+    nucRegionsDirty() {
+      const N = this._nuc;
+      return this.nucHasContent() && (!N.regionsFile || N.savedSig !== this.nucRegionsSig());
+    },
+    /**
+     * A handle to write `name` beside the image, in a folder allowed with Allow folder… (asks to write there); null
+     * when there is none or writing is refused. A file of that name not opened with the image is replaced only on a yes.
+     */
+    async nucBesideImage(name) {
+      const h = this.vol && this.vol.fileHandle;
+      if (!h || !h.kind) return null;
+      for (const dir of await dataFolders()) {
+        let path = null;
+        try { path = await dir.resolve(h); } catch (e) { path = null; }
+        if (!path) continue;
+        if (!(await canWrite(dir))) return null;
+        let d = dir;
+        for (const p of path.slice(0, -1)) d = await d.getDirectoryHandle(p);
+        let fh = null;
+        try { fh = await d.getFileHandle(name); } catch (e) { fh = null; }
+        const N = this._nuc;
+        if (fh && !(N.regionsFile && N.regionsFile.name === name) &&
+          !(await this.ui.confirmDialog(`Replace ${name}?`, `${name} beside the image was not opened with it. Saving replaces it with the regions and notes here.`, 'Replace', 'Save as…'))) return null;
+        return fh || d.getFileHandle(name, { create: true });
+      }
+      return null;
+    },
+    /**
+     * Save the regions file: back to the file it was opened from or last saved to; else as `{image}.regions` beside the
+     * image (in a folder allowed with Allow folder…); else, or with `as`, where the save dialog says (opening in the
+     * image's folder). Returns true when it was written.
+     */
+    async nucWriteRegions(as = false) {
+      if (!this.nucHasContent()) { this.toast('There are no regions or notes to save'); return false; }
+      const N = this._nuc, data = this.nucRegionsData(), name = this.nucRegionsName(), pins = N.pins || [];
+      const blob = () => new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
+      let res = null;
+      try {
+        let h = !as && N.regionsFile && N.regionsFile.handle;
+        if (h && !(await canWrite(h))) h = null;
+        if (!h && !as) h = await this.nucBesideImage(name);
+        if (h) { await writeToHandle(h, blob()); res = { handle: h, name: h.name }; }
+        else res = await saveFileAs(blob, name, { description: 'SynaptoSnap regions', mime: 'application/json', ext: ['.regions'], startIn: (this.vol && this.vol.fileHandle) || null });
+      } catch (e) { this.error('Could not save the regions: ' + e.message); return false; }
+      if (!res) return false;
+      N.regionsFile = { handle: res.handle, name: res.name };
+      N.savedSig = this.nucRegionsSig(data); N.notesUnsaved = false;
+      const nn = N.list.filter((r) => r.note && r.note.trim()).length;
+      this.status(`Saved ${N.list.length} region${N.list.length === 1 ? '' : 's'}` + (nn ? ` (${nn} with notes)` : '') + (pins.length ? `, ${pins.length} note${pins.length === 1 ? '' : 's'} in the image` : '') + ` to ${res.name}` + (res.handle ? '' : ' (in your downloads)'));
+      this.ui.refreshNuclei();
+      return true;
+    },
+    /** Export…: save the regions file where the save dialog says (it opens in the image's folder). */
+    nucExport() { return this.nucWriteRegions(true); },
     /**
      * Import regions from a file made by Export. They replace the regions here; each trace goes with the new region
      * that holds it (or else one of the same name), and a traced region that matches none is kept.
      */
     nucImport() {
-      const go = (f) => f && this.nucImportFile(f);
+      const go = (f, hd) => f && this.nucImportFile(f, hd);
       if (window.showOpenFilePicker) {
-        window.showOpenFilePicker({ types: [{ description: 'SynaptoSnap regions', accept: { 'application/json': ['.json'] } }] })
-          .then(async ([hd]) => go(await hd.getFile())).catch((e) => { if (e.name !== 'AbortError') this.error(e.message); });
+        const at = this.vol && this.vol.fileHandle;
+        window.showOpenFilePicker(Object.assign({ types: [{ description: 'SynaptoSnap regions', accept: { 'application/json': ['.regions', '.json'] } }] }, at ? { startIn: at } : null))
+          .then(async ([hd]) => go(await hd.getFile(), hd)).catch((e) => { if (e.name !== 'AbortError') this.error(e.message); });
         return;
       }
       const inp = document.createElement('input');
-      inp.type = 'file'; inp.accept = '.json,application/json';
-      inp.addEventListener('change', () => go(inp.files[0]));
+      inp.type = 'file'; inp.accept = '.regions,.json,application/json';
+      inp.addEventListener('change', () => go(inp.files[0], null));
       inp.click();
     },
-    async nucImportFile(file) {
+    async nucImportFile(file, handle = null) {
       if (!this.dims) return this.toast('Open the image first');
       let d;
       try { d = JSON.parse(await file.text()); } catch (e) { return this.error(`Could not read ${file.name}: ${e.message}`); }
@@ -1018,8 +1139,12 @@
       // (only notes the file does not hold for a region of that name)
       const inFile = new Set(d.regions.map((g) => g.name + '\u0000' + (typeof g.note === 'string' ? g.note.trim() : '')));
       const lostNotes = N.list.filter((r) => { const t = this.nucTraceOf(r); return r.note && r.note.trim() && !(t && t.edges && t.edges.length) && !inFile.has(r.name + '\u0000' + r.note.trim()); }).map((r) => r.name);
-      if (N.list.length && !(await this.ui.confirmDialog('Replace the regions?', `The ${N.list.length} regions here are replaced by the ${d.regions.length} in ${file.name}. Each trace goes with the new region that holds it (or else one of the same name); a region with a trace that matches none is kept.` +
-        (lostNotes.length ? `\n\nThe notes on ${lostNotes.join(', ')} (no trace) are lost${N.notesUnsaved ? ' unless you Export first' : ''}.` : ''), 'Replace'))) return;
+      // the whole image's notes are replaced by the file's, when it has some
+      const fileNote = typeof d.note === 'string' ? d.note : '';
+      if ((N.imageNote || '').trim() && fileNote.trim() && fileNote.trim() !== N.imageNote.trim()) lostNotes.push('the whole image');
+      if ((N.list.length || lostNotes.length) && !(await this.ui.confirmDialog('Replace the regions?', (N.list.length ? `The ${N.list.length} regions here are replaced by the ${d.regions.length} in ${file.name}. Each trace goes with the new region that holds it (or else one of the same name); a region with a trace that matches none is kept.` : `${file.name} has notes on the whole image.`) +
+        (lostNotes.length ? `\n\nThe notes on ${lostNotes.join(', ')} are replaced or lost${this.nucRegionsDirty() ? ' unless you save them first (Ctrl+S)' : ''}.` : '') +
+        (N.pins && N.pins.length ? '\n\nNotes placed in the image stay where they are (with the file\'s added).' : ''), 'Replace'))) return;
       this.nucSnapshot();
       this.nucSelect(null, { instant: true });   // (the trace shown goes back to its region)
       const traced = N.list.filter((r) => r.trace && r.trace.edges && r.trace.edges.length);
@@ -1047,6 +1172,19 @@
       }
       N.notesUnsaved = carried > 0 || kept.some((nm) => { const o = N.list.find((q) => q.name === nm); return o && o.note && o.note.trim(); });
       if (carried) notes.push(`${carried} kept ${carried === 1 ? 'its' : 'their'} notes from before (not in the file)`);
+      if (fileNote.trim() || !(N.imageNote || '').trim()) N.imageNote = fileNote; else N.notesUnsaved = true;
+      // notes placed in the image: the file's (in µm, like the regions), and any placed here that the file does not have
+      const readPin = (g) => {
+        const ok = (a) => Array.isArray(a) && a.length === 3 && a.every((v) => isFinite(+v));
+        return g && ok(g.at) && ok(g.label) ? { at: g.at.map(Number), label: g.label.map(Number), text: typeof g.text === 'string' ? g.text : '' } : null;
+      };
+      const filePins = [d.pins, ...d.regions.map((g) => g.pins)].flatMap((a) => (Array.isArray(a) ? a.map(readPin).filter(Boolean) : []));
+      const pinKey = (p) => p.text + '\u0000' + p.at.map((v) => v.toFixed(3)).join(',');
+      const have = new Set(filePins.map(pinKey)), ownPins = (N.pins || []).filter((p) => !have.has(pinKey(p)));
+      N.pins = filePins.map((p) => Object.assign(p, { id: N.nextPin = (N.nextPin || 0) + 1 })).concat(ownPins);
+      N.pinUndo = [];
+      if (ownPins.length) { N.notesUnsaved = true; notes.push(`kept ${ownPins.length} note${ownPins.length === 1 ? '' : 's'} placed here that the file does not have`); }
+      if (filePins.length) notes.push(`${filePins.length} note${filePins.length === 1 ? '' : 's'} in the image`);
       if (kept.length) notes.push(`kept ${kept.join(', ')}: ${kept.length === 1 ? 'its trace lies' : 'their traces lie'} in none of the new regions`);
       if (grown.length) notes.push(`${grown.join(', ')} grew to hold ${grown.length === 1 ? 'its' : 'their'} trace`);
       // channel roles from the file, for channels with no role set here
@@ -1057,9 +1195,68 @@
       if (skipped) notes.push(`${skipped} region${skipped === 1 ? '' : 's'} could not be placed`);
       N.rejected = [];
       const ad = this.nucAdoptImageTrace();
+      // Save (Ctrl+S) writes back to this file. As opened, nothing is unsaved, unless something here was added to what
+      // the file holds (kept notes or regions, a region grown or made for a trace)
+      N.regionsFile = { handle: handle || null, name: file.name };
+      N.savedSig = N.notesUnsaved || kept.length || grown.length || ad ? null : this.nucRegionsSig();
+      N.notesUnsaved = false;
       N.info = `Imported ${N.list.length - kept.length} region${N.list.length - kept.length === 1 ? '' : 's'} from ${file.name}` + (notes.length ? ' — ' + notes.join('; ') : '') + '.' + this.nucAdoptNote(ad);
       this.status(N.info);
       this.ui.refreshNuclei(); this.requestRender();
+    },
+    /**
+     * The regions file beside an image (`{base}.czi` -> `{base}.regions`). A web page cannot look in a file's folder
+     * on its own: it needs the folder (or one above it) allowed once ("Allow folder…" in the Nuclei panel). Those
+     * folders are remembered in this browser (IndexedDB); each new session the browser asks again to read them, just
+     * after Load is clicked. handle: the image's file handle. Returns { file } (found), { missing } (not there),
+     * { noAccess } (no allowed folder holds the image, or reading it was refused), or null.
+     */
+    async nucFindRegionsFile(handle, fileName) {
+      if (!handle || !handle.kind || !window.indexedDB) return null;
+      const want = fileName.replace(/\.czi$/i, '') + '.regions';
+      let refused = false;
+      for (const dir of await dataFolders()) {
+        let path = null;
+        try { path = await dir.resolve(handle); } catch (e) { path = null; }
+        if (!path) continue;
+        let p = 'denied';
+        try { p = await dir.queryPermission({ mode: 'read' }); if (p !== 'granted') p = await dir.requestPermission({ mode: 'read' }); } catch (e) { p = 'denied'; }
+        if (p !== 'granted') { refused = true; continue; }
+        try {
+          let d = dir;
+          for (const name of path.slice(0, -1)) d = await d.getDirectoryHandle(name);
+          const fh = await d.getFileHandle(want);
+          return { file: await fh.getFile(), handle: fh, want, folder: d.name };
+        } catch (e) { return { missing: true, want, folder: dir.name }; }
+      }
+      return { noAccess: true, refused, want };
+    },
+    /** What nucFindRegionsFile found when the image opened: load it, or offer to allow the folder. */
+    nucRegionsFound(f) {
+      if (!f || !this.dims) return;
+      const N = this.nucState();
+      N.folderHint = f.noAccess ? f : null;
+      if (f.file) {
+        this.nucImportFile(f.file, f.handle).then(() => this.status(`Opened ${f.want} from beside the image. ` + (N.info || '')));
+        return;
+      }
+      this.ui.refreshNuclei();
+    },
+    /** "Allow folder…": pick the image's folder (or one above it, for every image in it); then look for its regions file. */
+    async nucAllowFolder() {
+      const h = this.vol && this.vol.fileHandle;
+      if (!h || !window.showDirectoryPicker) return this.toast('Open the image with Open… (or drop it on the window) so its folder can be found');
+      let dir;
+      try { dir = await window.showDirectoryPicker({ id: 'synaptosnap-data', mode: 'read', startIn: h }); } catch (e) { if (e.name !== 'AbortError') this.error(e.message); return; }
+      let path = null;
+      try { path = await dir.resolve(h); } catch (e) { path = null; }
+      if (!path) return this.toast(`${this.vol.fileName} is not in ${dir.name}: pick the folder it is in, or one above it`, 'warn');
+      await rememberFolder(dir);
+      const f = await this.nucFindRegionsFile(h, this.vol.fileName);
+      if (f && f.file) return this.nucRegionsFound(f);
+      this.nucState().folderHint = null;
+      this.status(`${dir.name} is allowed: the regions file beside each image in it opens with the image. There is no ${this.nucRegionsName()} beside this one yet (Export… saves it there).`);
+      this.ui.refreshNuclei();
     },
     /**
      * Save every nucleus's trace, each to its own .traces file named after the image and the nucleus, into a folder you
@@ -1177,6 +1374,17 @@
 
   // ------------------------------------------------------------ the rest of the app, aware of roles and nuclei
   const wrap = (proto, name, f) => { const orig = proto[name]; proto[name] = function (...a) { return f.call(this, orig, ...a); }; };
+  // Saving (Ctrl+S, Save as…, Save all traces…) also saves the regions and notes, when their file does not exist yet
+  // or they changed since it was saved or opened; not when the traces' save was cancelled or failed
+  for (const name of ['saveTraces', 'saveTracesAs', 'nucSaveAll']) {
+    wrap(App.prototype, name, async function (orig, ...a) {
+      this._nucSaving = (this._nucSaving || 0) + 1;
+      let r;
+      try { r = await orig.apply(this, a); } finally { this._nucSaving--; }
+      if (!this._nucSaving && this.nucRegionsDirty() && !(this.traceUnsaved && this.traceUnsaved())) await this.nucWriteRegions();
+      return r;
+    });
+  }
   // the SC channel to trace on: the ZYP1 channel when roles say which it is
   wrap(App.prototype, 'traceSCChannel', function (orig) { return (this.nucRole && this.nucRole('ZYP1')) || orig.call(this); });
   // the axis channel for unpaired axes: the ASY1 channel unless one was picked under "Axes on"
@@ -1265,7 +1473,8 @@
         explain(h('summary', null, 'Nuclei (several in one image)'), 'One region per nucleus, each with its own trace and its own .traces file. Find nuclei proposes a region around each whole, clean nucleus (on the ZYP1 channel); add, change or delete regions with Edit regions.\n\n' +
           'Click a region to frame it and work on its trace; tracing (automatic or by hand) works inside its region. N / Shift+N go to the next / previous one. Whole image shows every nucleus\'s trace at once.\n\n' +
           'With one selected, the clipping box sliders (Render tab) change its region, depth included.\n\n' +
-          'Notes: each nucleus has its own (the box under the list, with one selected; ✎ marks those with notes). They are saved in the regions file with Export…, and come back with Import…; the .traces files are left exactly as SNT reads them.'),
+          'Notes: each nucleus has its own (the box under the list, with one selected; the whole image\'s with none, as one nucleus the size of the volume; ✎ marks those with notes). Place notes in the image puts notes on the image itself: click the point a note is about, then where its text goes. M shows or hides them.\n\n' +
+          'Save (Ctrl+S) saves the regions and all notes as {image}.regions, beside the image, whenever they changed (Export… saves a copy anywhere); opening the image opens it too (once SynaptoSnap may read that folder). A trace you open is always its own nucleus: Find nuclei never leaves it out. The .traces files are left exactly as SNT reads them.'),
         this.nucHost);
     },
     refreshNuclei() {
@@ -1287,8 +1496,8 @@
       const btns = h('div', { class: 'btns' },
         h('button', { class: 'primary', title: 'Propose a region around each whole, clean nucleus. Conservative: nuclei cut by the image edge, smeared or damaged ones, fragments and nuclei that cannot be told apart are left out (shown dashed red in Edit regions). Regions you drew, changed or traced are kept.', onclick: () => app.nucFind() }, 'Find nuclei'),
         h('button', { class: editing ? 'on' : null, title: 'Show the whole image with every region: drag to draw a new region, drag a region or its edges to move or resize it, click one to select it, Delete removes it, Ctrl+Z undoes. Esc or this button again goes back to the selected nucleus.', onclick: () => app.nucEditToggle() }, editing ? '✓ Done editing (Esc)' : '✎ Edit regions'),
-        h('button', { title: 'Load regions saved with Export. They replace these; each trace goes with the new region that holds it, and a traced region that matches none is kept', onclick: () => app.nucImport() }, 'Import…'),
-        h('button', { disabled: !N.list.length || null, title: 'Save the regions (boxes, names, notes, channel roles) as a .json file', onclick: () => app.nucExport() }, 'Export…'));
+        h('button', { title: 'Load regions saved with Export (.regions, or .json from earlier versions). They replace these; each trace goes with the new region that holds it, and a traced region that matches none is kept', onclick: () => app.nucImport() }, 'Import…'),
+        h('button', { disabled: !(N.list.length || (N.pins && N.pins.length) || (N.imageNote || '').trim()) || null, title: 'Save the regions (boxes, names, notes, notes placed in the image, channel roles) as ' + app.nucRegionsName() + ', offered beside the image: opening the image then opens it too', onclick: () => app.nucExport() }, 'Export…'));
       // the regions
       const tbody = h('tbody'), act = app.nucActive();
       const whole = h('tr', { class: !act ? 'sel' : null, title: 'The whole image, with every nucleus\'s trace shown (in all views); its own trace, if any, is the one edited', onclick: () => app.nucSelect(null) },
@@ -1323,15 +1532,38 @@
         h('button', { title: 'Open several .traces files at once: each goes to the nucleus whose region holds most of it (a region is made around it where there is none; a nucleus that already has another trace asks first)', onclick: () => SNTTraces.pickTraces(app, { multi: true }) }, 'Open trace files…'));
       host.append(h('label', { class: 'sub' }, 'Channels'), ...roleRows, ...(guessBtn ? [h('div', { class: 'btns' }, guessBtn)] : []), btns);
       if (N.info) host.append(h('p', { class: 'muted small' }, N.info));
+      // the regions file beside the image could not be looked for: the browser needs its folder allowed once
+      if (N.folderHint) {
+        host.append(h('p', { class: 'muted small' }, N.folderHint.refused
+          ? `Reading the image's folder was not allowed, so ${N.folderHint.want} beside it was not looked for.`
+          : `${N.folderHint.want} beside the image opens with it once SynaptoSnap may read the image's folder. Pick that folder, or one above it to cover every image in it (asked once; the browser may confirm each session).`),
+        h('div', { class: 'btns' }, h('button', { title: 'Allow SynaptoSnap to read the folder the image is in (or one above it), to open the regions file beside each image', onclick: () => app.nucAllowFolder() }, 'Allow folder…')));
+      }
       host.append(table);
-      // the selected nucleus's notes: saved in the regions file (Export…), so the .traces files stay as SNT reads them
-      if (act) {
-        const hint = h('span', { class: 'muted small' }, N.notesUnsaved ? '● not exported yet' : '');
-        const ta = h('textarea', { rows: 3, placeholder: 'Notes on this nucleus (stage, quality, anything to come back to)…', 'aria-label': 'Notes on ' + act.name,
-          title: 'Saved with the regions (Export…), one note per nucleus; the .traces files are left as SNT reads them' }, act.note || '');
-        ta.addEventListener('input', () => { app.nucSetNote(act.id, ta.value); hint.textContent = N.notesUnsaved ? '● not exported yet' : ''; });
-        ta.addEventListener('change', () => this.refreshNuclei()); // the ✎ in the list
-        host.append(h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '8px', marginTop: '8px' } }, h('label', { class: 'sub' }, 'Notes on ' + act.name), hint), ta);
+      // Notes: the selected nucleus's, or the whole image's (with none selected: one nucleus the size of the volume).
+      // Saved in the regions file (Export…), so the .traces files stay as SNT reads them.
+      const who = act ? act.name : 'the whole image', unsavedTxt = () => (app.nucRegionsDirty() ? '● not saved yet (Ctrl+S)' : '');
+      const hint = h('span', { class: 'muted small' }, unsavedTxt());
+      const ta = h('textarea', { rows: 3, placeholder: `Notes on ${act ? 'this nucleus' : 'the whole image'} (stage, quality, anything to come back to)…`, 'aria-label': 'Notes on ' + who,
+        title: 'Saved with the regions (Export…), one note per nucleus; the .traces files are left as SNT reads them' }, (act ? act.note : N.imageNote) || '');
+      ta.addEventListener('input', () => { app.nucSetNote(act ? act.id : null, ta.value); hint.textContent = unsavedTxt(); });
+      ta.addEventListener('change', () => this.refreshNuclei()); // the ✎ in the list
+      host.append(h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '8px', marginTop: '8px' } }, h('label', { class: 'sub' }, 'Notes on ' + who), hint), ta);
+      // notes placed in the image (notes.js): this nucleus's, or all of them on the whole image
+      if (app.pinToolToggle) {
+        const placing = app.tool === 'notes', pins = act ? app.pinsOf(act) : N.pins || [];
+        host.append(h('div', { class: 'btns' },
+          h('button', { class: placing ? 'on' : null, title: 'Place notes in the image: in a slice view, click the point a note is about, then where its text goes, and type (Enter keeps it). Drag a note\'s box or point to move it, double-click its box to edit it, Delete removes the selected one, Ctrl+Z undoes. Esc or this button again: done.', onclick: () => app.pinToolToggle() }, placing ? '✓ Done placing notes (Esc)' : '＋ Place notes in the image'),
+          check('Show notes (M)', app.pinsShown !== false, (v) => app.pinToggleShown(v), 'Show or hide the notes placed in the image, in every view')));
+        if (pins.length) {
+          const list = h('div', { class: 'pin-list' });
+          for (const p of pins) {
+            const owner = act ? null : app.pinOwner(p), txt = (p.text || '(no text)').replace(/\s+/g, ' ');
+            list.append(h('button', { class: 'pin-item' + (p.id === app._pinSel ? ' on' : ''), title: 'Go to this note' + (p.text ? ':\n\n' + p.text : ''), onclick: () => app.pinGoTo(p.id) },
+              h('span', { class: 'pin-dot' }), h('span', { class: 'pin-txt' }, txt.length > 70 ? txt.slice(0, 68) + '…' : txt), owner ? h('span', { class: 'muted small' }, ' · ' + owner.name) : null));
+          }
+          host.append(list);
+        }
       }
       host.append(files);
     },

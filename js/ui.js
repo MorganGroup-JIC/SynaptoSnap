@@ -138,7 +138,8 @@ async function writeToHandle(handle, blob) {
 async function saveFileAs(makeBlob, suggestedName, type) {
   if (window.showSaveFilePicker) {
     let handle = null;
-    try { handle = await window.showSaveFilePicker({ suggestedName, types: type ? [{ description: type.description, accept: { [type.mime]: type.ext } }] : undefined }); }
+    // type.startIn: a file or folder handle the dialog opens beside (e.g. the image's own folder)
+    try { handle = await window.showSaveFilePicker(Object.assign({ suggestedName, types: type ? [{ description: type.description, accept: { [type.mime]: type.ext } }] : undefined }, type && type.startIn ? { startIn: type.startIn } : null)); }
     catch (e) { if (e.name === 'AbortError') return null; handle = null; }   // blocked (e.g. in a frame): fall back to a download
     if (handle) { await writeToHandle(handle, await makeBlob()); return { handle, name: handle.name }; }
   }
@@ -1136,6 +1137,7 @@ class UI {
         k('Space', 'Auto-rotate (3D)'),
         k('R', 'Reset the 3D view'),
         k('T', 'Show / hide all traces'),
+        k('M', 'Show / hide the notes placed in the image'),
         sec('Nuclei (Analyze › Nuclei)'),
         k('N · Shift+N', 'Next / previous nucleus: frames it and switches to its trace'),
         k('Drag (✎ Edit regions)', 'On the XY view: draw a new region · drag a region to move it, its edges or corners to resize it · click one to select it'),
