@@ -200,16 +200,45 @@ class App {
 
   // ------------------------------------------------------------- loading
   /**
-   * Open button / Ctrl+O. In Chrome and Edge the browser's own file dialog gives a handle on the file, so an opened
-   * .traces file can later be saved back to (Save in the tracing panel). Elsewhere: the ordinary file input.
+   * Open button / Ctrl+O. In Chrome and Edge the browser's own file dialog gives a handle on each file, so an opened
+   * .traces or .regions file can later be saved back to (Save). Several files can be picked at once: an image with its
+   * regions file and traces (openFiles). Elsewhere: the ordinary file input.
    */
   async pickFile() {
     if (!window.showOpenFilePicker) return $('#fileInput').click();
-    let handle;
+    let hs;
     try {
-      [handle] = await window.showOpenFilePicker({ types: [{ description: 'CZI images, SNT traces, SynaptoSnap regions', accept: { 'application/octet-stream': ['.czi', '.traces', '.regions'] } }] });
+      hs = await window.showOpenFilePicker({ multiple: true, types: [{ description: 'CZI images, SNT traces, SynaptoSnap regions', accept: { 'application/octet-stream': ['.czi', '.traces', '.regions'] } }] });
     } catch (e) { if (e.name !== 'AbortError') $('#fileInput').click(); return; }
-    this.openFile(await handle.getFile(), handle);
+    this.openFiles(await Promise.all(hs.map(async (h) => ({ file: await h.getFile(), handle: h }))));
+  }
+  /**
+   * Several files at once (a drop, or Open… with several picked), items [{ file, handle }]: the image first, then its
+   * regions file (nuclei and notes, nuclei.js), then the traces, each to the nucleus it lies in. So an image comes in
+   * with everything that goes with it in one go. A single file opens as openFile does.
+   */
+  async openFiles(items) {
+    items = (items || []).filter((x) => x && x.file);
+    if (items.length <= 1) return items.length ? this.openFile(items[0].file, items[0].handle) : undefined;
+    const of = (re) => items.filter((x) => re.test(x.file.name));
+    const czi = of(/\.czi$/i), reg = of(/(\.regions|_regions\.json)$/i), tr = of(/\.traces$/i);
+    const left = items.filter((x) => !czi.includes(x) && !reg.includes(x) && !tr.includes(x)).map((x) => x.file.name);
+    const notes = [];
+    if (czi.length > 1) notes.push(`opened ${czi[0].file.name}, not ${czi.slice(1).map((x) => x.file.name).join(', ')} (one image at a time)`);
+    if (reg.length > 1) notes.push(`used ${reg[0].file.name}, not ${reg.slice(1).map((x) => x.file.name).join(', ')} (one regions file per image)`);
+    if (left.length) notes.push(`left out ${left.join(', ')}`);
+    if (czi.length) {
+      const v0 = this.vol;
+      await this.openFile(czi[0].file, czi[0].handle);
+      if (this.vol === v0) return;   // not opened (cancelled, or it failed): the rest belong to it
+    }
+    if (!this.dims) return this.toast('Open the image first (drop it in with its regions and traces)');
+    if (reg.length && this.nucImportFile) await this.nucImportFile(reg[0].file, reg[0].handle);
+    if (tr.length) {
+      if (this.nucOpenTraces && (tr.length > 1 || (this._nuc && this._nuc.list.length))) await this.nucOpenTraces(tr);
+      else await this.openTracesFile(tr[0].file, tr[0].handle);
+    }
+    if (notes.length) this.toast('Opened together: ' + notes.join('; ') + '.', 'warn');
   }
   /**
    * A .traces file (Open, a drop, Import): with nuclei regions (Analyze › Nuclei), to the nucleus it lies in, whichever
@@ -225,7 +254,7 @@ class App {
   async openFile(file, handle = null) {
     if (!file) return;
     if (/\.traces$/i.test(file.name)) return this.openTracesFile(file, handle);
-    if (/\.regions$/i.test(file.name)) return this.nucImportFile ? this.nucImportFile(file, handle) : null;   // nuclei regions (nuclei.js)
+    if (/(\.regions|_regions\.json)$/i.test(file.name)) return this.nucImportFile ? this.nucImportFile(file, handle) : null;   // nuclei regions (nuclei.js)
     this.decodePool();   // start the decoding workers now: they get ready while the header is read and the dialog is open
     const r = await this.task('Reading ' + file.name + '…', async () => {
       const info = await this.worker.call('czi.open', { file });
@@ -235,9 +264,6 @@ class App {
     const meta = this.czi.parseMetadata(r.xml);
     const sel = await this.ui.loadDialog(r.summary, meta, file);
     if (!sel) { this.status('Loading cancelled.'); return; }
-    // its regions file ({base}.regions beside it, nuclei.js), looked for now: the click on Load still lets the browser
-    // ask to read the folder, which it would not by the time the image is decoded
-    const regionsAt = handle && this.nucFindRegionsFile ? this.nucFindRegionsFile(handle, file.name).catch(() => null) : null;
     const res = await this.task('Decoding image data…', (p) => this.loadPlanes(file, sel, p));
     if (!res) return;
     // big stacks take a moment to go to the GPU: say so before the window is busy with it
@@ -269,7 +295,6 @@ class App {
     });
     this.status(`Loaded ${file.name}: ${res.width}×${res.height}×${res.depth}, ${chans.length} channel(s) in ${this.lastTaskTime.toFixed(1)} s` + (noScale ? ' — no voxel size in metadata, assuming 1 µm (edit under File info).' : ''));
     if (noScale) this.toast('No voxel size found in the metadata — set it under File info.', 'warn');
-    if (regionsAt) { const v = this.vol; regionsAt.then((f) => { if (this.vol === v && this.nucRegionsFound) this.nucRegionsFound(f); }); }
   }
 
   setVolume(v) {
@@ -631,16 +656,11 @@ class App {
     vp.addEventListener('drop', (e) => {
       const files = [...(e.dataTransfer.files || [])];
       if (!files.length) return;
-      // Chrome / Edge: a handle on each dropped .traces file, so it can be saved back to (asked for now: the drop data
-      // is gone after this event)
+      // Chrome / Edge: a handle on each dropped file, so a .traces or .regions file can be saved back to (asked for now:
+      // the drop data is gone after this event). An image dropped with its regions file and traces opens with them all.
       const items = [...(e.dataTransfer.items || [])].filter((it) => it.kind === 'file');
-      const isT = (f) => /\.traces$/i.test(f.name);
-      // (and on a .czi, so the regions file beside it can be found: nuclei.js)
-      const hps = files.map((f, i) => ((isT(f) || /\.(czi|regions)$/i.test(f.name)) && items[i] && items[i].getAsFileSystemHandle ? items[i].getAsFileSystemHandle().then((h) => (h && h.kind === 'file' ? h : null), () => null) : null));
-      // several .traces files: each to its own nucleus (Analyze › Nuclei), as Open trace files… does
-      const tr = files.map((file, i) => ({ file, i })).filter((x) => isT(x.file));
-      if (tr.length > 1 && this.nucOpenTraces) { Promise.all(tr.map((x) => hps[x.i])).then((hs) => this.nucOpenTraces(tr.map((x, k) => ({ file: x.file, handle: hs[k] })))); return; }
-      if (hps[0]) hps[0].then((h) => this.openFile(files[0], h)); else this.openFile(files[0]);
+      const hps = files.map((f, i) => (items[i] && items[i].getAsFileSystemHandle ? items[i].getAsFileSystemHandle().then((h) => (h && h.kind === 'file' ? h : null), () => null) : Promise.resolve(null)));
+      Promise.all(hps).then((hs) => this.openFiles(files.map((file, i) => ({ file, handle: hs[i] }))));
     });
     window.addEventListener('keydown', (e) => {
       const tag = (e.target.tagName || '').toLowerCase();

@@ -501,7 +501,7 @@ class UI {
   _topbar() {
     const app = this.app;
     $('#btnOpen').addEventListener('click', () => app.pickFile());
-    $('#fileInput').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) app.openFile(f); });
+    $('#fileInput').addEventListener('change', (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) app.openFiles(fs.map((file) => ({ file, handle: null }))); });
     $('#btnDemo').addEventListener('click', () => this.modal('Demo volumes', h('div', null,
       h('p', { class: 'muted' }, 'Synthetic stacks with known ground truth for trying the tools.'),
       h('div', { class: 'btns' },

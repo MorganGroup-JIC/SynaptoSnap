@@ -438,23 +438,9 @@
     const ix = Math.max(0, Math.min(a[3], b[3]) - Math.max(a[0], b[0])), iy = Math.max(0, Math.min(a[4], b[4]) - Math.max(a[1], b[1]));
     return (ix * iy) / Math.max(1, Math.min((a[3] - a[0]) * (a[4] - a[1]), (b[3] - b[0]) * (b[4] - b[1])));
   };
-  // Folders allowed for finding regions files beside images (nucAllowFolder), kept in this browser's IndexedDB
-  let idb = null;
-  const kv = (mode, fn) => (idb || (idb = new Promise((res, rej) => {
-    const q = indexedDB.open('synaptosnap', 1);
-    q.onupgradeneeded = () => q.result.createObjectStore('kv');
-    q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error);
-  }))).then((db) => new Promise((res, rej) => { const q = fn(db.transaction('kv', mode).objectStore('kv')); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }));
-  const dataFolders = () => kv('readonly', (s) => s.get('dataFolders')).then((v) => (Array.isArray(v) ? v : []), () => []);
-  /** May this page write to file or folder handle h? Asks the browser when it has not said yet. */
+  /** May this page write to file handle h? Asks the browser when it has not said yet. */
   async function canWrite(h) {
     try { return (await h.queryPermission({ mode: 'readwrite' })) === 'granted' || (await h.requestPermission({ mode: 'readwrite' })) === 'granted'; } catch (e) { return false; }
-  }
-  async function rememberFolder(dir) {
-    const list = await dataFolders();
-    for (const x of list) { try { if (await x.isSameEntry(dir)) return; } catch (e) { /* gone */ } }
-    list.push(dir);
-    await kv('readwrite', (s) => s.put(list.slice(-12), 'dataFolders')).catch(() => {});
   }
 
   Object.assign(App.prototype, {
@@ -1010,7 +996,7 @@
       if (!N) return false;
       return this.nucRegionsDirty() || N.list.some((r) => unsaved(this.nucTraceOf(r))) || (N.active != null && unsaved(N.imageTrace));
     },
-    /** The regions file's name: the image's, with .regions for .czi (opening an image finds it beside it). */
+    /** The regions file's name: the image's, with .regions for .czi (drop it in with the image, or pick both in Open…). */
     nucRegionsName() {
       const v = this.vol || {};
       return (v.fileName ? v.fileName.replace(/\.czi$/i, '') : v.name || 'image') + '.regions';
@@ -1045,39 +1031,18 @@
       };
     },
     /** The contents as they matter for saving (not the app version): compared with what was last saved or opened. */
-    nucRegionsSig(data = this.nucRegionsData()) { const d = Object.assign({}, data); delete d.app; return JSON.stringify(d); },
+    // (not the trace file names either: they only say which file a nucleus's trace was in, and traces opened after the
+    // regions file, as when an image is dropped in with both, would otherwise make it unsaved straight away)
+    nucRegionsSig(data = this.nucRegionsData()) { const d = Object.assign({}, data); delete d.app; d.regions = d.regions.map((r) => Object.assign({}, r, { trace: null })); return JSON.stringify(d); },
     /** Regions or notes not in their file: there is no file yet, or they changed since it was saved or opened. */
     nucRegionsDirty() {
       const N = this._nuc;
       return this.nucHasContent() && (!N.regionsFile || N.savedSig !== this.nucRegionsSig());
     },
     /**
-     * A handle to write `name` beside the image, in a folder allowed with Allow folder… (asks to write there); null
-     * when there is none or writing is refused. A file of that name not opened with the image is replaced only on a yes.
-     */
-    async nucBesideImage(name) {
-      const h = this.vol && this.vol.fileHandle;
-      if (!h || !h.kind) return null;
-      for (const dir of await dataFolders()) {
-        let path = null;
-        try { path = await dir.resolve(h); } catch (e) { path = null; }
-        if (!path) continue;
-        if (!(await canWrite(dir))) return null;
-        let d = dir;
-        for (const p of path.slice(0, -1)) d = await d.getDirectoryHandle(p);
-        let fh = null;
-        try { fh = await d.getFileHandle(name); } catch (e) { fh = null; }
-        const N = this._nuc;
-        if (fh && !(N.regionsFile && N.regionsFile.name === name) &&
-          !(await this.ui.confirmDialog(`Replace ${name}?`, `${name} beside the image was not opened with it. Saving replaces it with the regions and notes here.`, 'Replace', 'Save as…'))) return null;
-        return fh || d.getFileHandle(name, { create: true });
-      }
-      return null;
-    },
-    /**
-     * Save the regions file: back to the file it was opened from or last saved to; else as `{image}.regions` beside the
-     * image (in a folder allowed with Allow folder…); else, or with `as`, where the save dialog says (opening in the
-     * image's folder). Returns true when it was written.
+     * Save the regions file: back to the file it was opened from (dropped or picked with the image) or last saved to;
+     * else, or with `as`, where the save dialog says (it opens in the image's folder, named `{image}.regions`). Returns
+     * true when it was written.
      */
     async nucWriteRegions(as = false) {
       if (!this.nucHasContent()) { this.toast('There are no regions or notes to save'); return false; }
@@ -1087,7 +1052,6 @@
       try {
         let h = !as && N.regionsFile && N.regionsFile.handle;
         if (h && !(await canWrite(h))) h = null;
-        if (!h && !as) h = await this.nucBesideImage(name);
         if (h) { await writeToHandle(h, blob()); res = { handle: h, name: h.name }; }
         else res = await saveFileAs(blob, name, { description: 'SynaptoSnap regions', mime: 'application/json', ext: ['.regions'], startIn: (this.vol && this.vol.fileHandle) || null });
       } catch (e) { this.error('Could not save the regions: ' + e.message); return false; }
@@ -1203,88 +1167,6 @@
       N.info = `Imported ${N.list.length - kept.length} region${N.list.length - kept.length === 1 ? '' : 's'} from ${file.name}` + (notes.length ? ' — ' + notes.join('; ') : '') + '.' + this.nucAdoptNote(ad);
       this.status(N.info);
       this.ui.refreshNuclei(); this.requestRender();
-    },
-    /**
-     * The regions file beside an image (`{base}.czi` -> `{base}.regions`). A web page cannot look in a file's folder
-     * on its own: it needs the folder (or one above it) allowed once ("Allow folder…" in the Nuclei panel). Those
-     * folders are remembered in this browser (IndexedDB); each new session the browser asks again to read them, just
-     * after Load is clicked. handle: the image's file handle. Returns { file } (found), { missing } (not there),
-     * { noAccess } (no allowed folder holds the image, or reading it was refused), or null.
-     */
-    async nucFindRegionsFile(handle, fileName) {
-      if (!handle || !handle.kind || !window.indexedDB) return null;
-      const want = fileName.replace(/\.czi$/i, '') + '.regions';
-      let refused = false, ask = null;
-      for (const dir of await dataFolders()) {
-        let path = null;
-        try { path = await dir.resolve(handle); } catch (e) { path = null; }
-        if (!path) continue;
-        // The browser asks to read the folder (again each session, unless it was allowed "on every visit") only in
-        // answer to a click. Opening an image often has none (a drop; Open… whose file needs no load dialog): the
-        // request then fails without asking, which is not a refusal. That case is offered with a click (nucRegionsFound).
-        let p = 'denied';
-        try { p = await dir.queryPermission({ mode: 'read' }); } catch (e) { p = 'denied'; }
-        if (p === 'prompt') {
-          try { p = await dir.requestPermission({ mode: 'read' }); } catch (e) { p = 'prompt'; }
-          if (p === 'prompt') { if (!ask) ask = { needClick: true, dir, want }; continue; }
-        }
-        if (p !== 'granted') { refused = true; continue; }
-        try {
-          let d = dir;
-          for (const name of path.slice(0, -1)) d = await d.getDirectoryHandle(name);
-          const fh = await d.getFileHandle(want);
-          return { file: await fh.getFile(), handle: fh, want, folder: d.name };
-        } catch (e) { return { missing: true, want, folder: dir.name }; }
-      }
-      return ask || { noAccess: true, refused, want };
-    },
-    /** What nucFindRegionsFile found when the image opened: load it, ask for the click reading needs, or offer to allow the folder. */
-    async nucRegionsFound(f) {
-      if (!f || !this.dims) return;
-      const N = this.nucState(), v = this.vol;
-      N.folderHint = f.noAccess ? f : null;
-      if (f.needClick) {
-        // the folder was allowed before; the browser wants it confirmed this session, on a click
-        if (!(await this.ui.confirmDialog(`Open ${f.want}?`, `${f.want} may be beside the image, in the folder ${f.dir.name} you allowed. The browser asks once this session before SynaptoSnap may read it.`, 'Open', 'Not now'))) {
-          N.folderHint = { noAccess: true, refused: false, want: f.want };
-          this.ui.refreshNuclei();
-          return;
-        }
-        let p = 'denied';
-        try { p = await f.dir.requestPermission({ mode: 'read' }); } catch (e) { p = 'denied'; }
-        if (this.vol !== v) return;
-        if (p !== 'granted') { N.folderHint = { noAccess: true, refused: true, want: f.want }; this.ui.refreshNuclei(); return; }
-        const g = await this.nucFindRegionsFile(v.fileHandle, v.fileName).catch(() => null);
-        if (this.vol !== v) return;
-        if (!g || !g.file) { N.folderHint = g && g.noAccess ? g : null; this.status(`There is no ${f.want} beside the image yet (Save writes it there).`); this.ui.refreshNuclei(); return; }
-        f = g;
-      }
-      if (f.file) {
-        this.nucImportFile(f.file, f.handle).then(() => this.status(`Opened ${f.want} from beside the image. ` + (N.info || '')));
-        return;
-      }
-      // no allowed folder holds the image: say how, once a session (the Nuclei panel keeps the button)
-      if (f.noAccess && !f.refused && !this._nucFolderTold) {
-        this._nucFolderTold = true;
-        this.toast(`To open ${f.want} with the image, allow its folder once: Analyze › Nuclei › Allow folder…`);
-      }
-      this.ui.refreshNuclei();
-    },
-    /** "Allow folder…": pick the image's folder (or one above it, for every image in it); then look for its regions file. */
-    async nucAllowFolder() {
-      const h = this.vol && this.vol.fileHandle;
-      if (!h || !window.showDirectoryPicker) return this.toast('Open the image with Open… (or drop it on the window) so its folder can be found');
-      let dir;
-      try { dir = await window.showDirectoryPicker({ id: 'synaptosnap-data', mode: 'read', startIn: h }); } catch (e) { if (e.name !== 'AbortError') this.error(e.message); return; }
-      let path = null;
-      try { path = await dir.resolve(h); } catch (e) { path = null; }
-      if (!path) return this.toast(`${this.vol.fileName} is not in ${dir.name}: pick the folder it is in, or one above it`, 'warn');
-      await rememberFolder(dir);
-      const f = await this.nucFindRegionsFile(h, this.vol.fileName);
-      if (f && f.file) return this.nucRegionsFound(f);
-      this.nucState().folderHint = null;
-      this.status(`${dir.name} is allowed: the regions file beside each image in it opens with the image. There is no ${this.nucRegionsName()} beside this one yet (Export… saves it there).`);
-      this.ui.refreshNuclei();
     },
     /**
      * Save every nucleus's trace, each to its own .traces file named after the image and the nucleus, into a folder you
@@ -1502,7 +1384,7 @@
           'Click a region to frame it and work on its trace; tracing (automatic or by hand) works inside its region. N / Shift+N go to the next / previous one. Whole image shows every nucleus\'s trace at once.\n\n' +
           'With one selected, the clipping box sliders (Render tab) change its region, depth included.\n\n' +
           'Notes: each nucleus has its own (the box under the list, with one selected; the whole image\'s with none, as one nucleus the size of the volume; ✎ marks those with notes). Place notes in the image puts notes on the image itself: click the point a note is about, then where its text goes. M shows or hides them.\n\n' +
-          'Save (Ctrl+S) saves the regions and all notes as {image}.regions, beside the image, whenever they changed (Export… saves a copy anywhere); opening the image opens it too (once SynaptoSnap may read that folder). A trace you open is always its own nucleus: Find nuclei never leaves it out. The .traces files are left exactly as SNT reads them.'),
+          'Save (Ctrl+S) saves the regions and all notes as {image}.regions whenever they changed (Export… saves a copy anywhere). To open them again, drop the image in together with its .regions file (and its .traces files), or pick them all in Open…. A trace you open is always its own nucleus: Find nuclei never leaves it out. The .traces files are left exactly as SNT reads them.'),
         this.nucHost);
     },
     refreshNuclei() {
@@ -1525,7 +1407,7 @@
         h('button', { class: 'primary', title: 'Propose a region around each whole, clean nucleus. Conservative: nuclei cut by the image edge, smeared or damaged ones, fragments and nuclei that cannot be told apart are left out (shown dashed red in Edit regions). Regions you drew, changed or traced are kept.', onclick: () => app.nucFind() }, 'Find nuclei'),
         h('button', { class: editing ? 'on' : null, title: 'Show the whole image with every region: drag to draw a new region, drag a region or its edges to move or resize it, click one to select it, Delete removes it, Ctrl+Z undoes. Esc or this button again goes back to the selected nucleus.', onclick: () => app.nucEditToggle() }, editing ? '✓ Done editing (Esc)' : '✎ Edit regions'),
         h('button', { title: 'Load regions saved with Export (.regions, or .json from earlier versions). They replace these; each trace goes with the new region that holds it, and a traced region that matches none is kept', onclick: () => app.nucImport() }, 'Import…'),
-        h('button', { disabled: !(N.list.length || (N.pins && N.pins.length) || (N.imageNote || '').trim()) || null, title: 'Save the regions (boxes, names, notes, notes placed in the image, channel roles) as ' + app.nucRegionsName() + ', offered beside the image: opening the image then opens it too', onclick: () => app.nucExport() }, 'Export…'));
+        h('button', { disabled: !(N.list.length || (N.pins && N.pins.length) || (N.imageNote || '').trim()) || null, title: 'Save the regions (boxes, names, notes, notes placed in the image, channel roles) as ' + app.nucRegionsName() + '; drop it in with the image (and its .traces files) to open them together', onclick: () => app.nucExport() }, 'Export…'));
       // the regions
       const tbody = h('tbody'), act = app.nucActive();
       const whole = h('tr', { class: !act ? 'sel' : null, title: 'The whole image, with every nucleus\'s trace shown (in all views); its own trace, if any, is the one edited', onclick: () => app.nucSelect(null) },
@@ -1560,13 +1442,6 @@
         h('button', { title: 'Open several .traces files at once: each goes to the nucleus whose region holds most of it (a region is made around it where there is none; a nucleus that already has another trace asks first)', onclick: () => SNTTraces.pickTraces(app, { multi: true }) }, 'Open trace files…'));
       host.append(h('label', { class: 'sub' }, 'Channels'), ...roleRows, ...(guessBtn ? [h('div', { class: 'btns' }, guessBtn)] : []), btns);
       if (N.info) host.append(h('p', { class: 'muted small' }, N.info));
-      // the regions file beside the image could not be looked for: the browser needs its folder allowed once
-      if (N.folderHint) {
-        host.append(h('p', { class: 'muted small' }, N.folderHint.refused
-          ? `Reading the image's folder was not allowed, so ${N.folderHint.want} beside it was not looked for.`
-          : `${N.folderHint.want} beside the image opens with it once SynaptoSnap may read the image's folder. Pick that folder, or one above it to cover every image in it (asked once; the browser may confirm each session).`),
-        h('div', { class: 'btns' }, h('button', { title: 'Allow SynaptoSnap to read the folder the image is in (or one above it), to open the regions file beside each image', onclick: () => app.nucAllowFolder() }, 'Allow folder…')));
-      }
       host.append(table);
       // Notes: the selected nucleus's, or the whole image's (with none selected: one nucleus the size of the volume).
       // Saved in the regions file (Export…), so the .traces files stay as SNT reads them.
