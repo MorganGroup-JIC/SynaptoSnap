@@ -1184,7 +1184,7 @@
       N.pins = filePins.map((p) => Object.assign(p, { id: N.nextPin = (N.nextPin || 0) + 1 })).concat(ownPins);
       N.pinUndo = [];
       if (ownPins.length) { N.notesUnsaved = true; notes.push(`kept ${ownPins.length} note${ownPins.length === 1 ? '' : 's'} placed here that the file does not have`); }
-      if (filePins.length) notes.push(`${filePins.length} note${filePins.length === 1 ? '' : 's'} in the image`);
+      if (filePins.length) notes.push(`${filePins.length} note${filePins.length === 1 ? '' : 's'} in the image` + (this.pinsShown ? '' : ' (hidden: M shows them)'));
       if (kept.length) notes.push(`kept ${kept.join(', ')}: ${kept.length === 1 ? 'its trace lies' : 'their traces lie'} in none of the new regions`);
       if (grown.length) notes.push(`${grown.join(', ')} grew to hold ${grown.length === 1 ? 'its' : 'their'} trace`);
       // channel roles from the file, for channels with no role set here
@@ -1554,7 +1554,7 @@
         const placing = app.tool === 'notes', pins = act ? app.pinsOf(act) : N.pins || [];
         host.append(h('div', { class: 'btns' },
           h('button', { class: placing ? 'on' : null, title: 'Place notes in the image: in a slice view, click the point a note is about, then where its text goes, and type (Enter keeps it). Drag a note\'s box or point to move it, double-click its box to edit it, Delete removes the selected one, Ctrl+Z undoes. Esc or this button again: done.', onclick: () => app.pinToolToggle() }, placing ? '✓ Done placing notes (Esc)' : '＋ Place notes in the image'),
-          check('Show notes (M)', app.pinsShown !== false, (v) => app.pinToggleShown(v), 'Show or hide the notes placed in the image, in every view')));
+          check('Show notes (M)', app.pinsShown === true, (v) => app.pinToggleShown(v), 'Show or hide the notes placed in the image, in every view')));
         if (pins.length) {
           const list = h('div', { class: 'pin-list' });
           for (const p of pins) {

@@ -666,10 +666,10 @@ class App {
           const t = this.trace;
           // first Esc drops a half-made route/link/stroke (or the selection in Select mode); the next leaves Edit mode.
           // It never cancels an automatic trace running in the background while you edit.
-          if (t.anchor != null || t.linkFrom || t.tip || this.traceStroke || (t.sel && t.clickMode === 'select')) { t.anchor = null; t.linkFrom = null; t.tip = null; t.sel = null; this.traceStroke = null; this.traceHoverAt = null; this.ui.refreshTrace(); this.requestRender(); return; }
+          if (t.anchor != null || t.linkFrom || t.tip || this.traceStroke || (t.sel && t.clickMode === 'select') || t.hl) { t.anchor = null; t.linkFrom = null; t.tip = null; t.sel = null; t.hl = null; this.traceStroke = null; this.traceHoverAt = null; this.ui.refreshTrace(); this.requestRender(); return; }
           this.ui.closeModal(); this.ui.toggleTraceEdit(); return;
         }
-        if (this.trace && this.trace.sel && !this.worker.busy) { this.traceUnselect(); return; } // a segment picked from the trace table to look at
+        if (this.trace && (this.trace.sel || this.trace.hl) && !this.worker.busy) { this.traceUnselect(); return; } // a segment, chromosome or axis picked from the trace tables to look at
         if (this.selectedLabel && !this.worker.busy) { // Esc clears a highlighted label first
           this.selectedLabel = 0; if (this.ui.labelSelected) this.ui.labelSelected(0); if (this.trace) this.ui.refreshTrace(); this.requestRender(); return;
         }
@@ -684,6 +684,11 @@ class App {
       }
       // N / Shift+N: the next / previous nucleus
       if ((k === 'n' || k === 'N') && !e.ctrlKey && !e.metaKey && !e.altKey && this.nucNext && this._nuc && this._nuc.list.length) { this.nucNext(e.shiftKey ? -1 : 1); return; }
+      // a chromosome or axis highlighted from its row: Delete (or Backspace, unless a trace is being drawn) deletes it;
+      // the click mode stays as it is
+      if (this.trace && this.trace.hl && !e.shiftKey && !e.ctrlKey && !e.metaKey && (k === 'Delete' || (k === 'Backspace' && !(this.tool === 'trace' && this.trace.tip)))) {
+        e.preventDefault(); this.traceDeleteHl(); return;
+      }
       if (this.tool === 'trace' && this.trace) {
         const m = /^Digit(\d)$/.exec(e.code) || /^Numpad(\d)$/.exec(e.code);
         if (m) { e.preventDefault(); this.traceDigit(+m[1], e.shiftKey); return; }

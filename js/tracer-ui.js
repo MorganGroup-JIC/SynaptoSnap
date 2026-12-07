@@ -214,6 +214,8 @@
    * continues as axis a (b as b); an axis that ends on another trace's end continues as the rail it was joined to
    * (or as the axis it meets). Returns [{ name, k, syn, un, total, partners: [names], traces: [k…], self }].
    */
+  /** Is segment i part of what t.hl highlights: a chromosome ({ k }) or an axis ({ axis: name, edges, unEdges }). */
+  const hlHas = (t, i) => { const h = t.hl; return !!h && (h.edges ? h.edges.has(t.edges[i]) : t.edgeChrom[i] === h.k || t.edgeChrom2[i] === h.k); };
   function homologs(t) {
     const E = t.edges, parent = new Map(), items = [];
     const key = (n, k, x) => n + '|' + k + '|' + x;
@@ -254,9 +256,11 @@
     const comp = new Map();
     for (const it of items) {
       const c = find(it.s);
-      if (!comp.has(c)) comp.set(c, { syn: 0, un: 0, ks: new Set(), first: null, partners: new Set(), self: false });
+      if (!comp.has(c)) comp.set(c, { syn: 0, un: 0, ks: new Set(), first: null, partners: new Set(), self: false, edges: new Set(), unEdges: new Set() });
       const h = comp.get(c);
       if (it.syn) h.syn += it.len; else h.un += it.len;
+      // its segments (to highlight the axis), and those it has alone (unpaired: what deleting the axis removes)
+      if (it.i != null) { h.edges.add(E[it.i]); if (!it.syn) h.unEdges.add(E[it.i]); }
       h.ks.add(it.k);
       const nm = it.k + it.r;
       if (!h.first || it.k < h.first.k || (it.k === h.first.k && it.r < h.first.r)) h.first = { k: it.k, r: it.r, nm };
@@ -270,7 +274,7 @@
         comp.get(A).partners.add(B); comp.get(B).partners.add(A);
       }
     });
-    const list = [...comp.entries()].map(([c, h]) => ({ c, name: h.first.nm, k: h.first.k, r: h.first.r, syn: h.syn, un: h.un, total: h.syn + h.un, traces: [...h.ks].sort((p, q) => p - q), partnerIds: [...h.partners], self: h.self }));
+    const list = [...comp.entries()].map(([c, h]) => ({ c, name: h.first.nm, k: h.first.k, r: h.first.r, syn: h.syn, un: h.un, total: h.syn + h.un, traces: [...h.ks].sort((p, q) => p - q), partnerIds: [...h.partners], self: h.self, edges: h.edges, unEdges: h.unEdges }));
     // a trace in pieces has one axis per piece and rail: 3a, 3a (2)… (longest first)
     const same = new Map();
     for (const x of list) { if (!same.has(x.name)) same.set(x.name, []); same.get(x.name).push(x); }
@@ -2441,11 +2445,54 @@
       this.ui.refreshTrace();
       this.requestRender();
     },
+    /**
+     * Highlight a chromosome (k) or an axis (axis: its name in the Axes table) from its row, in white in every view;
+     * clicking the same row again lets go. Delete then deletes it (traceDeleteHl). The click mode stays as it is.
+     */
+    traceHighlight(k, axis = null) {
+      const t = this.trace;
+      if (!t) return;
+      const same = t.hl && (axis ? t.hl.axis === axis : !t.hl.axis && t.hl.k === k);
+      if (same) t.hl = null;
+      else if (axis) { const x = homologs(t).find((y) => y.name === axis); t.hl = x ? { axis, k: x.k, edges: x.edges, unEdges: x.unEdges } : null; }
+      else t.hl = { k };
+      if (t.hl) { t.sel = null; t.active = t.hl.k; this.selectedLabel = t.hl.k; this.ui.segChrom = t.hl.k; }
+      this.ui.refreshTrace(); this.requestRender();
+    },
+    /**
+     * Delete the highlighted chromosome or axis: a chromosome's segments (one it shares with another chromosome
+     * only loses this one's number); an axis's unpaired segments (its synapsed part belongs to both homologues). The
+     * click mode stays as it is (Trace stays Trace). Returns true when something was highlighted.
+     */
+    traceDeleteHl() {
+      const t = this.trace, hl = t && t.hl;
+      if (!hl) return false;
+      const drop = new Set(), unshare = [];
+      t.edges.forEach((e, i) => {
+        if (hl.axis) { if (hl.unEdges.has(e)) drop.add(i); return; }
+        if (t.edgeChrom[i] !== hl.k && t.edgeChrom2[i] !== hl.k) return;
+        const other = t.edgeChrom[i] === hl.k ? t.edgeChrom2[i] : t.edgeChrom[i];
+        if (other > 0 && other !== hl.k) unshare.push(i); else drop.add(i);
+      });
+      const name = hl.axis ? 'axis ' + hl.axis : 'chromosome ' + hl.k;
+      t.hl = null;
+      if (!drop.size && !unshare.length) { this.toast(hl.axis ? `Axis ${hl.axis} has no unpaired stretch to delete (its synapsed part belongs to both axes)` : `Chromosome ${hl.k} has no segments`); this.ui.refreshTrace(); this.requestRender(); return true; }
+      this.traceSnapshot();
+      for (const i of unshare) { if (t.edgeChrom[i] === hl.k) t.edgeChrom[i] = t.edgeChrom2[i]; t.edgeChrom2[i] = 0; }
+      let len = 0;
+      for (const i of drop) len += t.edges[i].length;
+      deleteItems(t, drop, new Set());
+      t.sel = null; t.tip = null; t.anchor = null; t.linkFrom = null;
+      this.toast(`Deleted ${name}: ${drop.size} segment${drop.size === 1 ? '' : 's'} (${fmtNum(len)} µm)` + (unshare.length ? `; ${unshare.length} shared with another chromosome kept for it` : '') + ' — Ctrl+Z restores');
+      this.traceChanged();
+      this.requestRender();
+      return true;
+    },
     /** Drop the highlighted segment (and the chromosome highlight it lit). */
     traceUnselect() {
       const t = this.trace;
       if (!t) return;
-      t.sel = null;
+      t.sel = null; t.hl = null;
       if (this.selectedLabel) { this.selectedLabel = 0; if (this.ui.labelSelected) this.ui.labelSelected(0); }
       this.ui.refreshTrace();
       this.requestRender();
@@ -2813,7 +2860,8 @@
         const k = t.edgeChrom[i], k2 = t.edgeChrom2[i];
         const s1 = isShown(t, k), s2 = k2 > 0 && isShown(t, k2);
         if (!s1 && !s2) return; // hidden
-        const isSel = (sel && sel.type === 'edge' && sel.id === i) || (tipSet && tipSet.has(i));
+        // highlighted: a segment picked to look at (or the trace being extended), or a chromosome or axis whose row was clicked (t.hl)
+        const isSel = (sel && sel.type === 'edge' && sel.id === i) || (tipSet && tipSet.has(i)) || (own && hlHas(t, i));
         // a chromosome's synapsed stretches are drawn as ladders (its two axes as rails), unpaired axes as single thin lines
         const x = axOf(e), out = isSel ? top : k || k2 ? high : low, w = k || !s1 ? (x ? W_AXIS : W_CHROM) : W_MUTED;
         if (isSel || (editing && (i === t.anchor || (t.linkFrom && t.linkFrom.id === i)))) out.push({ pts: e.pts, color: t.active === DEL && !isSel ? '#ec585b' : '#ffffff', width: x ? W_CHROM : w, geo: true, halo: true });
@@ -3159,27 +3207,30 @@
       const app = this.app;
       this.anaForms.trace = new OpForm(this, ANALYSIS_DEFS.trace, { noDesc: true, applyLabel: 'Trace chromosomes', onApply: (inp, p) => app.runTrace(inp, p) });
       this.traceRes = h('div', { class: 'result' });
+      // Tracing by hand comes first; the automatic pipeline (experimental) is folded away at the bottom, like More tools
+      const auto = h('details', { class: 'moretools trace-auto' },
+        explain(h('summary', null, 'Automatic tracing (experimental)'), 'Separates N tangled tracks such as synaptonemal complexes (ZYP1, SYCP1) at pachytene. Give it the raw image: it builds a ridge mask, skeletonises it and joins the pieces through crossings and gaps.\n\n' +
+          'Sparse nuclei are separated automatically; for dense ones it finds the confident track pieces and you assemble them with Trace or Paint. Experimental: check everything it gives. Traces drawn by hand are kept, and its pieces are added unassigned.'),
+        this.anaForms.trace.el);
       return h('details', { class: 'section', open: true },
-        explain(h('summary', null, 'Chromosome tracing (SC / filaments)'), 'Separates N tangled tracks such as synaptonemal complexes (ZYP1, SYCP1) at pachytene. Give it the raw image: it builds a ridge mask, skeletonises it and joins the pieces through crossings and gaps.\n\n' +
-          'Sparse nuclei are separated automatically; for dense ones it finds the confident track pieces and you assemble them with Paint or Route.'),
-        this.anaForms.trace.el,
+        explain(h('summary', null, 'Chromosome tracing (SC / filaments)'), 'Trace chromosomes by hand: ✎ Trace by hand, pick a chromosome number, and click points along it; the stretch between clicks follows the image. Click near a trace\'s end to extend it, or two ends to join them.\n\n' +
+          'Open .traces loads paths traced in Fiji SNT (or saved from here). Click a row of the tables to highlight that chromosome or axis; Delete then deletes it.\n\n' +
+          'Automatic tracing, at the bottom of this section, is experimental.'),
         h('div', { class: 'btns' }, this.traceHandBtn = h('button', {
-          title: 'Go straight into Edit mode without waiting for the automatic trace: draw chromosomes with Guide on the chosen input image. You can run the automatic trace at the same time or later; your hand-drawn segments are kept and its pieces are added unassigned.',
+          class: 'primary',
+          title: 'Start tracing by hand on the SC channel: pick a chromosome number and click points along it; the stretch between clicks follows the image.',
           onclick: () => app.traceStartManual(),
-        }, '✎ Edit by hand now'), h('button', {
+        }, '✎ Trace by hand'), h('button', {
           title: 'Load paths traced in Fiji SNT (or saved from here) on this image — e.g. a ground truth. Paths named "Chr 1", "Chr 2"… become those chromosomes. In Chrome and Edge, Save then writes your changes back to this file.',
           onclick: () => SNTTraces.pickTraces(app),
-        }, 'Import .traces (SNT)…')),
-        this.traceRes);
+        }, 'Open .traces (SNT)…')),
+        this.traceRes, auto);
     },
     refreshTrace() {
       const app = this.app, t = app.trace, host = this.traceRes;
       if (!host) return;
       host.innerHTML = '';
       if (this.traceHandBtn) this.traceHandBtn.style.display = t ? 'none' : '';
-      // a nucleus selected (Analyze › Nuclei): this is its own trace, saved to its own file
-      const reg = app.nucActive && app.nucActive();
-      if (reg) host.append(h('div', { class: 'infobox nuc-note' }, h('b', null, reg.name + ': '), t ? 'this trace belongs to this nucleus; Save writes its own .traces file. The other nuclei keep theirs.' : 'no trace yet. Trace chromosomes (above) works inside its region; ✎ Edit by hand now starts one by hand.'));
       if (!t) return;
       const S = t.summary || app.traceSummary();
       const rows = S.rows.filter((r) => r.nSeg || r.id <= t.n);
@@ -3196,13 +3247,8 @@
             ? stat('Drawn by hand', t.edges.length + ' segment' + (t.edges.length === 1 ? '' : 's'), 'on ' + (t.source || 'the image'))
             : stat('Track width', fmtNum(t.params.width) + ' µm', 'gaps ≤ ' + fmtNum(t.params.maxGap) + ' µm bridged' + (t.bridges.some((b) => b.linked) ? ', ' + t.bridges.filter((b) => b.linked).length + ' longer along faint ridges' : '') + (t.bridges.some((b) => b.bright) ? ', ' + t.bridges.filter((b) => b.bright).length + ' where the image stays bright' : '') +
             (t.bridges.some((b) => b.user && b.on !== false) ? ', ' + t.bridges.filter((b) => b.user && b.on !== false).length + ' linked by hand' : ''))));
-      if (t.mode === 'imported') {
-        host.append(h('div', { class: 'infobox' }, t.named
-          ? `Imported from ${t.source}. Paths were numbered by their names (e.g. "Chr 2" → chromosome 2); paths without a chromosome name are unassigned (muted). Edit as usual with Paint, Route or Select.`
-          : `Imported from ${t.source}. No path is named after a chromosome, so each SNT path tree became its own chromosome. Merge them with Paint (pick a number, click a path), or name the paths "Chr 1", "Chr 2"… in SNT before importing.`));
-      } else if (t.mode === 'manual') {
-        host.append(h('div', { class: 'infobox' }, `Tracing by hand, no automatic trace yet. Pick a chromosome number and click points along it with Trace; the stretch between clicks follows the image. Click a trace first to extend it, or click two traces to join them. You can start the automatic trace above at any time (also while you draw): when it finishes, your drawn segments are kept and its pieces are added unassigned for you to paint.`));
-      } else if (t.mode !== 'exact') {
+      // (how imported paths are numbered, and how tracing by hand works: README, not the panel)
+      if (t.mode !== 'imported' && t.mode !== 'manual' && t.mode !== 'exact') {
         host.append(h('div', { class: 'infobox' }, `Dense nucleus: too many contacts to separate all ${t.n} chromosomes automatically with confidence, so nothing was forced. The ${t.n} longest confident tracks are numbered as a start; the other pieces are shown in muted colours. Join pieces with Trace (click one piece, then the next: they are joined along the image and take the first one's number), trace missing stretches by clicking points, cut wrong joins with Erase, or number whole pieces with Paint.`));
       }
       const warn = [...(t.warnings || []), ...issues.filter((r) => r.nSeg || t.mode === 'exact').map((r) => `Chromosome ${r.id}: ${r.status === 'empty' ? 'no segments' : r.status}${r.nEnds !== 2 && r.status !== 'empty' ? ' (' + r.nEnds + ' ends)' : ''}`)];
@@ -3247,7 +3293,8 @@
       // traces split into unpaired axes: their unsynapsed lengths too (Length is then the synapsed part)
       const anySplit = rows.some((r) => r.split);
       rows.forEach((r) => {
-        const tr = h('tr', { 'data-label': r.id, class: (r.id === app.selectedLabel ? 'sel' : '') + (isShown(t, r.id) ? '' : ' hid') || null },
+        const hlOn = !!(t.hl && !t.hl.axis && t.hl.k === r.id);
+        const tr = h('tr', { 'data-label': r.id, class: (hlOn ? 'sel' : '') + (isShown(t, r.id) ? '' : ' hid') || null, title: hlOn ? 'Highlighted: Delete deletes chromosome ' + r.id + '; click again (or Esc) to let go' : 'Click to highlight chromosome ' + r.id + ' (Delete then deletes it)' },
           eye(r.id, 'chromosome ' + r.id),
           h('td', null, h('span', { class: 'swatch', style: { background: chromColor(r.id), width: '14px' } })),
           h('td', null, String(r.id)), h('td', null, fmtNum(r.length)),
@@ -3255,7 +3302,7 @@
           h('td', null, (r.rel * 100).toFixed(1)),
           segCell(r.id), h('td', null, r.nGap ? r.nGap + ' (' + fmtNum(r.gapLen) + ')' : '0'),
           h('td', null, String(r.nEnds)), h('td', { class: r.status === 'ok' ? 'ok' : 'bad' }, r.status));
-        tr.addEventListener('click', () => { app.selectedLabel = r.id; t.active = r.id; t.anchor = null; this.segChrom = r.id; this.refreshTrace(); app.requestRender(); });
+        tr.addEventListener('click', () => { t.anchor = null; app.traceHighlight(r.id); });
         tbody.append(tr);
       });
       const nUn = t.edges.reduce((s, e, i) => s + (!t.edgeChrom[i] && !t.edgeChrom2[i] ? 1 : 0), 0);
@@ -3275,10 +3322,13 @@
       if (anySplit) {
         const hs = homologs(t), hb = h('tbody');
         for (const x of hs) {
-          hb.append(h('tr', { title: x.self ? 'This axis is paired with itself somewhere: check the rails at its joins' : null },
+          const on = !!(t.hl && t.hl.axis === x.name);
+          const tr = h('tr', { class: on ? 'sel' : null, title: (x.self ? 'This axis is paired with itself somewhere: check the rails at its joins. ' : '') + (on ? 'Highlighted: Delete deletes its unpaired stretches; click again (or Esc) to let go' : 'Click to highlight axis ' + x.name + ' (Delete then deletes its unpaired stretches)') },
             h('td', null, h('span', { class: 'swatch', style: { background: railColor(x.k, x.r), width: '14px' } })),
             h('td', { style: { textAlign: 'left' } }, x.name), h('td', null, fmtNum(x.syn)), h('td', null, fmtNum(x.un)), h('td', null, fmtNum(x.total)),
-            h('td', { style: { textAlign: 'left' }, class: x.self ? 'bad' : null }, (x.partners.join(', ') || '–') + (x.self ? ' (itself!)' : ''))));
+            h('td', { style: { textAlign: 'left' }, class: x.self ? 'bad' : null }, (x.partners.join(', ') || '–') + (x.self ? ' (itself!)' : '')));
+          tr.addEventListener('click', () => app.traceHighlight(x.k, x.name));
+          hb.append(tr);
         }
         host.append(h('label', { class: 'sub', title: 'Each axis (homologous chromosome) followed along its trace: rail a of a synapsed stretch goes on as axis a where the trace splits, and an axis that ends on another trace goes on as the rail it joined. Named after the first trace it is in (3a = chromosome 3, axis a).' }, 'Axes (homologues), followed through splits'),
           h('div', { class: 'tablewrap' }, h('table', { class: 'data' },
@@ -3330,7 +3380,7 @@
         const N = app.dims ? app.dims[0] * app.dims[1] * app.dims[2] : 0, cur = app.traceImage();
         const chans = app.layers.filter((L) => L.kind === 'intensity' && L.data && L.data.length === N);
         if (chans.length > 1 || !cur) {
-          const sel = h('select', { title: 'The channel the path between clicks follows: pick the SC channel (ZYP1). It defaults to the channel traced automatically, or for "Edit by hand now" to the tracing form\'s input.',
+          const sel = h('select', { title: 'The channel the path between clicks follows: pick the SC channel (ZYP1). It defaults to the ZYP1 channel (the channel traced automatically, if that was run).',
             onchange: (ev) => { t.traceOn = chans[+ev.target.value] || null; app._pathCache = null; this.refreshTrace(); } },
           chans.map((L, i) => h('option', { value: i, selected: L === cur || null }, L.name)));
           traceOn = h('div', { class: 'row2' }, h('label', null, 'Trace on'), sel);

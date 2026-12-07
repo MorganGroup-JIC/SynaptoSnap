@@ -99,7 +99,7 @@
     const app = view.app, N = app._nuc;
     view._pinHits = [];
     if (!N || !app.dims) return;
-    if (app.pinsShown !== false && N.pins && N.pins.length) {
+    if (app.pinsShown === true && N.pins && N.pins.length) {
       const items = [];
       for (const pin of N.pins) {
         const alpha = pinAlpha(app, view, pin);
@@ -126,7 +126,7 @@
     VolumeRenderer.prototype.drawOverlay = function (o) {
       orig.call(this, o);
       const app = window.app, N = app && app._nuc;
-      if (!N || !N.pins || !N.pins.length || app.pinsShown === false || !this.dims) return;
+      if (!N || !N.pins || !N.pins.length || app.pinsShown !== true || !this.dims) return;
       const M = this.lastMatrices || this.matrices(), [W3, H3, D3] = this.dims, [sx, sy, sz] = this.spacing, box = o.box || [0, 0, 0, 1, 1, 1];
       const pl = o.plane && o.plane.on ? o.plane : null;
       const toTex = (p) => [(p[0] / sx + 0.5) / W3, (p[1] / sy + 0.5) / H3, (p[2] / sz + 0.5) / D3];
@@ -180,7 +180,7 @@
       this.pinChanged();
     },
     /** Show or hide every note (key M). */
-    pinToggleShown(on = this.pinsShown === false) {
+    pinToggleShown(on = this.pinsShown !== true) {
       this.pinsShown = on;
       this.ui.refreshNuclei(); this.requestRender();
       const n = this._nuc && this._nuc.pins ? this._nuc.pins.length : 0;
@@ -195,7 +195,7 @@
         if (this.tool === 'regions') this.nucEditToggle(false);
         this.nucState();
         this.tool = 'notes';
-        if (this.pinsShown === false) this.pinsShown = true;
+        this.pinsShown = true; // (hidden by default: placing notes shows them)
         this.toast(this.view === '3d' ? 'Notes are placed in a slice view (Slice or Ortho): click the point a note is about, then where its text goes' : 'Click the point the note is about, then where its text goes');
       } else {
         this.pinCloseEditor(true);

@@ -532,7 +532,7 @@ class UI {
     this.showTab('render');
   }
   showTab(name) {
-    if (window.AppLayout) window.AppLayout.show('right'); // a hidden tools panel opens (Ctrl+S, Edit by hand now…)
+    if (window.AppLayout) window.AppLayout.show('right'); // a hidden tools panel opens (Ctrl+S, Trace by hand…)
     $$('#right .tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
     $$('#right .tabpage').forEach((p) => { p.hidden = p.id !== 'tab-' + name; });
     if (name === 'export') this.refreshExport();

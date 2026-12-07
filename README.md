@@ -106,7 +106,7 @@ A field with many nuclei gets **one region per nucleus**, each with its own trac
   - Each goes to the nucleus whose region holds most of its chromosomes; a region is made around a file's paths where there is none. A region grows a little where its trace sticks out of it, so none of the trace is cut off.
   - Two files of one batch never go to the same nucleus: the second gets a region of its own.
   - A file landing in a nucleus that already has another trace (or this file's trace with unsaved changes) asks first: **Replace** it, or give the file **its own region**.
-  - Opening a trace any other way (`Ctrl+O`, dropping it on the window, **Import** in the tracing panel) does the same once there are regions, whichever nucleus is selected. Dropping several `.traces` files at once opens them all this way.
+  - Opening a trace any other way (`Ctrl+O`, dropping it on the window, **Open .traces (SNT)…** in the tracing panel) does the same once there are regions, whichever nucleus is selected. Dropping several `.traces` files at once opens them all this way.
 - **The order does not matter:**
   - **Opened before Find nuclei:** a trace is taken as a nucleus you have given, and is never left out. Once Find nuclei, Import… or a region you draw brings regions, it joins the region holding at least half of it (which grows to hold all of it), or else gets a region of its own around it. That holds even where Find nuclei found nothing there or left that nucleus out. Proposed regions it mostly covers are dropped, since the trace says that is one nucleus.
   - **Two traces before Find nuclei:** with no regions yet, a second trace file that lies apart from the trace shown (another nucleus) does not replace it. Each gets a region of its own. A file in the same place still replaces the trace shown, as before.
@@ -117,31 +117,24 @@ A field with many nuclei gets **one region per nucleus**, each with its own trac
 - **Notes in the image:** **＋ Place notes in the image**, then in a slice view click the point a note is about (as you would place a trace point; on a max projection it lands at the brightest depth), then where its text should go, and type (`Enter` keeps it, `Shift+Enter` for a new line). A line joins the point to the text box, in every view, 3D included.
   - With the tool on, drag a note's box or its point to move it, double-click the box to edit the text, `Delete` removes the selected note, and `Ctrl+Z` undoes. `Esc` or the button again finishes.
   - A note belongs to the nucleus whose region holds its point, or to the whole image. Each nucleus's notes are listed under its notes box; click one to go to it.
-  - `M` (or **Show notes**) shows or hides them all, as `T` does the traces.
+  - Notes are hidden at first. `M` (or **Show notes**) shows or hides them all, as `T` does the traces; placing notes shows them.
   - Importing replaces the regions. Each trace goes with the new region that holds it (else one of the same name), and a region whose trace matches none of the new ones is kept.
   - Regions from an image of a different size are placed by their position in µm.
 - Closing the window asks first if any nucleus's trace has unsaved changes.
 
 ## Tracing chromosomes
 
-### The automatic trace
+Tracing is done by hand first; the automatic trace is experimental and folded away at the bottom of the section (below).
 
-1. In the Analyze tab, under **Chromosome tracing**, choose the input: the **raw SC (ZYP1) channel**. It defaults to the most line-like channel, which is ZYP1 on the test files, but check it.
-2. Set **N**, the number of bivalents, and click **Trace chromosomes**.
+### Tracing and editing by hand
 
-Each chromosome gets a colour and a number, and a table lists its length, share of the total, number of segments and gaps, ends, and a status (`ok`, `branched`, `loop`, `2 pieces`). In sparse nuclei the chromosomes are usually separated automatically. In dense nuclei the N longest confident pieces are numbered and you assemble the rest (below).
+In the Analyze tab, under **Chromosome tracing**, click **✎ Trace by hand** (or **✎ Edit traces** once there is a trace). Pick a chromosome number and click points along it with Trace; the stretch between clicks follows the image. Click near a trace's end first to extend it, or click two traces' ends to join them. If you run the automatic trace later (also while you draw), your drawn traces keep their numbers and its pieces come in unassigned, for you to paint.
 
-**If the result looks wrong:**
+Each chromosome gets a colour and a number, and a table lists its length, share of the total, number of segments and gaps, ends, and a status (`ok`, `branched`, `loop`, `2 pieces`).
 
-- Neighbouring tracks merge: raise *Ridge threshold* or lower *Ridge scale*.
-- Tracks break into many pieces: lower *Ridge threshold* slightly, or raise *Ridge scale* a little.
-- One track is traced twice, one copy above the other: set a smaller *Axial blur σ for sharpening*, or untick *Sharpen along Z first*.
-- Dash-dotted links are the less certain joins across gaps. Check them first: select one and press `B` to turn it off, or untick *Link longer gaps along faint ridges* / *Link gaps where the image stays bright*.
-- The results warn that the mask is thick or fills its bounding box: the threshold selected the nucleus rather than the tracks.
+**Highlight and delete.** Click a row of the chromosome table to highlight that chromosome in white in every view; click a row of the **Axes** table to highlight that axis. `Delete` then deletes it: a chromosome's segments (a segment shared with another chromosome keeps that one), or an axis's unpaired stretches (its synapsed part belongs to both homologues). The click action stays as it is, so you go on tracing. Click the row again, or press `Esc`, to let go. `Ctrl+Z` brings it back.
 
-### Editing traces
-
-Click **✎ Edit traces**. To start by hand without waiting for the automatic trace, click **✎ Edit by hand now**. You can still run the automatic trace while you work; your hand-drawn traces keep their numbers, and the automatic pieces come in unassigned.
+**In a nucleus** (Analyze › Nuclei): the trace shown belongs to the selected nucleus, and Save writes its own `.traces` file; the other nuclei keep theirs.
 
 Pick the chromosome you are working on with the number buttons or keys `1`–`9`. Then choose a click action:
 
@@ -222,6 +215,23 @@ Pick the chromosome you are working on with the number buttons or keys `1`–`9`
 - The **Segs** number in each table row opens a list of that chromosome's segments in order. Pick one to go to it; `[` and `]` step to the previous and next segment.
 - **Clear chromosome** and **Unassign all** start a chromosome over; **Renumber by length** orders chromosomes from longest to shortest.
 
+### The automatic trace (experimental)
+
+Open **Automatic tracing (experimental)** at the bottom of the Chromosome tracing section. Check everything it gives.
+
+1. Choose the input: the **raw SC (ZYP1) channel**. It defaults to the most line-like channel, which is ZYP1 on the test files, but check it.
+2. Set **N**, the number of bivalents, and click **Trace chromosomes**.
+
+In sparse nuclei the chromosomes are usually separated automatically. In dense nuclei the N longest confident pieces are numbered and you assemble the rest by hand (above).
+
+**If the result looks wrong:**
+
+- Neighbouring tracks merge: raise *Ridge threshold* or lower *Ridge scale*.
+- Tracks break into many pieces: lower *Ridge threshold* slightly, or raise *Ridge scale* a little.
+- One track is traced twice, one copy above the other: set a smaller *Axial blur σ for sharpening*, or untick *Sharpen along Z first*.
+- Dash-dotted links are the less certain joins across gaps. Check them first: select one and press `B` to turn it off, or untick *Link longer gaps along faint ridges* / *Link gaps where the image stays bright*.
+- The results warn that the mask is thick or fills its bounding box: the threshold selected the nucleus rather than the tracks.
+
 ### Saving traces
 
 Traces are saved as SNT `.traces` files, which open in Fiji: start SNT on the same `.czi` and use *File › Load Tracings*. Each chromosome's synapsed part is one path, named `Chromosome N`, as before.
@@ -232,15 +242,15 @@ Traces are saved as SNT `.traces` files, which open in Fiji: start SNT on the sa
 - SNT allows only one parent per path, so an axis's far end is stored by position only: exactly on the end of the path it continues into. A partner switch is also written into the name, e.g. `Chromosome 3 axis a -> Chromosome 5 rail b`. Opening the file here joins them up again.
 
 - **Save as…** creates a new file. In Chrome and Edge you choose its name and folder; afterwards **Save** keeps writing to that file. Tick *Save as… includes unassigned pieces* to save the pieces without a chromosome too.
-- **Save** writes your changes back into the file the trace came from. This works for a `.traces` file you opened in Chrome or Edge, with **Open**, **Import .traces (SNT)…**, or by dropping it on the window. Save always includes the unassigned pieces, so nothing still in the trace is dropped from the file.
+- **Save** writes your changes back into the file the trace came from. This works for a `.traces` file you opened in Chrome or Edge, with **Open**, **Open .traces (SNT)…**, or by dropping it on the window. Save always includes the unassigned pieces, so nothing still in the trace is dropped from the file.
   - The first time, it asks before replacing the original file: SynaptoSnap writes the file in its own way, so anything else SNT kept in it (its own path names, tags, fitted paths) is lost. Use Save as… instead to keep the original as it is.
   - Edge or Chrome may also ask once for permission to change the file.
-- **Keys:** `Ctrl+S` saves (as the Save button) and `Ctrl+Shift+S` is Save as…; on a Mac, `Cmd+S` and `Cmd+Shift+S`. Without a trace, `Ctrl+S` opens the Export tab.
+- **Keys:** `Ctrl+S` saves (as the Save button) and `Ctrl+Shift+S` is Save as…; on a Mac, `Cmd+S` and `Cmd+Shift+S`. Without a trace, `Ctrl+S` saves the regions file if there are regions or notes, and otherwise opens the Export tab.
 - The line above the buttons names the file the trace is saved to and shows **● unsaved changes** when there are edits since the last save. Closing the window with unsaved changes asks first.
 - **Safari and Firefox** don't let web pages write to files. There, Save and Save as… ask for a file name, and the file goes to your downloads.
 - **CSV:** **Lengths CSV…**, **Trace coordinates CSV…** (µm) and **Axis lengths CSV…** also ask where to save, in the same way. In Lengths CSV, `length_um` is the synapsed length; split traces add `unsynapsed_axis_a_um` and `unsynapsed_axis_b_um`.
 - **Labels:** the *Chromosomes* labels layer can be exported as a channel of a new `.czi` (Export tab).
-- **Opening SNT traces:** path names such as `Chr 2`, `Chromosome 2` or `SC2` set the chromosome number. The file must come from the same image (same crop); a warning says if the sizes differ.
+- **Opening SNT traces:** path names such as `Chr 2`, `Chromosome 2` or `SC2` set the chromosome number; paths without a chromosome name come in unassigned (muted). If no path is named after a chromosome, each SNT path tree becomes its own chromosome: merge them with Paint (pick a number, click a path), or name the paths `Chr 1`, `Chr 2`… in SNT before opening. The file must come from the same image (same crop); a warning says if the sizes differ.
 - `.traces` files exported before 2026-11-25 don't open in SNT 5. Open them here and save them again.
 
 ## Exporting a new .czi (Export tab)
