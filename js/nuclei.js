@@ -947,7 +947,7 @@
     nucLabelsLayer() {
       const N = this.nucState(), n = this.dims[0] * this.dims[1] * this.dims[2];
       if (N.labels && this.layers.includes(N.labels) && N.labels.data.length === n) return N.labels;
-      N.labels = this.addLayer({ name: 'Chromosomes · nuclei', kind: 'labels', data: new Uint16Array(n), range: [0, 1], silent: true });
+      N.labels = this.addLayer({ name: 'Chromosomes · nuclei', kind: 'labels', data: new Uint16Array(n), range: [0, 1], silent: true, disp: { visible: false } }); // hidden until shown (Layers panel)
       this.layersChanged();
       return N.labels;
     },

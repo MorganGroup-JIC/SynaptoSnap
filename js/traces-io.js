@@ -516,7 +516,7 @@
         const tube = this.roiPaste(R.tube.data, R.tube.box);
         mask = this.addLayer({ name: 'Trace tube · ' + base, kind: 'mask', data: tube, silent: true });
         mask.disp.visible = false;
-        labels = this.addLayer({ name: 'Chromosomes · ' + base, kind: 'labels', data: this.tracer.floodLabels(tube, ctx, R.edges, R.edgeChrom), silent: true });
+        labels = this.addLayer({ name: 'Chromosomes · ' + base, kind: 'labels', data: this.tracer.floodLabels(tube, ctx, R.edges, R.edgeChrom), silent: true, disp: { visible: false } }); // hidden until shown
       }
       const w = Math.max(4 * Math.min(this.spacing[0], this.spacing[1]), 0.1);
       this.trace = {

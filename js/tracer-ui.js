@@ -1165,6 +1165,7 @@
       } else {
         const added = this.layers.filter((L) => L.id >= first);
         labels = added.find((L) => L.kind === 'labels');
+        if (labels) labels.disp.visible = false; // the Chromosomes layer starts hidden (the trace lines show the result)
         const ridge = added.find((L) => L.kind === 'mask' && L.name.startsWith('Ridge'));
         const skeleton = added.find((L) => L.kind === 'mask' && L.name.startsWith('Skeleton'));
         if (ridge) ridge.disp.visible = false;

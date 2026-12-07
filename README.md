@@ -212,6 +212,7 @@ Pick the chromosome you are working on with the number buttons or keys `1`–`9`
 
 - On slices, trace parts near the current slice are solid and parts further away fade out (*Solid within ± µm* sets the distance); only the solid parts can be clicked.
 - Untick a chromosome in the table to hide it, use **Show only chromosome N** / **Show all**, or **Hide unassigned**. `T` hides or shows all trace lines.
+- The *Chromosomes* labels layer (each chromosome's voxels in its colour) starts hidden; tick it in the Layers panel to see it. The trace lines show the result either way.
 - The **Segs** number in each table row opens a list of that chromosome's segments in order. Pick one to go to it; `[` and `]` step to the previous and next segment.
 - **Clear chromosome** and **Unassign all** start a chromosome over; **Renumber by length** orders chromosomes from longest to shortest.
 

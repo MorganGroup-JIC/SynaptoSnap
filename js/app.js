@@ -394,7 +394,7 @@ class App {
       const maskColors = ['#ff5a5a', '#ffd166', '#5ec8f0', '#c792ea', '#7bd88f'];
       L.disp = { visible: true, cmap: 'custom', color: given.color || maskColors[this.layers.filter((q) => q.kind === 'mask').length % maskColors.length], lo: 0, hi: 1, gamma: 1, opacity: 0.55, iso: 0.5 };
     } else {
-      L.disp = { visible: true, opacity: 0.75, outline: false, onlySelected: false, lo: 0, hi: L.range[1], gamma: 1 };
+      L.disp = { visible: given.visible !== false, opacity: 0.75, outline: false, onlySelected: false, lo: 0, hi: L.range[1], gamma: 1 };
       // only one labels layer is shown in 3D: hide older ones
       this.layers.forEach((q) => { if (q.kind === 'labels') q.disp.visible = false; });
     }
