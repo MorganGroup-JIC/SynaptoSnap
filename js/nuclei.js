@@ -1214,13 +1214,20 @@
     async nucFindRegionsFile(handle, fileName) {
       if (!handle || !handle.kind || !window.indexedDB) return null;
       const want = fileName.replace(/\.czi$/i, '') + '.regions';
-      let refused = false;
+      let refused = false, ask = null;
       for (const dir of await dataFolders()) {
         let path = null;
         try { path = await dir.resolve(handle); } catch (e) { path = null; }
         if (!path) continue;
+        // The browser asks to read the folder (again each session, unless it was allowed "on every visit") only in
+        // answer to a click. Opening an image often has none (a drop; Open… whose file needs no load dialog): the
+        // request then fails without asking, which is not a refusal. That case is offered with a click (nucRegionsFound).
         let p = 'denied';
-        try { p = await dir.queryPermission({ mode: 'read' }); if (p !== 'granted') p = await dir.requestPermission({ mode: 'read' }); } catch (e) { p = 'denied'; }
+        try { p = await dir.queryPermission({ mode: 'read' }); } catch (e) { p = 'denied'; }
+        if (p === 'prompt') {
+          try { p = await dir.requestPermission({ mode: 'read' }); } catch (e) { p = 'prompt'; }
+          if (p === 'prompt') { if (!ask) ask = { needClick: true, dir, want }; continue; }
+        }
         if (p !== 'granted') { refused = true; continue; }
         try {
           let d = dir;
@@ -1229,16 +1236,37 @@
           return { file: await fh.getFile(), handle: fh, want, folder: d.name };
         } catch (e) { return { missing: true, want, folder: dir.name }; }
       }
-      return { noAccess: true, refused, want };
+      return ask || { noAccess: true, refused, want };
     },
-    /** What nucFindRegionsFile found when the image opened: load it, or offer to allow the folder. */
-    nucRegionsFound(f) {
+    /** What nucFindRegionsFile found when the image opened: load it, ask for the click reading needs, or offer to allow the folder. */
+    async nucRegionsFound(f) {
       if (!f || !this.dims) return;
-      const N = this.nucState();
+      const N = this.nucState(), v = this.vol;
       N.folderHint = f.noAccess ? f : null;
+      if (f.needClick) {
+        // the folder was allowed before; the browser wants it confirmed this session, on a click
+        if (!(await this.ui.confirmDialog(`Open ${f.want}?`, `${f.want} may be beside the image, in the folder ${f.dir.name} you allowed. The browser asks once this session before SynaptoSnap may read it.`, 'Open', 'Not now'))) {
+          N.folderHint = { noAccess: true, refused: false, want: f.want };
+          this.ui.refreshNuclei();
+          return;
+        }
+        let p = 'denied';
+        try { p = await f.dir.requestPermission({ mode: 'read' }); } catch (e) { p = 'denied'; }
+        if (this.vol !== v) return;
+        if (p !== 'granted') { N.folderHint = { noAccess: true, refused: true, want: f.want }; this.ui.refreshNuclei(); return; }
+        const g = await this.nucFindRegionsFile(v.fileHandle, v.fileName).catch(() => null);
+        if (this.vol !== v) return;
+        if (!g || !g.file) { N.folderHint = g && g.noAccess ? g : null; this.status(`There is no ${f.want} beside the image yet (Save writes it there).`); this.ui.refreshNuclei(); return; }
+        f = g;
+      }
       if (f.file) {
         this.nucImportFile(f.file, f.handle).then(() => this.status(`Opened ${f.want} from beside the image. ` + (N.info || '')));
         return;
+      }
+      // no allowed folder holds the image: say how, once a session (the Nuclei panel keeps the button)
+      if (f.noAccess && !f.refused && !this._nucFolderTold) {
+        this._nucFolderTold = true;
+        this.toast(`To open ${f.want} with the image, allow its folder once: Analyze › Nuclei › Allow folder…`);
       }
       this.ui.refreshNuclei();
     },
