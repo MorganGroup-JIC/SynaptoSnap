@@ -1240,7 +1240,7 @@
       }
       this.trace = {
         edges: [], nodes: {}, bridges: [], edgeChrom: new Int32Array(0), edgeChrom2: new Int32Array(0), edgeChain: new Int32Array(0), gapCands: [],
-        mode: 'manual', nChains: 0, warnings: [], n: Math.max(1, Math.round(+p.n || 4)),
+        mode: 'manual', nChains: 0, warnings: [], n: Math.max(1, Math.round(+p.n || DEFAULT_CHROMOSOMES)),
         params: { width: 0.15, maxGap: 0, maxBend: Math.PI / 3, minLen: 0, zPenalty: 1.5, zRef: Math.max(0.2, 3 * sz) },
         labelsLayer: null, maskLayer: null, visible: true, sel: null, undo: [], shared: false, clickMode: 'trace', active: 1, anchor: null,
         version: this.tracer.VERSION, deconv, imageLayer: img, source: img.name,

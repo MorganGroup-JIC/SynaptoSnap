@@ -275,6 +275,8 @@ const OP_GROUPS = [
 const OP_INDEX = {};
 OP_GROUPS.forEach((g) => g.items.forEach((o) => { OP_INDEX[o.id] = o; }));
 
+/** Chromosomes assumed in a nucleus until told otherwise (the tracing form's N, tracing by hand, an opened .traces file). */
+const DEFAULT_CHROMOSOMES = 5;
 const ANALYSIS_DEFS = {
   spots: {
     id: 'spots', name: 'Spot detection', roi: true,   // roi: only inside the clipping box (App.runOp)
@@ -297,7 +299,7 @@ const ANALYSIS_DEFS = {
     // both default to the SC (ZYP1) channel: the most line-like channel (App.traceSCChannel), not the first
     inputs: [{ label: 'Image or mask', kinds: ['intensity', 'mask'], prefer: 'sc' }, { label: 'Intensity (for stats)', kinds: INTENSITY, optional: true, prefer: 'sc' }],
     params: [
-      { k: 'n', label: 'Number of chromosomes (N)', def: 4, step: 1, min: 1, max: 60 },
+      { k: 'n', label: 'Number of chromosomes (N)', def: DEFAULT_CHROMOSOMES, step: 1, min: 1, max: 60 },
       { k: 'deconvZ', label: 'Sharpen along Z first (deconvolution)', type: 'check', def: true, hint: 'Image input only: Richardson–Lucy deconvolution along Z, with the axial blur measured from the data, before the tracks are detected. Tracks stacked 0.3–0.6 µm apart then come apart instead of merging into one thick track. On SIM-like test nuclei: about 5 % more of each chromosome traced, ~18 % fewer clicks to assemble, no more wrong joins. Adds a few seconds.' },
       { k: 'deconvSigma', label: 'Axial blur σ for sharpening (µm)', type: 'text', def: '', hint: 'Blank = measured from the data (0.9 × the σ of the sharpest bright Z-profiles; ≈ 0.2 µm for 3D-SIM). Too large a value over-sharpens and adds wrong joins.' },
       { k: 'ridgeSigma', label: 'Ridge scale σ (µm)', def: (c, L) => ridgeSigmaDefault(c, L), step: 0.005, min: 0, hint: 'Image input only: tracks are enhanced with Z-corrected tubeness at this scale (default 1.5 pixels, not below 0.375 × the widefield PSF σ). Smaller keeps neighbouring tracks apart; larger closes breaks along tracks.' },

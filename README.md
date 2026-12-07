@@ -130,7 +130,7 @@ Tracing is done by hand first; the automatic trace is experimental and folded aw
 
 In the Analyze tab, under **Chromosome tracing**, click **✎ Trace by hand** (or **✎ Edit traces** once there is a trace). Pick a chromosome number and click points along it with Trace; the stretch between clicks follows the image. Click near a trace's end first to extend it, or click two traces' ends to join them. If you run the automatic trace later (also while you draw), your drawn traces keep their numbers and its pieces come in unassigned, for you to paint.
 
-Each chromosome gets a colour and a number, and a table lists its length, share of the total, number of segments and gaps, ends, and a status (`ok`, `branched`, `loop`, `2 pieces`).
+SynaptoSnap assumes 5 chromosomes unless told otherwise (N in the automatic tracing form; an opened `.traces` file with more sets more). Each chromosome gets a colour and a number, and a table lists its length, share of the total, number of segments and gaps, ends, and a status (`ok`, `branched`, `loop`, `2 pieces`); one not traced yet shows as `empty`.
 
 **Highlight and delete.** Click a row of the chromosome table to highlight that chromosome in white in every view; click a row of the **Axes** table to highlight that axis. `Delete` then deletes it: a chromosome's segments (a segment shared with another chromosome keeps that one), or an axis's unpaired stretches (its synapsed part belongs to both homologues). The click action stays as it is, so you go on tracing. Click the row again, or press `Esc`, to let go. `Ctrl+Z` brings it back.
 
@@ -221,7 +221,7 @@ Pick the chromosome you are working on with the number buttons or keys `1`–`9`
 Open **Automatic tracing (experimental)** at the bottom of the Chromosome tracing section. Check everything it gives.
 
 1. Choose the input: the **raw SC (ZYP1) channel**. It defaults to the most line-like channel, which is ZYP1 on the test files, but check it.
-2. Set **N**, the number of bivalents, and click **Trace chromosomes**.
+2. Set **N**, the number of bivalents (5 unless you change it), and click **Trace chromosomes**.
 
 In sparse nuclei the chromosomes are usually separated automatically. In dense nuclei the N longest confident pieces are numbered and you assemble the rest by hand (above).
 

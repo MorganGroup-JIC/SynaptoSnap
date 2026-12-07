@@ -521,7 +521,7 @@
       const w = Math.max(4 * Math.min(this.spacing[0], this.spacing[1]), 0.1);
       this.trace = {
         edges: R.edges, nodes: R.nodes, bridges: [], edgeChrom: R.edgeChrom, edgeChrom2: new Int32Array(R.edges.length),
-        edgeChain: R.edgeChain, gapCands: [], mode: 'imported', nChains: R.nTrees, warnings: R.warnings, n: R.n,
+        edgeChain: R.edgeChain, gapCands: [], mode: 'imported', nChains: R.nTrees, warnings: R.warnings, n: Math.max(DEFAULT_CHROMOSOMES, R.n), // at least the usual number: missing ones show as to do
         params: { width: w, maxGap: 0, maxBend: Math.PI / 3, minLen: 0, zPenalty: 1, zRef: Math.max(0.2, 3 * this.spacing[2]) },
         labelsLayer: labels, maskLayer: mask, maskLocal, visible: true, sel: null, undo: [], shared: false, clickMode: 'trace', active: 1, anchor: null,
         version: this.tracer.VERSION, source: file.name, nPaths: R.nPaths, named: R.named,
