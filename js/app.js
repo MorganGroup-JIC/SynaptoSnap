@@ -200,16 +200,45 @@ class App {
 
   // ------------------------------------------------------------- loading
   /**
-   * Open button / Ctrl+O. In Chrome and Edge the browser's own file dialog gives a handle on the file, so an opened
-   * .traces file can later be saved back to (Save in the tracing panel). Elsewhere: the ordinary file input.
+   * Open button / Ctrl+O. In Chrome and Edge the browser's own file dialog gives a handle on each file, so an opened
+   * .traces or .regions file can later be saved back to (Save). Several files can be picked at once: an image with its
+   * regions file and traces (openFiles). Elsewhere: the ordinary file input.
    */
   async pickFile() {
     if (!window.showOpenFilePicker) return $('#fileInput').click();
-    let handle;
+    let hs;
     try {
-      [handle] = await window.showOpenFilePicker({ types: [{ description: 'CZI images and SNT traces', accept: { 'application/octet-stream': ['.czi', '.traces'] } }] });
+      hs = await window.showOpenFilePicker({ multiple: true, types: [{ description: 'CZI images, SNT traces, SynaptoSnap regions', accept: { 'application/octet-stream': ['.czi', '.traces', '.regions'] } }] });
     } catch (e) { if (e.name !== 'AbortError') $('#fileInput').click(); return; }
-    this.openFile(await handle.getFile(), handle);
+    this.openFiles(await Promise.all(hs.map(async (h) => ({ file: await h.getFile(), handle: h }))));
+  }
+  /**
+   * Several files at once (a drop, or Open… with several picked), items [{ file, handle }]: the image first, then its
+   * regions file (nuclei and notes, nuclei.js), then the traces, each to the nucleus it lies in. So an image comes in
+   * with everything that goes with it in one go. A single file opens as openFile does.
+   */
+  async openFiles(items) {
+    items = (items || []).filter((x) => x && x.file);
+    if (items.length <= 1) return items.length ? this.openFile(items[0].file, items[0].handle) : undefined;
+    const of = (re) => items.filter((x) => re.test(x.file.name));
+    const czi = of(/\.czi$/i), reg = of(/(\.regions|_regions\.json)$/i), tr = of(/\.traces$/i);
+    const left = items.filter((x) => !czi.includes(x) && !reg.includes(x) && !tr.includes(x)).map((x) => x.file.name);
+    const notes = [];
+    if (czi.length > 1) notes.push(`opened ${czi[0].file.name}, not ${czi.slice(1).map((x) => x.file.name).join(', ')} (one image at a time)`);
+    if (reg.length > 1) notes.push(`used ${reg[0].file.name}, not ${reg.slice(1).map((x) => x.file.name).join(', ')} (one regions file per image)`);
+    if (left.length) notes.push(`left out ${left.join(', ')}`);
+    if (czi.length) {
+      const v0 = this.vol;
+      await this.openFile(czi[0].file, czi[0].handle);
+      if (this.vol === v0) return;   // not opened (cancelled, or it failed): the rest belong to it
+    }
+    if (!this.dims) return this.toast('Open the image first (drop it in with its regions and traces)');
+    if (reg.length && this.nucImportFile) await this.nucImportFile(reg[0].file, reg[0].handle);
+    if (tr.length) {
+      if (this.nucOpenTraces && (tr.length > 1 || (this._nuc && this._nuc.list.length))) await this.nucOpenTraces(tr);
+      else await this.openTracesFile(tr[0].file, tr[0].handle);
+    }
+    if (notes.length) this.toast('Opened together: ' + notes.join('; ') + '.', 'warn');
   }
   /**
    * A .traces file (Open, a drop, Import): with nuclei regions (Analyze › Nuclei), to the nucleus it lies in, whichever
@@ -225,6 +254,7 @@ class App {
   async openFile(file, handle = null) {
     if (!file) return;
     if (/\.traces$/i.test(file.name)) return this.openTracesFile(file, handle);
+    if (/(\.regions|_regions\.json)$/i.test(file.name)) return this.nucImportFile ? this.nucImportFile(file, handle) : null;   // nuclei regions (nuclei.js)
     this.decodePool();   // start the decoding workers now: they get ready while the header is read and the dialog is open
     const r = await this.task('Reading ' + file.name + '…', async () => {
       const info = await this.worker.call('czi.open', { file });
@@ -260,7 +290,7 @@ class App {
     if (r.summary.dims.T && r.summary.dims.T.length > 1) parts.push('t ' + sel.t);
     this.setVolume({
       name: file.name.replace(/\.czi$/i, '') + (parts.length ? ' (' + parts.join(', ') + ')' : ''),
-      fileName: file.name, dims: [res.width, res.height, res.depth], spacing: [sx, sy, sz],
+      fileName: file.name, fileHandle: handle, dims: [res.width, res.height, res.depth], spacing: [sx, sy, sz],
       meta, xml: r.xml, summary: r.summary, channels: chans, bin: res.bin, selection: sel,
     });
     this.status(`Loaded ${file.name}: ${res.width}×${res.height}×${res.depth}, ${chans.length} channel(s) in ${this.lastTaskTime.toFixed(1)} s` + (noScale ? ' — no voxel size in metadata, assuming 1 µm (edit under File info).' : ''));
@@ -275,7 +305,7 @@ class App {
     this.table = null;
     this.trace = null;
     if (this.tool === 'trace') this.tool = null;
-    if (this.ui.traceProjAuto) { this.ui.traceProjAuto = false; this.projectXY = false; $('#projXY').checked = false; } // Edit mode's max projection
+    if (this.ui.traceProjAuto) { this.ui.traceProjAuto = false; this.projectXY = false; if (this.view !== 'ortho') $('#projXY').checked = false; } // Edit mode's max projection
     this.selectedLabel = 0;
     this.profileLine = null;
     this.history = [];
@@ -389,7 +419,7 @@ class App {
       const maskColors = ['#ff5a5a', '#ffd166', '#5ec8f0', '#c792ea', '#7bd88f'];
       L.disp = { visible: true, cmap: 'custom', color: given.color || maskColors[this.layers.filter((q) => q.kind === 'mask').length % maskColors.length], lo: 0, hi: 1, gamma: 1, opacity: 0.55, iso: 0.5 };
     } else {
-      L.disp = { visible: true, opacity: 0.75, outline: false, onlySelected: false, lo: 0, hi: L.range[1], gamma: 1 };
+      L.disp = { visible: given.visible !== false, opacity: 0.75, outline: false, onlySelected: false, lo: 0, hi: L.range[1], gamma: 1 };
       // only one labels layer is shown in 3D: hide older ones
       this.layers.forEach((q) => { if (q.kind === 'labels') q.disp.visible = false; });
     }
@@ -447,6 +477,9 @@ class App {
     this.view = v;
     document.body.dataset.view = v;
     $$('#viewSeg button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
+    // the Max projection box beside the view buttons shows this view's setting (Slice and Ortho each have their own)
+    const pb = $('#projXY');
+    if (pb) pb.checked = v === 'ortho' ? !!this.projectOrtho : !!this.projectXY;
     this.layoutViews();
     this.requestRender();
   }
@@ -626,15 +659,11 @@ class App {
     vp.addEventListener('drop', (e) => {
       const files = [...(e.dataTransfer.files || [])];
       if (!files.length) return;
-      // Chrome / Edge: a handle on each dropped .traces file, so it can be saved back to (asked for now: the drop data
-      // is gone after this event)
+      // Chrome / Edge: a handle on each dropped file, so a .traces or .regions file can be saved back to (asked for now:
+      // the drop data is gone after this event). An image dropped with its regions file and traces opens with them all.
       const items = [...(e.dataTransfer.items || [])].filter((it) => it.kind === 'file');
-      const isT = (f) => /\.traces$/i.test(f.name);
-      const hps = files.map((f, i) => (isT(f) && items[i] && items[i].getAsFileSystemHandle ? items[i].getAsFileSystemHandle().then((h) => (h && h.kind === 'file' ? h : null), () => null) : null));
-      // several .traces files: each to its own nucleus (Analyze › Nuclei), as Open trace files… does
-      const tr = files.map((file, i) => ({ file, i })).filter((x) => isT(x.file));
-      if (tr.length > 1 && this.nucOpenTraces) { Promise.all(tr.map((x) => hps[x.i])).then((hs) => this.nucOpenTraces(tr.map((x, k) => ({ file: x.file, handle: hs[k] })))); return; }
-      if (hps[0]) hps[0].then((h) => this.openFile(files[0], h)); else this.openFile(files[0]);
+      const hps = files.map((f, i) => (items[i] && items[i].getAsFileSystemHandle ? items[i].getAsFileSystemHandle().then((h) => (h && h.kind === 'file' ? h : null), () => null) : Promise.resolve(null)));
+      Promise.all(hps).then((hs) => this.openFiles(files.map((file, i) => ({ file, handle: hs[i] }))));
     });
     window.addEventListener('keydown', (e) => {
       const tag = (e.target.tagName || '').toLowerCase();
@@ -644,22 +673,26 @@ class App {
         // with a trace: Save (back to its file, or Save as… if it has none); Shift: Save as…. Without a trace: Export tab
         e.preventDefault();
         if (e.repeat || !$('#modal').classList.contains('hidden')) return;   // not again while a dialog is open
-        if (!this.trace) this.ui.showTab('export');
+        // without a trace, but with regions or notes (nuclei.js): those are what Save saves
+        if (!this.trace && this.nucHasContent && this.nucHasContent()) {
+          if (this.nucRegionsDirty()) this.nucWriteRegions(); else this.status('Nothing to save: the regions and notes are saved' + (this._nuc.regionsFile ? ' in ' + this._nuc.regionsFile.name : ''));
+        } else if (!this.trace) this.ui.showTab('export');
         else if (e.shiftKey) this.saveTracesAs({ unassigned: !!this.ui.sntUnassigned });
         else this.saveTraces();
         return;
       }
       if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
       if (e.key === 'Escape' && this.tool === 'regions') { this.nucEditToggle(false); return; }
+      if (this.tool === 'notes' && this.pinKey && this.pinKey(e)) return;   // Place notes: Esc, Delete, Ctrl+Z (notes.js)
       if (e.key === 'Escape') {
         if (this.tool === 'trace' && this.trace) {
           const t = this.trace;
           // first Esc drops a half-made route/link/stroke (or the selection in Select mode); the next leaves Edit mode.
           // It never cancels an automatic trace running in the background while you edit.
-          if (t.anchor != null || t.linkFrom || t.tip || this.traceStroke || (t.sel && t.clickMode === 'select')) { t.anchor = null; t.linkFrom = null; t.tip = null; t.sel = null; this.traceStroke = null; this.traceHoverAt = null; this.ui.refreshTrace(); this.requestRender(); return; }
+          if (t.anchor != null || t.linkFrom || t.tip || this.traceStroke || (t.sel && t.clickMode === 'select') || t.hl) { t.anchor = null; t.linkFrom = null; t.tip = null; t.sel = null; t.hl = null; this.traceStroke = null; this.traceHoverAt = null; this.ui.refreshTrace(); this.requestRender(); return; }
           this.ui.closeModal(); this.ui.toggleTraceEdit(); return;
         }
-        if (this.trace && this.trace.sel && !this.worker.busy) { this.traceUnselect(); return; } // a segment picked from the trace table to look at
+        if (this.trace && (this.trace.sel || this.trace.hl) && !this.worker.busy) { this.traceUnselect(); return; } // a segment, chromosome or axis picked from the trace tables to look at
         if (this.selectedLabel && !this.worker.busy) { // Esc clears a highlighted label first
           this.selectedLabel = 0; if (this.ui.labelSelected) this.ui.labelSelected(0); if (this.trace) this.ui.refreshTrace(); this.requestRender(); return;
         }
@@ -669,11 +702,19 @@ class App {
       const k = e.key;
       // Edit regions: Delete removes the selected region, Ctrl+Z undoes a region edit
       if (this.tool === 'regions') {
-        if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); const r = this.nucActive(); if (r) this.nucDelete(r.id); return; }
+        // a left-out proposal selected: Delete removes it, Enter accepts it; otherwise Delete deletes the selected region
+        const rs = this._nuc && this._nuc.rejSel != null ? this._nuc.rejSel : null;
+        if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); if (rs != null) this.nucDismissRejected(rs); else { const r = this.nucActive(); if (r) this.nucDelete(r.id); } return; }
+        if (k === 'Enter' && rs != null) { e.preventDefault(); this.nucAcceptRejected(rs); return; }
         if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z') { e.preventDefault(); this.nucUndo(); return; }
       }
       // N / Shift+N: the next / previous nucleus
       if ((k === 'n' || k === 'N') && !e.ctrlKey && !e.metaKey && !e.altKey && this.nucNext && this._nuc && this._nuc.list.length) { this.nucNext(e.shiftKey ? -1 : 1); return; }
+      // a chromosome or axis highlighted from its row: Delete (or Backspace, unless a trace is being drawn) deletes it;
+      // the click mode stays as it is
+      if (this.trace && this.trace.hl && !e.shiftKey && !e.ctrlKey && !e.metaKey && (k === 'Delete' || (k === 'Backspace' && !(this.tool === 'trace' && this.trace.tip)))) {
+        e.preventDefault(); this.traceDeleteHl(); return;
+      }
       if (this.tool === 'trace' && this.trace) {
         const m = /^Digit(\d)$/.exec(e.code) || /^Numpad(\d)$/.exec(e.code);
         if (m) { e.preventDefault(); this.traceDigit(+m[1], e.shiftKey); return; }
@@ -703,6 +744,7 @@ class App {
         if (L) { L.disp.visible = !L.disp.visible; this.displayChanged(L); }
       } else if (k === 'h' || k === 'H') this.ui.toggleHelp();
       else if ((k === 't' || k === 'T') && this.trace && !e.ctrlKey && !e.metaKey && !e.altKey) this.traceToggleVisible();
+      else if ((k === 'm' || k === 'M') && this.pinToggleShown && !e.ctrlKey && !e.metaKey && !e.altKey) this.pinToggleShown(); // notes in the image (notes.js)
       else if ((k === '[' || k === ']') && this.trace) this.traceStepSegment(k === ']' ? 1 : -1); // previous / next segment along the chromosome (Segs dropdown)
       else if (k === 'Delete' && this.selected && e.shiftKey) this.removeLayer(this.selectedId);
     });

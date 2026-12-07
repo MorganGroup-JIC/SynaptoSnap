@@ -138,7 +138,8 @@ async function writeToHandle(handle, blob) {
 async function saveFileAs(makeBlob, suggestedName, type) {
   if (window.showSaveFilePicker) {
     let handle = null;
-    try { handle = await window.showSaveFilePicker({ suggestedName, types: type ? [{ description: type.description, accept: { [type.mime]: type.ext } }] : undefined }); }
+    // type.startIn: a file or folder handle the dialog opens beside (e.g. the image's own folder)
+    try { handle = await window.showSaveFilePicker(Object.assign({ suggestedName, types: type ? [{ description: type.description, accept: { [type.mime]: type.ext } }] : undefined }, type && type.startIn ? { startIn: type.startIn } : null)); }
     catch (e) { if (e.name === 'AbortError') return null; handle = null; }   // blocked (e.g. in a frame): fall back to a download
     if (handle) { await writeToHandle(handle, await makeBlob()); return { handle, name: handle.name }; }
   }
@@ -500,7 +501,7 @@ class UI {
   _topbar() {
     const app = this.app;
     $('#btnOpen').addEventListener('click', () => app.pickFile());
-    $('#fileInput').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) app.openFile(f); });
+    $('#fileInput').addEventListener('change', (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) app.openFiles(fs.map((file) => ({ file, handle: null }))); });
     $('#btnDemo').addEventListener('click', () => this.modal('Demo volumes', h('div', null,
       h('p', { class: 'muted' }, 'Synthetic stacks with known ground truth for trying the tools.'),
       h('div', { class: 'btns' },
@@ -508,7 +509,8 @@ class UI {
         h('button', { onclick: () => { this.closeModal(); makeSCDemo(app); this.showTab('analyze'); } }, 'Sparse pachytene — 4 short SCs'),
         h('button', { onclick: () => { this.closeModal(); makeDemoVolume(app); } }, 'Turing pattern — spots and stripes'))),
       [h('button', { onclick: () => this.closeModal() }, 'Cancel')]));
-    $('#projXY').addEventListener('change', (e) => { app.projectXY = e.target.checked; this.traceProjAuto = false; /* your choice wins over Edit mode's */ app.displayVersion++; app.requestRender('2d'); if (this.refreshTraceSelection) this.refreshTraceSelection(); });
+    // Max projection (by the view buttons): the Slice view's (projectXY) or the Ortho view's (projectOrtho), each kept apart
+    $('#projXY').addEventListener('change', (e) => { if (app.view === 'ortho') app.projectOrtho = e.target.checked; else { app.projectXY = e.target.checked; this.traceProjAuto = false; } /* your choice wins over Edit mode's */ app.displayVersion++; app.requestRender('2d'); if (this.refreshTraceSelection) this.refreshTraceSelection(); });
     $$('#viewSeg button').forEach((b) => b.addEventListener('click', () => app.setView(b.dataset.view)));
     $('#btnSnap').addEventListener('click', () => app.snapshot(1));
     $('#btnHelp').addEventListener('click', () => this.toggleHelp());
@@ -531,7 +533,7 @@ class UI {
     this.showTab('render');
   }
   showTab(name) {
-    if (window.AppLayout) window.AppLayout.show('right'); // a hidden tools panel opens (Ctrl+S, Edit by hand now…)
+    if (window.AppLayout) window.AppLayout.show('right'); // a hidden tools panel opens (Ctrl+S, Trace by hand…)
     $$('#right .tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
     $$('#right .tabpage').forEach((p) => { p.hidden = p.id !== 'tab-' + name; });
     if (name === 'export') this.refreshExport();
@@ -1136,6 +1138,7 @@ class UI {
         k('Space', 'Auto-rotate (3D)'),
         k('R', 'Reset the 3D view'),
         k('T', 'Show / hide all traces'),
+        k('M', 'Show / hide the notes placed in the image'),
         sec('Nuclei (Analyze › Nuclei)'),
         k('N · Shift+N', 'Next / previous nucleus: frames it and switches to its trace'),
         k('Drag (✎ Edit regions)', 'On the XY view: draw a new region · drag a region to move it, its edges or corners to resize it · click one to select it'),
@@ -1143,7 +1146,7 @@ class UI {
         k('Esc (✎ Edit regions)', 'Done editing: back to the selected nucleus'),
         sec('Editing traces (✎ Edit traces)'),
         k('Click · click', 'Trace: points along a chromosome; the stretch between follows the image · near a trace\'s end, then a point: extend it · near two traces\' ends: join them'),
-        k('Shift+click', 'Trace: select a trace anywhere along it · Paint, Route, Select: add as a shared stretch'),
+        k('Shift+click', 'Trace: select a trace anywhere along it; while drawing or extending, go straight to the click · Paint, Route, Select: add as a shared stretch'),
         k('Alt+click', 'Trace: always place a point, even at a trace\'s end · Paint: one segment only'),
         k('Enter · double-click · right-click · Esc', 'Finish the trace being drawn (Esc again leaves Edit mode)'),
         k('Backspace', 'Take back the last stretch of the trace being drawn'),
