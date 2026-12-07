@@ -110,7 +110,8 @@ A field with many nuclei gets **one region per nucleus**, each with its own trac
 - **The order does not matter:**
   - **Opened before Find nuclei:** a trace opened (or traced) before there were regions joins the nucleus that holds it, as soon as Find nuclei, Import… or a region you draw puts a region around it. A trace that spans several nuclei stays with the whole image.
   - **Two traces before Find nuclei:** with no regions yet, a second trace file that lies apart from the trace shown (another nucleus) does not replace it. Each gets a region of its own. A file in the same place still replaces the trace shown, as before.
-- **Export… / Import…** save and load the regions as a small `.json` file: names, boxes in voxels and µm, the channel roles, and each region's trace file.
+- **Export… / Import…** save and load the regions as a small `.json` file: names, boxes in voxels and µm, the channel roles, each region's trace file and its notes.
+- **Notes:** select a nucleus and type in the box under the list (stage, quality, anything to come back to). They are saved in the regions file with Export…, so the `.traces` files stay exactly as SNT reads them. Closing the page asks first if notes have not been exported.
   - Importing replaces the regions. Each trace goes with the new region that holds it (else one of the same name), and a region whose trace matches none of the new ones is kept.
   - Regions from an image of a different size are placed by their position in µm.
 - Closing the window asks first if any nucleus's trace has unsaved changes.

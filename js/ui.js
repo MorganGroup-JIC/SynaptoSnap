@@ -1143,7 +1143,7 @@ class UI {
         k('Esc (✎ Edit regions)', 'Done editing: back to the selected nucleus'),
         sec('Editing traces (✎ Edit traces)'),
         k('Click · click', 'Trace: points along a chromosome; the stretch between follows the image · near a trace\'s end, then a point: extend it · near two traces\' ends: join them'),
-        k('Shift+click', 'Trace: select a trace anywhere along it · Paint, Route, Select: add as a shared stretch'),
+        k('Shift+click', 'Trace: select a trace anywhere along it; while drawing or extending, go straight to the click · Paint, Route, Select: add as a shared stretch'),
         k('Alt+click', 'Trace: always place a point, even at a trace\'s end · Paint: one segment only'),
         k('Enter · double-click · right-click · Esc', 'Finish the trace being drawn (Esc again leaves Edit mode)'),
         k('Backspace', 'Take back the last stretch of the trace being drawn'),

@@ -78,11 +78,12 @@
   .row label, .row2 label { color: var(--muted); font-size: 12px; }
   .row2 { display: grid; grid-template-columns: 112px 1fr; gap: 8px; align-items: center; margin: 6px 0; }
   input[type=range] { width: 100%; accent-color: var(--accent); margin: 0; }
-  select, button, input[type=number], input[type=text] {
+  select, button, input[type=number], input[type=text], textarea {
     font: inherit; color: var(--text); background: var(--ctl); border: 1px solid var(--line); border-radius: 6px; padding: 4px 7px; min-width: 0;
   }
   input[type=number] { padding: 3px 4px; font-variant-numeric: tabular-nums; }
-  select, input[type=number], input[type=text] { width: 100%; }
+  select, input[type=number], input[type=text], textarea { width: 100%; }
+  textarea { resize: vertical; line-height: 1.4; box-sizing: border-box; }
   input[type=color] { width: 40px; height: 26px; padding: 0 2px; border: 1px solid var(--line); border-radius: 6px; background: var(--ctl); cursor: pointer; }
   button { cursor: pointer; white-space: nowrap; }
   button:hover:not(:disabled) { border-color: var(--line-strong); background: var(--ctl-hover); }

@@ -10,11 +10,11 @@
   const chainColor = (c) => { const k = Colormaps.labelColor(c + 997); return css(k.map((v) => 0.45 + 0.35 * v)); };
   // line widths (px): pieces assigned to a chromosome are drawn thicker than unassigned ones
   const W_CHROM = 3, W_MUTED = 1.3, W_AXIS = 1.8;
-  // Trace lines have a size in the image, not on screen: the widths above are at W_REF screen px per µm (a ladder's
-  // rails then ~0.09 µm apart, about a synaptonemal complex), and every view scales them by its own zoom, so zooming
-  // out makes them thinner with the image. Within limits: far out they stay wide enough to tell the rails apart, far
-  // in they stop growing before they hide the signal. traceScale(px per µm) sets the scale for the view drawing next.
-  const W_REF = 60, WS_MIN = 0.45, WS_MAX = 4;
+  // Zoomed out, trace lines thin with the image: the widths above are at W_REF screen px per µm (a ladder's rails then
+  // ~0.09 µm apart, about a synaptonemal complex) and below that every view scales them by its own zoom, down to
+  // where the rails are still told apart. Zoomed in they never grow past these widths, so the structure being
+  // labelled stays visible between and around the rails. traceScale(px per µm) sets the scale for the view drawing next.
+  const W_REF = 60, WS_MIN = 0.45, WS_MAX = 1;
   let WS = 1;
   window.traceScale = function (pxPerUm) { WS = pxPerUm > 0 ? Math.max(WS_MIN, Math.min(WS_MAX, pxPerUm / W_REF)) : 1; return WS; };
   /** The width (px) a line from traceLines is drawn at in the view drawing now: trace lines (l.geo) at its scale. */
@@ -279,7 +279,7 @@
     for (const h of list) h.partners = h.partnerIds.map((c) => byC.get(c).name).sort();
     return list.sort((p, q) => p.k - q.k || (p.name < q.name ? -1 : 1));
   }
-  const MODES = [['trace', 'Trace', 'Click points along a chromosome: the stretch between clicks follows the image (as in Fiji SNT), also over existing traces. Click near a trace\'s end (or Shift+click it anywhere) and then a point to extend it; then another trace\'s end to join them. Esc, Enter, a double-click, a right-click or a click on the last point finishes.'],
+  const MODES = [['trace', 'Trace', 'Click points along a chromosome: the stretch between clicks follows the image (as in Fiji SNT), also over existing traces. Click near a trace\'s end (or Shift+click it anywhere) and then a point to extend it; then another trace\'s end to join them. While drawing or extending, Shift+click goes in a straight line to exactly where you click (where a stretch cannot find its way through the image). Esc, Enter, a double-click, a right-click or a click on the last point finishes.'],
     ['erase', 'Erase', 'Drag over traces to erase the part under the brush; a trace erased in the middle becomes two. Click a trace to erase all of it. Ctrl+Z restores.'],
     ['paint', 'Paint', 'Click a track to give the whole confident track to the active chromosome (Alt+click = one segment only)'],
     ['select', 'Select', 'Click a segment or gap, then press a number to reassign it']];
@@ -1392,6 +1392,20 @@
     },
     /** Path through the image between two points (µm). img: the channel to follow (default: the trace's). */
     tracePathBetween(pa, pb, img) { return this.tracePathVox([this.traceVox(pa)], [this.traceVox(pb)], img); },
+    /**
+     * A straight stretch from pa to pb (µm), as a path like the image search gives: a point about every voxel, the
+     * voxels it passes through and their intensity (traceImage), so erasing, splitting and stats treat it like any other.
+     */
+    traceStraightPath(pa, pb) {
+      const sp = this.spacing, n = Math.max(1, Math.ceil(d3(pa, pb) / Math.min(...sp)));
+      const pts = [];
+      for (let i = 0; i <= n; i++) pts.push(pa.map((v, j) => v + ((pb[j] - v) * i) / n));
+      const [W, H] = this.dims, I = this.traceImage(), vox = [];
+      for (const q of pts) { const [x, y, z] = this.traceVox(q), v = (z * H + y) * W + x; if (vox[vox.length - 1] !== v) vox.push(v); }
+      let isum = 0;
+      if (I && I.data) for (const v of vox) isum += I.data[v];
+      return { pts, vox: Int32Array.from(vox), isum, icnt: vox.length };
+    },
     /** Screen position of a µm point in a slice view. */
     traceScreenOf(view, p) {
       const [sx, sy, sz] = this.spacing, ax = view.axis;
@@ -1411,6 +1425,14 @@
       const tip = t.tip;
       // a click on the last point (within 7 px) finishes
       const nearPx = (p) => { if (!at || !p) return false; const s = this.traceScreenOf(at.view, p); return Math.hypot(s[0] - at.x, s[1] - at.y) <= 7; };
+      // Shift+click while a trace is being drawn or extended: the next stretch goes in a straight line to exactly where
+      // the click is, for where the image search cannot find the way. No snapping to the image, and traces, ends and
+      // suggestions under the click are passed over. A click on the last point still finishes.
+      const straight = !!(tip && at && ev.shiftKey);
+      if (straight) {
+        if (nearPx(tip.kind === 'node' ? t.nodes[tip.node] : tip.kind === 'point' ? tip.p : null)) return this.traceFinish();
+        hit = null;
+      }
       // A junction (a split, where axes pair up again, or where an axis joined a ladder) with a strand still to trace:
       // a click on it starts that strand, whatever trace lies nearest the click.
       if (!tip && at && !ev.altKey && !ev.shiftKey) {
@@ -1425,7 +1447,7 @@
         if (o && hit && hit.type === 'edge') for (const n of traceOf(t, hit.id).ends) { if (n === best.n) continue; const s = this.traceScreenOf(at.view, t.nodes[n]); if (Math.hypot(s[0] - at.x, s[1] - at.y) < best.d) { closer = true; break; } }
         if (o && !closer) return this.traceStartAxis(best.n, o.k, o.x);
       }
-      if (tip && tip.kind === 'node') {
+      if (tip && tip.kind === 'node' && !straight) {
         const pxTo = (p) => { const s = this.traceScreenOf(at.view, p); return Math.hypot(s[0] - at.x, s[1] - at.y); };
         // Tracing an unpaired axis: a click on its partner's loose end pairs the two up again there (as F does); a click
         // on a ladder end with this rail free (this chromosome's synapsed part after the axes pair up again, or another
@@ -1490,7 +1512,7 @@
         if (!T0.ends.some((n) => { const s = this.traceScreenOf(at.view, t.nodes[n]); return Math.hypot(s[0] - at.x, s[1] - at.y) <= 8; })) hit = null;
       }
       // a click on a suggestion (not on another trace's end) takes it up to there; Alt+click still places a point
-      if (!hit && at && !ev.altKey) {
+      if (!hit && at && !ev.altKey && !straight) {
         const sa = this.traceSuggestAt(at);
         if (sa && sa.s >= 0.3) { this.traceSuggestAccept(sa.i + 1, sa.s); return; }
       }
@@ -1543,19 +1565,35 @@
       const at0 = this.traceTipAt(), img = this.traceImageFor(at0 && at0.x);
       const cands = this.traceClickVoxels(at, img);
       if (!cands) return;
-      const sp = this.spacing, p = cands[0].map((x, i) => x * sp[i]), deep = cands.length > 1;
+      const sp = this.spacing, deep = cands.length > 1;
+      let p = cands[0].map((x, i) => x * sp[i]);
+      const flatZ = deep || (straight && isProjected(this, at.view.axis)); // the click has no depth of its own
+      if (straight) { // exactly the clicked position in the plane; its depth below
+        const v = at.view, a = at.u - 0.5, b = at.v - 0.5, i = v.index;
+        p = (v.axis === 'xy' ? [a, b, i] : v.axis === 'xz' ? [a, i, b] : [i, b, a]).map((x, j) => x * sp[j]);
+      }
       if (!tip) { t.tip = { kind: 'point', p, src: cands, k: Math.max(0, t.active), sid: ++tipSid }; t.sel = null; this.ui.refreshTraceSelection(); this.requestRender(); return; }
       let src, from = null, k = tip.k, chain = tip.chain != null ? tip.chain : null, own = [], fresh = true, ax = null;
       if (tip.kind === 'point') { src = tip.src || [this.traceVox(tip.p)]; if (tip.node != null) from = tip.node; }
       else if (tip.kind === 'trace') { // extend from the selected trace's end nearest to the click (in XY when its depth is open)
-        const dist = (q) => (deep ? Math.hypot(q[0] - p[0], q[1] - p[1]) : d3(q, p));
+        const dist = (q) => (flatZ ? Math.hypot(q[0] - p[0], q[1] - p[1]) : d3(q, p));
         // not from a split whose two axes are both traced already
         from = tip.ends.filter((n) => goOnAt(t, n, k).ok).reduce((b, n) => (b == null || dist(t.nodes[n]) < dist(t.nodes[b]) ? n : b), null);
         if (from == null) return this.toast('Both axes already leave this split: click near an end to go on from there');
         src = [this.traceVox(t.nodes[from])]; fresh = false;
         ax = goOnAt(t, from, k).x; // an axis end goes on as that axis; a split as the axis it has not got yet
       } else { from = tip.node; src = [this.traceVox(t.nodes[from])]; own = tip.own; fresh = tip.fresh; ax = tip.ax || null; }
-      const G = this.tracePathVox(src, cands, img);
+      let G;
+      if (straight) {
+        const pa = from != null ? t.nodes[from] : tip.p;
+        // On a max projection the click has no depth: of the bright layers under it, the one nearest the start's
+        // depth (the start's own depth if there is none). In a slice it is the slice's.
+        if (flatZ) {
+          const zs = cands.map((c) => c[2] * sp[2]);
+          p[2] = zs.length ? zs.reduce((b, z) => (Math.abs(z - pa[2]) < Math.abs(b - pa[2]) ? z : b)) : pa[2];
+        }
+        G = this.traceStraightPath(pa, p);
+      } else G = this.tracePathVox(src, cands, img);
       if (!G) return;
       this.traceSnapshot();
       if (from == null) from = newNode(t, G.pts[0]);
@@ -3441,14 +3479,14 @@
         const tp = t.tip, name = (k) => (k ? 'chromosome ' + k : 'unassigned');
         if (!tp) this.traceSelInfo.textContent = `Click along a chromosome to trace it (${name(Math.max(0, t.active))}); each click adds a stretch that follows the image (${(app.traceImage() || { name: '?' }).name}, see Trace on), also over existing traces. To extend or join a trace, click near one of its ends (the dots; Shift+click selects it anywhere along it), then a point to extend it, or another trace's end to join the two. A click on a junction (the bar across a ladder's end: a split, or where an axis joined a ladder) starts the strand it still lacks.` +
           (isProjected(app, 'xy') && app.view === 'xy' ? ' On the max projection the depth of each click is chosen by where the track continues; on a single slice clicks are a little more accurate (untick Max projection).' : '');
-        else if (tp.kind === 'point') this.traceSelInfo.textContent = 'Start point set. Click the next point along the chromosome, or a trace to join it (Esc cancels).';
-        else if (tp.kind === 'trace') this.traceSelInfo.textContent = `Trace selected (${name(tp.k)}, ends marked white). Click a point to extend it from its nearest end, or near another trace's end (Shift+click: anywhere on it) to join it on at the closest ends; it stays selected, so you can keep going. Esc, Enter or a right-click lets go.`;
+        else if (tp.kind === 'point') this.traceSelInfo.textContent = 'Start point set. Click the next point along the chromosome (Shift+click: straight there), or a trace to join it (Esc cancels).';
+        else if (tp.kind === 'trace') this.traceSelInfo.textContent = `Trace selected (${name(tp.k)}, ends marked white). Click a point to extend it from its nearest end (Shift+click: straight there), or near another trace's end to join it on at the closest ends; it stays selected, so you can keep going. Esc, Enter or a right-click lets go.`;
         else if (tp.ax) {
           const ai = app.traceAxisImage();
-          this.traceSelInfo.textContent = `Tracing unpaired axis ${tp.ax} of ${name(tp.k)}, on ${ai ? ai.name : (app.traceImage() || { name: '?' }).name + ' (pick the axis channel, e.g. ASY1, under Axes on)'}: click the next point. Tab: axis ${otherAx(tp.ax)}. F, or a click on its partner's end (white dot): the two pair up again there. A click near another trace's end: this axis joins it there (a partner switch). Esc or a double-click finishes (the axis stays unpaired to its end).`;
+          this.traceSelInfo.textContent = `Tracing unpaired axis ${tp.ax} of ${name(tp.k)}, on ${ai ? ai.name : (app.traceImage() || { name: '?' }).name + ' (pick the axis channel, e.g. ASY1, under Axes on)'}: click the next point (Shift+click: straight there). Tab: axis ${otherAx(tp.ax)}. F, or a click on its partner's end (white dot): the two pair up again there. A click near another trace's end: this axis joins it there (a partner switch). Esc or a double-click finishes (the axis stays unpaired to its end).`;
         } else {
           const len = tp.own.reduce((s2, i) => s2 + (t.edges[i] ? t.edges[i].length : 0), 0);
-          this.traceSelInfo.textContent = `Tracing (${name(tp.k)}, ${fmtNum(len)} µm so far): click the next point, or another trace to join it. ${tp.k > 0 ? 'F splits it into its two axes here (asynapsis, a partner switch). ' : ''}Esc, Enter, a double-click, a right-click or a click on the last point finishes; Ctrl+Z takes back the last stretch.`;
+          this.traceSelInfo.textContent = `Tracing (${name(tp.k)}, ${fmtNum(len)} µm so far): click the next point (Shift+click: straight there, where the stretch cannot find its way), or another trace to join it. ${tp.k > 0 ? 'F splits it into its two axes here (asynapsis, a partner switch). ' : ''}Esc, Enter, a double-click, a right-click or a click on the last point finishes; Ctrl+Z takes back the last stretch.`;
         }
         if (tp) this.traceSelInfo.textContent += ' ' + app.traceSuggestInfo();
         return;

@@ -614,7 +614,7 @@
       const used = new Set(N.list.map((r) => r.name));
       if (!name) { let k = 1; while (used.has('Nucleus ' + k)) k++; name = 'Nucleus ' + k; }
       else if (used.has(name)) { let k = 2; while (used.has(`${o.name} (${k})`)) k++; name = `${o.name} (${k})`; }
-      const r = { id, name, box: box.map((v) => Math.round(v)), source: o.source || 'drawn', trace: null, traceRef: null };
+      const r = { id, name, box: box.map((v) => Math.round(v)), source: o.source || 'drawn', trace: null, traceRef: null, note: o.note ? String(o.note) : '' };
       N.list.push(r);
       return r;
     },
@@ -655,6 +655,17 @@
       this.nucSnapshot();
       r.name = name.trim();
       this.ui.refreshNuclei(); this.ui.refreshTrace(); this.requestRender('2d');
+    },
+    /**
+     * A region's notes (free text, per nucleus). They are saved in the regions file (Export…), not in the .traces files:
+     * SNT checks those against the format's DTD and would not keep anything else. Until exported they count as unsaved
+     * (closing the page asks first).
+     */
+    nucSetNote(id, text) {
+      const N = this._nuc, r = N && N.list.find((x) => x.id === id);
+      if (!r || (r.note || '') === text) return;
+      r.note = text;
+      N.notesUnsaved = true;
     },
     /**
      * Select a region (null: the whole image): its trace becomes the one shown and edited (the one shown before is kept
@@ -937,11 +948,11 @@
     },
 
     // ------------------------------------------------------------ files
-    /** Any nucleus's trace (or the whole image's, while a nucleus is shown) with unsaved changes? */
+    /** Any nucleus's trace (or the whole image's, while a nucleus is shown) with unsaved changes, or notes not exported? */
     nucAnyUnsaved() {
       const N = this._nuc;
       if (!N) return false;
-      return N.list.some((r) => unsaved(this.nucTraceOf(r))) || (N.active != null && unsaved(N.imageTrace));
+      return !!N.notesUnsaved || N.list.some((r) => unsaved(this.nucTraceOf(r))) || (N.active != null && unsaved(N.imageTrace));
     },
     /** Export the regions (and the channel roles) as a JSON file. */
     async nucExport() {
@@ -956,12 +967,18 @@
         regions: N.list.map((r) => {
           const t = this.nucTraceOf(r);
           return { name: r.name, source: r.source, voxels: { x: [r.box[0], r.box[3]], y: [r.box[1], r.box[4]], z: [r.box[2], r.box[5]] },
-            um: { x: um(r.box[0], r.box[3], sp[0]), y: um(r.box[1], r.box[4], sp[1]), z: um(r.box[2], r.box[5], sp[2]) }, trace: t && t.file ? t.file.name : null };
+            um: { x: um(r.box[0], r.box[3], sp[0]), y: um(r.box[1], r.box[4], sp[1]), z: um(r.box[2], r.box[5], sp[2]) }, trace: t && t.file ? t.file.name : null,
+            note: r.note || '' };
         }),
       };
       try {
         const res = await saveFileAs(() => new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }), (this.vol ? this.vol.name : 'image') + '_regions.json', { description: 'SynaptoSnap regions', mime: 'application/json', ext: ['.json'] });
-        if (res) this.status(`Saved ${N.list.length} region${N.list.length === 1 ? '' : 's'} to ${res.name}` + (res.handle ? '' : ' (in your downloads)'));
+        if (res) {
+          N.notesUnsaved = false;
+          const nn = N.list.filter((r) => r.note && r.note.trim()).length;
+          this.status(`Saved ${N.list.length} region${N.list.length === 1 ? '' : 's'}` + (nn ? ` (${nn} with notes)` : '') + ` to ${res.name}` + (res.handle ? '' : ' (in your downloads)'));
+          this.ui.refreshNuclei();
+        }
       } catch (e) { this.error('Could not save the regions: ' + e.message); }
     },
     /**
@@ -997,7 +1014,12 @@
         return b[3] > b[0] && b[4] > b[1] && b[5] > b[2] ? b : null;
       };
       const N = this.nucState();
-      if (N.list.length && !(await this.ui.confirmDialog('Replace the regions?', `The ${N.list.length} regions here are replaced by the ${d.regions.length} in ${file.name}. Each trace goes with the new region that holds it (or else one of the same name); a region with a trace that matches none is kept.`, 'Replace'))) return;
+      // notes on regions without a trace go with them (a traced region's notes follow its trace)
+      // (only notes the file does not hold for a region of that name)
+      const inFile = new Set(d.regions.map((g) => g.name + '\u0000' + (typeof g.note === 'string' ? g.note.trim() : '')));
+      const lostNotes = N.list.filter((r) => { const t = this.nucTraceOf(r); return r.note && r.note.trim() && !(t && t.edges && t.edges.length) && !inFile.has(r.name + '\u0000' + r.note.trim()); }).map((r) => r.name);
+      if (N.list.length && !(await this.ui.confirmDialog('Replace the regions?', `The ${N.list.length} regions here are replaced by the ${d.regions.length} in ${file.name}. Each trace goes with the new region that holds it (or else one of the same name); a region with a trace that matches none is kept.` +
+        (lostNotes.length ? `\n\nThe notes on ${lostNotes.join(', ')} (no trace) are lost${N.notesUnsaved ? ' unless you Export first' : ''}.` : ''), 'Replace'))) return;
       this.nucSnapshot();
       this.nucSelect(null, { instant: true });   // (the trace shown goes back to its region)
       const traced = N.list.filter((r) => r.trace && r.trace.edges && r.trace.edges.length);
@@ -1006,20 +1028,25 @@
       for (const g of d.regions) {
         const b = boxOf(g);
         if (!b) { skipped++; continue; }
-        this.nucAdd(b, { name: g.name, source: g.source === 'proposed' ? 'proposed' : 'imported' });
+        this.nucAdd(b, { name: g.name, source: g.source === 'proposed' ? 'proposed' : 'imported', note: typeof g.note === 'string' ? g.note : '' });
       }
       // the traces: to the new region holding most of each (by position, not by name: a region of the same name in
       // another file can be another nucleus), else one of the same name that holds a fair part of it; else their old
       // region stays
       const fresh = N.list.slice(), taken = new Set(), kept = [], grown = [];
+      let carried = 0;
       for (const o of traced) {
         const free = fresh.filter((r) => !taken.has(r)), fit = this.nucRegionFor(o.trace, free);
         const named = free.find((q) => q.name === o.name), byName = named ? this.nucRegionFor(o.trace, [named]) : null;
         const r = fit && fit.f >= 0.5 ? fit.r : byName && byName.f >= 0.2 ? named : null;
         if (!r) { if (fresh.some((q) => q.name === o.name)) o.name += ' (kept)'; N.list.push(o); kept.push(o.name); continue; }
         taken.add(r); r.trace = o.trace; r.traceRef = o.traceRef;
+        // its notes go with it where the file has none for that region (made here, not exported yet)
+        if (o.note && o.note.trim() && !(r.note && r.note.trim())) { r.note = o.note; carried++; }
         if (this.nucFitTrace(r, r.trace)) grown.push(r.name);
       }
+      N.notesUnsaved = carried > 0 || kept.some((nm) => { const o = N.list.find((q) => q.name === nm); return o && o.note && o.note.trim(); });
+      if (carried) notes.push(`${carried} kept ${carried === 1 ? 'its' : 'their'} notes from before (not in the file)`);
       if (kept.length) notes.push(`kept ${kept.join(', ')}: ${kept.length === 1 ? 'its trace lies' : 'their traces lie'} in none of the new regions`);
       if (grown.length) notes.push(`${grown.join(', ')} grew to hold ${grown.length === 1 ? 'its' : 'their'} trace`);
       // channel roles from the file, for channels with no role set here
@@ -1237,7 +1264,8 @@
       return h('details', { class: 'section', open: true },
         explain(h('summary', null, 'Nuclei (several in one image)'), 'One region per nucleus, each with its own trace and its own .traces file. Find nuclei proposes a region around each whole, clean nucleus (on the ZYP1 channel); add, change or delete regions with Edit regions.\n\n' +
           'Click a region to frame it and work on its trace; tracing (automatic or by hand) works inside its region. N / Shift+N go to the next / previous one. Whole image shows every nucleus\'s trace at once.\n\n' +
-          'With one selected, the clipping box sliders (Render tab) change its region, depth included.'),
+          'With one selected, the clipping box sliders (Render tab) change its region, depth included.\n\n' +
+          'Notes: each nucleus has its own (the box under the list, with one selected; ✎ marks those with notes). They are saved in the regions file with Export…, and come back with Import…; the .traces files are left exactly as SNT reads them.'),
         this.nucHost);
     },
     refreshNuclei() {
@@ -1260,7 +1288,7 @@
         h('button', { class: 'primary', title: 'Propose a region around each whole, clean nucleus. Conservative: nuclei cut by the image edge, smeared or damaged ones, fragments and nuclei that cannot be told apart are left out (shown dashed red in Edit regions). Regions you drew, changed or traced are kept.', onclick: () => app.nucFind() }, 'Find nuclei'),
         h('button', { class: editing ? 'on' : null, title: 'Show the whole image with every region: drag to draw a new region, drag a region or its edges to move or resize it, click one to select it, Delete removes it, Ctrl+Z undoes. Esc or this button again goes back to the selected nucleus.', onclick: () => app.nucEditToggle() }, editing ? '✓ Done editing (Esc)' : '✎ Edit regions'),
         h('button', { title: 'Load regions saved with Export. They replace these; each trace goes with the new region that holds it, and a traced region that matches none is kept', onclick: () => app.nucImport() }, 'Import…'),
-        h('button', { disabled: !N.list.length || null, title: 'Save the regions (boxes, names, channel roles) as a .json file', onclick: () => app.nucExport() }, 'Export…'));
+        h('button', { disabled: !N.list.length || null, title: 'Save the regions (boxes, names, notes, channel roles) as a .json file', onclick: () => app.nucExport() }, 'Export…'));
       // the regions
       const tbody = h('tbody'), act = app.nucActive();
       const whole = h('tr', { class: !act ? 'sel' : null, title: 'The whole image, with every nucleus\'s trace shown (in all views); its own trace, if any, is the one edited', onclick: () => app.nucSelect(null) },
@@ -1269,7 +1297,9 @@
       for (const r of N.list) {
         const t = app.nucTraceOf(r), traced = !!(t && t.edges && t.edges.length), sp = app.spacing;
         const nChr = traced && t.summary ? t.summary.rows.filter((x) => x.nSeg).length : 0;
-        const nameCell = h('td', { style: { textAlign: 'left' }, title: 'Double-click to rename' }, r.name);
+        const hasNote = !!(r.note && r.note.trim());
+        const nameCell = h('td', { style: { textAlign: 'left' }, title: 'Double-click to rename' + (hasNote ? '\n\nNotes: ' + r.note.trim() : '') }, r.name,
+          hasNote ? h('span', { class: 'muted', style: { marginLeft: '5px' }, 'aria-label': 'has notes' }, '✎') : null);
         nameCell.addEventListener('dblclick', (ev) => {
           ev.stopPropagation();
           const inp = h('input', { type: 'text', value: r.name, style: { width: '100%' } });
@@ -1293,7 +1323,17 @@
         h('button', { title: 'Open several .traces files at once: each goes to the nucleus whose region holds most of it (a region is made around it where there is none; a nucleus that already has another trace asks first)', onclick: () => SNTTraces.pickTraces(app, { multi: true }) }, 'Open trace files…'));
       host.append(h('label', { class: 'sub' }, 'Channels'), ...roleRows, ...(guessBtn ? [h('div', { class: 'btns' }, guessBtn)] : []), btns);
       if (N.info) host.append(h('p', { class: 'muted small' }, N.info));
-      host.append(table, files);
+      host.append(table);
+      // the selected nucleus's notes: saved in the regions file (Export…), so the .traces files stay as SNT reads them
+      if (act) {
+        const hint = h('span', { class: 'muted small' }, N.notesUnsaved ? '● not exported yet' : '');
+        const ta = h('textarea', { rows: 3, placeholder: 'Notes on this nucleus (stage, quality, anything to come back to)…', 'aria-label': 'Notes on ' + act.name,
+          title: 'Saved with the regions (Export…), one note per nucleus; the .traces files are left as SNT reads them' }, act.note || '');
+        ta.addEventListener('input', () => { app.nucSetNote(act.id, ta.value); hint.textContent = N.notesUnsaved ? '● not exported yet' : ''; });
+        ta.addEventListener('change', () => this.refreshNuclei()); // the ✎ in the list
+        host.append(h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '8px', marginTop: '8px' } }, h('label', { class: 'sub' }, 'Notes on ' + act.name), hint), ta);
+      }
+      host.append(files);
     },
   });
 })();
