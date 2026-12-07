@@ -410,6 +410,12 @@ The data model could already hold this: each node has one synapsed segment and o
     - **Turned 180° about the horizontal:** it became (x, −y) (9 of 9).
     - **Looking down z:** rail a was on the XY view's side at full width at every point (379 of 379).
     - The XY, XZ and YZ views agree with each other (flat ladders with the same `L.flip`).
+- **Widths follow the zoom** (`traceScale`, `traceLineW`, `W_REF`; 2026-12-07, reported). Trace lines used to be a fixed number of screen px wide, so zoomed out they covered more of the image and looked fat.
+  - The widths in `W_CHROM` / `W_AXIS` / `W_MUTED` are now at 60 screen px per µm: a ladder's rails are then ~0.09 µm apart, about a synaptonemal complex. Each view scales them by its own zoom: the slice views by `view.zoom`, the 3D view by px per µm at the middle of the clipping box, measured from 1 µm steps along x, y and z each frame.
+  - Only trace geometry scales (lines marked `geo` in `traceLines`: segments, the white behind a selection, a second chromosome's dashes). Bridges, suggestions, end dots, split rings and bars stay a fixed size, as handles.
+  - Rail spacing, rail width and rung spacing all follow the width (`ladderGap`, `railW`, rungs every 1.85 × the half-gap). `traceAttach` uses the same scaled width, so axes still leave from the rails.
+  - **Limits:** the scale stays between 0.45 and 4. Lines are never under 0.8 px and rails never under 2 px either side of the centre, so zoomed far out the two rails stay apart. Zoomed far in, ladders stop growing at 4 × before they hide the signal.
+  - **Tested** (demo, inv_test.traces): XY at 0.25 / 0.5 / 1 / 2 / 4 × fit gave rail half-gaps 2 / 2 / 3.5 / 7.0 / 10.8 px. 3D at 3 / 2 / 1 / 0.5 / 0.25 × camera distance gave 2 / 2 / 2 / 2.5 / 4.9 px (that pane at 27 px/µm). Axes stayed on their rails; no console errors.
 - **Tested** (scratch rail_test.js, 3 chromosomes, each traced in 3 clicks):
   - each was extended twice from its start end, then from its far end, split, with one axis traced to each side;
   - every node inside a stretch kept rail a on the same side of the line (12 of 12);

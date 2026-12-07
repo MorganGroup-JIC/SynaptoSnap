@@ -10,6 +10,16 @@
   const chainColor = (c) => { const k = Colormaps.labelColor(c + 997); return css(k.map((v) => 0.45 + 0.35 * v)); };
   // line widths (px): pieces assigned to a chromosome are drawn thicker than unassigned ones
   const W_CHROM = 3, W_MUTED = 1.3, W_AXIS = 1.8;
+  // Trace lines have a size in the image, not on screen: the widths above are at W_REF screen px per µm (a ladder's
+  // rails then ~0.09 µm apart, about a synaptonemal complex), and every view scales them by its own zoom, so zooming
+  // out makes them thinner with the image. Within limits: far out they stay wide enough to tell the rails apart, far
+  // in they stop growing before they hide the signal. traceScale(px per µm) sets the scale for the view drawing next.
+  const W_REF = 60, WS_MIN = 0.45, WS_MAX = 4;
+  let WS = 1;
+  window.traceScale = function (pxPerUm) { WS = pxPerUm > 0 ? Math.max(WS_MIN, Math.min(WS_MAX, pxPerUm / W_REF)) : 1; return WS; };
+  /** The width (px) a line from traceLines is drawn at in the view drawing now: trace lines (l.geo) at its scale. */
+  const lineW = (l) => (!l.geo ? l.width : l.halo ? haloW(l.width * WS) : Math.max(0.8, l.width * WS));
+  window.traceLineW = lineW;
   // Hiding is view state only (not undone, not exported): t.hidden holds chromosome numbers, 0 = unassigned pieces.
   const isShown = (t, k) => !t.hidden || !t.hidden.has(k || 0);
   // the region a reference trace was made for: the clipping box (App.roiPart / trace.roi) or the whole image
@@ -421,6 +431,9 @@
   };
   /** Half the width of a ladder drawn for a line of width w (px): where its rails are. */
   const ladderGap = (w) => Math.max(2, 0.9 * w);
+  /** The rails' width for a ladder of line width w (px), and the full width across it (the white behind a selection). */
+  const railW = (w) => Math.max(0.9, 0.45 * w);
+  const haloW = (w) => 2 * ladderGap(w) + railW(w);
   /**
    * A stretch of a synapsed trace (screen points P, in order) drawn as a ladder: the two axes as rails either side of
    * the centre line, with rungs across every few pixels. Two paths for the whole stretch (drawing each tiny segment
@@ -495,7 +508,7 @@
   window.strokeLadder = function (ctx, P, s0, w, g = ladderGap(w), rails = null, side = null) {
     const n = P.length;
     if (n < 2) return;
-    const lw = ctx.lineWidth, step = 5, col = ctx.strokeStyle;
+    const lw = ctx.lineWidth, step = Math.max(3, 1.85 * g), col = ctx.strokeStyle; // rungs spaced with the rails (5 px at 2.7)
     // the rails: offset along the normal at each point (the mean direction of the segments either side)
     const nx = new Float64Array(n), ny = new Float64Array(n);
     let px = 0, py = 0;
@@ -509,7 +522,7 @@
     // the two ends: across the line's direction over its first / last few px (as traceAttach, so axes meet the rails)
     for (const [i, d] of [[0, endDir(P, false)], [n - 1, endDir(P, true)]]) if (d) { nx[i] = -d[1] * g; ny[i] = d[0] * g; }
     // the rails: the chromosome's two axes, each in its own shade (rails: [+normal side, -normal side]) or both in one colour
-    ctx.lineWidth = Math.max(0.9, 0.45 * w);
+    ctx.lineWidth = railW(w);
     ctx.beginPath();
     [1, -1].forEach((sg, r) => {
       if (rails && r) { ctx.stroke(); ctx.beginPath(); }
@@ -551,7 +564,7 @@
       // the ladder's end there, projected as it is drawn: its direction over the last few px and its rail spacing
       const pts = J.scL.pts, cnt = Math.min(pts.length, 60);
       const S = J.scEnd ? pts.slice(pts.length - cnt).map(proj) : pts.slice(0, cnt).map(proj);
-      const P = S[J.scEnd ? S.length - 1 : 0], d = endDir(S, !!J.scEnd), g = ladderGap(J.scL.width);
+      const P = S[J.scEnd ? S.length - 1 : 0], d = endDir(S, !!J.scEnd), g = ladderGap(lineW(J.scL));
       if (!P || !d) continue;
       const nx = -d[1], ny = d[0]; // across the ladder at its end (as strokeLadder)
       const fx = J.scEnd ? d[0] : -d[0], fy = J.scEnd ? d[1] : -d[1]; // out of the ladder, past its end
@@ -2765,14 +2778,14 @@
         const isSel = (sel && sel.type === 'edge' && sel.id === i) || (tipSet && tipSet.has(i));
         // a chromosome's synapsed stretches are drawn as ladders (its two axes as rails), unpaired axes as single thin lines
         const x = axOf(e), out = isSel ? top : k || k2 ? high : low, w = k || !s1 ? (x ? W_AXIS : W_CHROM) : W_MUTED;
-        if (isSel || (editing && (i === t.anchor || (t.linkFrom && t.linkFrom.id === i)))) out.push({ pts: e.pts, color: t.active === DEL && !isSel ? '#ec585b' : '#ffffff', width: (x ? W_CHROM : w) + 3.5 });
+        if (isSel || (editing && (i === t.anchor || (t.linkFrom && t.linkFrom.id === i)))) out.push({ pts: e.pts, color: t.active === DEL && !isSel ? '#ec585b' : '#ffffff', width: x ? W_CHROM : w, geo: true, halo: true });
         if (s1) {
           // an unpaired axis in its homologue's shade of the chromosome colour; a ladder's rails in both shades
-          const L = { pts: e.pts, color: k ? (x ? railColor(k, x) : chromColor(k)) : t.edgeChain ? chainColor(t.edgeChain[i]) : '#9aa0a6', width: isSel ? w + 0.5 : w, ladder: !!(k && !x && this.traceLadders !== false) };
+          const L = { pts: e.pts, color: k ? (x ? railColor(k, x) : chromColor(k)) : t.edgeChain ? chainColor(t.edgeChain[i]) : '#9aa0a6', width: isSel ? w + 0.5 : w, geo: true, ladder: !!(k && !x && this.traceLadders !== false) };
           if (L.ladder) { L.colA = railColor(k, 'a'); L.colB = railColor(k, 'b'); }
           out.push(L); lineOf.set(i, L);
         }
-        if (s2) out.push({ pts: e.pts, color: chromColor(k2), width: W_CHROM, dash: [3, 4] });
+        if (s2) out.push({ pts: e.pts, color: chromColor(k2), width: W_CHROM, geo: true, dash: [3, 4] });
       });
       const atNode = chromsAtNodes(t);
       t.bridges.forEach((b, i) => {
@@ -3027,6 +3040,7 @@
       return d <= depth ? 1 : Math.max(floor, 1 - ((d - depth) / (2 * depth)) * (1 - floor));
     };
     const segs = [], scr = (p) => { const m = map(p); return view.toScreen(m[0] + 0.5, m[1] + 0.5); };
+    window.traceScale(view.zoom); // trace widths follow this view's zoom (px per µm)
     // unpaired axes start from the rails of the ladder they leave (o0 / o1: screen offsets at their first / last point)
     traceAttach(lines.junctions, scr, SIDE_PROJ); // sides as decided in XY (traceSideProj), the same in every view
     // Each line is drawn in runs: stretches inside the clipping box (as in 3D) whose fade (alpha, in steps of 0.05)
@@ -3054,8 +3068,9 @@
     for (const s of segs) {
       const l = s.l, P = s.pts;
       ctx.globalAlpha = s.alpha * (l.alpha != null ? l.alpha : 1);
-      ctx.strokeStyle = l.color; ctx.lineWidth = l.width * (s.alpha < 1 ? 0.55 + 0.45 * s.alpha : 1); ctx.setLineDash(l.dash || []);
-      if (l.ladder) { strokeLadder(ctx, P, s.s0, ctx.lineWidth, ladderGap(l.width), ladderRails(l)); continue; }
+      const lw = lineW(l);
+      ctx.strokeStyle = l.color; ctx.lineWidth = lw * (s.alpha < 1 ? 0.55 + 0.45 * s.alpha : 1); ctx.setLineDash(l.dash || []);
+      if (l.ladder) { strokeLadder(ctx, P, s.s0, ctx.lineWidth, ladderGap(lw), ladderRails(l)); continue; }
       ctx.beginPath(); ctx.moveTo(P[0][0], P[0][1]);
       for (let i = 1; i < P.length; i++) ctx.lineTo(P[i][0], P[i][1]);
       ctx.stroke();

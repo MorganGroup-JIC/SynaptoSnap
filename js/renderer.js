@@ -632,7 +632,8 @@ void main() {
     if (lines.junctions && window.traceAttach) window.traceAttach(lines.junctions, proj, sp);
     for (const l of lines) {
       ctx.globalAlpha = l.alpha != null ? l.alpha : 1;
-      ctx.strokeStyle = l.color; ctx.lineWidth = l.width; ctx.setLineDash(l.dash || []);
+      const lw = window.traceLineW ? window.traceLineW(l) : l.width; // its width at this zoom
+      ctx.strokeStyle = l.color; ctx.lineWidth = lw; ctx.setLineDash(l.dash || []);
       // an axis leaving a ladder starts on its rail and eases onto its own course (tracer-ui.js)
       const S = (l.o0 || l.o1) && window.traceDensify ? window.traceDensify(l, proj).map(proj) : l.pts.map(proj);
       if ((l.o0 || l.o1) && window.traceTaper) window.traceTaper(S, l);
@@ -640,7 +641,7 @@ void main() {
         let run = [], sides = [], s0 = 0, acc = 0, prev = null;
         // a ribbon (l.side) has rail a where l.side puts it, in its own colour; otherwise its side is l.flip's
         const rails = l.side ? [l.colA, l.colB] : window.ladderRails ? window.ladderRails(l) : null;
-        const flush = () => { if (run.length > 1) window.strokeLadder(ctx, run, s0, l.width, undefined, rails, l.side ? sides : null); run = []; sides = []; };
+        const flush = () => { if (run.length > 1) window.strokeLadder(ctx, run, s0, lw, undefined, rails, l.side ? sides : null); run = []; sides = []; };
         S.forEach((s, i) => {
           if (!s) { flush(); prev = null; return; }
           if (prev) acc += Math.hypot(s[0] - prev[0], s[1] - prev[1]);
@@ -725,6 +726,17 @@ void main() {
         (!pl || pl.normal[0] * t[0] + pl.normal[1] * t[1] + pl.normal[2] * t[2] + pl.offset >= 0);
       ctx.lineCap = 'round'; ctx.lineJoin = 'round';
       const proj = (p) => { const t = toTex(p); return inside(t) ? this.project(t, M) : null; };
+      // trace widths follow the zoom (tracer-ui.js traceScale): screen px per µm at the middle of the box, from 1 µm
+      // steps along x, y and z (a turned, scaled projection keeps 2 s² of their squared lengths)
+      if (window.traceScale) {
+        const c = [(box[0] + box[3]) / 2, (box[1] + box[4]) / 2, (box[2] + box[5]) / 2], p0 = this.project(c, M);
+        let ss = 0;
+        if (p0) [[1 / (sx * W3), 0, 0], [0, 1 / (sy * H3), 0], [0, 0, 1 / (sz * D3)]].forEach((d) => {
+          const q = this.project([c[0] + d[0], c[1] + d[1], c[2] + d[2]], M);
+          if (q) ss += (q[0] - p0[0]) ** 2 + (q[1] - p0[1]) ** 2;
+        });
+        window.traceScale(Math.sqrt(ss / 2));
+      }
       for (const set of sets) this.drawTraceSet(ctx, set.lines, set.ends, proj);
     }
     if (o.showAxes) {
