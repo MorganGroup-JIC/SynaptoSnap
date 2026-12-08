@@ -25,6 +25,7 @@ js/tracer-ui.js            tracing results panel, overlays, manual correction
 js/tracepath.js            click-to-click path search through the image (Trace tool)
 js/traces-io.js            SNT (Fiji) .traces import and export
 js/nuclei.js               several nuclei in one image: channel roles, nucleus proposals, regions (one trace each)
+js/loader.js               loading animation while a .czi is decoded (HEI10 coarsening)
 js/renderer.js             WebGL2 volume ray-marcher and camera
 js/slices.js               2D slice compositing and views
 js/ops.js                  processing catalogue (parameters, defaults, help text)
@@ -719,6 +720,14 @@ Rejections of at least 0.3× the typical area are listed with their reason and d
 - when the 3D texture has to be reduced to fit the GPU budget, makes a box-averaged copy of the plane for it.
 
 The result is identical to the single-worker loader: checked voxel for voxel on the 1804 and 1805 stacks at full resolution, binned 2×, and for a Z range with two channels. The ranges, histograms and projections were also identical. A reduced 3D texture differs from the old one by at most one half-float step (rounding of the box means).
+
+**Loading animation (`js/loader.js`, 2026-12-08, requested).** While the planes are decoded, the views are covered by a stylised pachytene bivalent drawn like the app icon (its S, axes, filaments and colours). The two axes pair up from both ends at once, with filaments closing behind the two fronts, and gold HEI10 foci load along the synaptonemal complex and then coarsen to one to three crossover foci.
+
+- **The coarsening** is a small simulation, new for every load (`Hei10Loader.simulate`). 14 foci exchange HEI10 with their nearest neighbours, down the difference in chemical potential (μ = c^−1/3), so big foci drain small ones (Ostwald ripening). It runs until K foci remain: 1, 2 or 3, about 10, 72 and 18 % of the time over 300 runs. It takes about 3 ms.
+- **It follows the load:** pairing takes the first ~29 % of the decoding and coarsening ends as decoding ends (`LoadAnim.progress`, fed from `App.loadPlanes`). The animation eases toward the load fraction, so uneven progress does not make it jump.
+- **When it shows:** only if decoding takes over 200 ms (small files do not flash it). It stays up through "Preparing the views…" and fades out (0.35 s) once the volume is shown (`App.showLoaded`); it is removed at once on cancel or error.
+- **Reduced motion** (the system setting): the final frame, still.
+- Small sizes follow the icon's levels of detail (no filaments, thicker axes, below ~56 px).
 
 **GPU upload.** A layer's 3D texture is filled with one call up to 64 M voxels (slabs above that), instead of one call per slice. The uploaded values are bit-identical to before. A channel's ZYP1 score is computed from its max projection; images over 1.5 M pixels are max-pooled first.
 

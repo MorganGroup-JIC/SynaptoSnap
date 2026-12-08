@@ -8,7 +8,7 @@ SynaptoSnap runs in Edge (or Chrome) on your own computer. It needs no internet 
 
 1. Double-click **`SynaptoSnap.bat`**.
 2. The first time, SynaptoSnap opens in an Edge tab. Click **Install app** in its header. It then has its own window and a Start-menu entry; right-click its taskbar icon to pin it. From then on `SynaptoSnap.bat` opens the installed app, and the pinned app also starts on its own, offline.
-3. Click **Open CZI…** or drag a `.czi` file onto the window. To try things out, **Demo volume** makes synthetic test stacks: a dense SIM-like pachytene nucleus, a sparse one, or a Turing pattern.
+3. Click **Open CZI…** or drag a `.czi` file onto the window. While a large file is decoded, an animation of HEI10 coarsening along a pairing bivalent follows the load: the crossover foci are left when it is done. To try things out, **Demo volume** makes synthetic test stacks: a dense SIM-like pachytene nucleus, a sparse one, or a Turing pattern.
 
 **Online:** the same app runs at <https://morgangroup-jic.github.io/SynaptoSnap/>. Open it in Edge to use it without the files, or click **Install app** there to install that copy instead; it then updates by itself whenever a new version is published. It still runs on your computer, and files you open are never uploaded.
 
