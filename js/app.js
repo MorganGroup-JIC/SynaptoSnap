@@ -264,10 +264,18 @@ class App {
     const meta = this.czi.parseMetadata(r.xml);
     const sel = await this.ui.loadDialog(r.summary, meta, file);
     if (!sel) { this.status('Loading cancelled.'); return; }
-    const res = await this.task('Decoding image data…', (p) => this.loadPlanes(file, sel, p));
-    if (!res) return;
+    // the loading animation over the views follows the decoding (loader.js)
+    const anim = window.LoadAnim;
+    if (anim) anim.show(file.name);
+    const res = await this.task('Decoding image data…', (p) => this.loadPlanes(file, sel, (f, m) => { p(f, m); if (anim) anim.progress(f, m); }));
+    if (!res) { if (anim) anim.hide(true); return; }
+    try { await this.showLoaded(file, handle, r, meta, sel, res); } finally { if (anim) anim.hide(); }
+  }
+  /** The rest of openFile, once the planes are decoded: the volume, its layers and views. */
+  async showLoaded(file, handle, r, meta, sel, res) {
     // big stacks take a moment to go to the GPU: say so before the window is busy with it
     this.status('Preparing the views…');
+    if (window.LoadAnim) window.LoadAnim.progress(1, 'Preparing the views…');
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
     const sc = meta.scaling;
     let sx = sc.x, sy = sc.y || sc.x, sz = sc.z;
