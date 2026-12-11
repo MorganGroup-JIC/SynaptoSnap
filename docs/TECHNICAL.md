@@ -28,6 +28,7 @@ js/nuclei.js               several nuclei in one image: channel roles, nucleus p
 js/loader.js               loading animation while a .czi is decoded (HEI10 coarsening)
 js/renderer.js             WebGL2 volume ray-marcher and camera
 js/slices.js               2D slice compositing and views
+js/depth.js                depth context in the slices: ghosts of nearby planes, depth-coloured max projection
 js/ops.js                  processing catalogue (parameters, defaults, help text)
 js/ui.js, js/app.js        interface and application state
 js/exporter.js             CZI export, snapshots, video, line profiles
@@ -608,6 +609,20 @@ Rejections of at least 0.3× the typical area are listed with their reason and d
 - Edit regions: draw (depth found automatically), resize, move, undo, delete and undo-delete. Labels: 14 031 → 0 → 14 031 voxels;
 - deleting a traced nucleus clears exactly its labels; no errors.
 
+## Depth context in the slices (2026-12-11)
+
+`js/depth.js`. One intensity channel gets depth context. By default it is the channel with the ZYP1 role (Analyze › Nuclei), else the selected layer; the Depth popover can pin another. `compositeSlice` (slices.js) hands that channel to `depthAccumulate` in place of its usual look-up-table pass; every other layer is drawn as before.
+
+- **Single plane (onion skin).** For each pixel, with `b(z)` the channel's displayed brightness (its own contrast and gamma, 0–1):
+  - The plane is drawn as `b(z0)` in white, or through the channel's own colour table.
+  - On each side the ghost is `max over k of b(z0 ± k) · w(k · Δ / R)`, where `Δ` is the slice spacing along the view's axis, `R` the range, and `w` the attenuation curve for that side. Planes outside the clipping box don't count.
+  - The ghosts are added only where the plane is dark, scaled by `max(0, 1 − 1.6 · b(z0))`, so the plane you click on always stays as it is. Their colour is the brighter of pink (`up · (1, 0.3, 0.55)`) and cyan (`down · (0.15, 0.75, 1)`), times 0.85 × strength.
+- **Attenuation curve.** 2–12 points `[x, w]` with `x` from 0 (next to the plane) to 1 (the edge of the range), one list per side, joined by a monotone cubic (Fritsch–Carlson), so the curve never overshoots its points. The ends can be moved only up and down. Weights below 0.004 are skipped. With *Same above and below*, editing one side copies it to the other.
+- **Max projection.** The maximum and the slice it came from (argmax), along the view's axis inside the clipping box, cached per layer and box. The colour is Turbo (its darkest 8 % at each end left out). It runs between the 1st and 99th percentiles of the argmax, weighted by brightness, over pixels brighter than 0.2, so the colours span the depths the tracks cover rather than empty slices. The brightness is `b(max)`.
+- **Axes.** Each slice view uses its own axis: XY along z (neighbours ±W·H in the data), XZ along y (±W), YZ along x (±1).
+- **Speed.** A 1024 × 1024 XY slice with ± 0.6 µm (5 planes a side at 0.1 µm) took 27 ms. The depth-coloured projection of a 1024 × 1024 × 34 stack took 81 ms once; it is then cached. The demo nucleus (231 × 231) went from 1.0 to 2.7 ms per slice.
+- **Settings** (not the on/off switch or the channel) are kept in localStorage under `synaptoSnap.depthContext`. The slice image cache key includes the channel Auto resolves to, since that follows the selected layer.
+
 ## Test nuclei (Demo volume)
 
 
@@ -708,6 +723,11 @@ Rejections of at least 0.3× the typical area are listed with their reason and d
   - **Taking part of one:** three Shift+scroll notches forward and one back moved the end from 1.0 to 1.5 µm without changing slice; `1` then added exactly 1.48 µm. A click on a suggestion 1 µm along it added 0.97 µm.
   - **Number keys:** with a trace in progress, `3` changed nothing and showed the reminder. After **Done** (which then hid itself) `3` picked chromosome 3.
   - **Accuracy:** see the table above.
+- Depth context (2026-12-11), on the dense demo nucleus in Slice and Ortho, with real clicks and drags:
+  - The header switch, the `D` key and the popover all work. Dragging a curve point changed the weights, mirrored to the other side when linked, redrew the slice and was remembered after a reload.
+  - Pixel checks on the composite image: default (white plane, pink and cyan ghosts); *Channel colour* (the plane in the channel's orange); *Above only* (no cyan); *Below only* (no pink); a clipping box one slice thick (no ghosts); a hidden channel (no depth context); Depth off (as before).
+  - Max projection: coloured over the fitted 1.5–3.6 µm. All three Ortho panes worked, each along its own axis; the key moves below a pane's title when the pane is narrow.
+  - Not yet tried on a real .czi in the app.
 - **Not yet tested:** opening the exported files in ZEN or Fiji. Please check one before relying on them.
 
 ## Loading speed

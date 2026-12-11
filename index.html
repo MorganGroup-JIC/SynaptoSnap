@@ -60,7 +60,11 @@
   .brand-icon { width: 24px; height: 24px; vertical-align: -7px; margin-right: 7px; }
   .sep { width: 1px; height: 24px; background: var(--line); margin: 0 4px; }
   .spacer { flex: 1; }
-  #fileLabel { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 32vw; }
+  #fileLabel { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 32vw; min-width: 0; }
+  /* in a narrow window the file name gives way first; the buttons keep their size instead of overlapping */
+  header#top > button, header#top > .seg, header#top > .check, header#top > #depthWrap, header#top > .brand { flex-shrink: 0; }
+  header#top > .hdr-link { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  @media (max-width: 1000px) { #appVer { display: none; } header#top { gap: 6px; } }
   aside { background: var(--panel); overflow-y: auto; padding: 10px 14px 24px; min-height: 0; }
   #left { grid-area: left; border-right: 1px solid var(--line); }
   #right { grid-area: right; border-left: 1px solid var(--line); padding-top: 0; }
@@ -268,6 +272,21 @@
   #zbar .check { margin: 0; white-space: nowrap; }
   #projWrap { margin: 0 0 0 4px; white-space: nowrap; }
   body[data-view="3d"] #projWrap, body:not(.has-data) #projWrap { display: none; }
+  /* depth context in the slices (depth.js) */
+  #depthWrap { display: inline-flex; align-items: center; gap: 2px; margin: 0 0 0 2px; white-space: nowrap; }
+  #depthWrap .check { margin: 0; }
+  #depthMore.on { background: var(--accent); border-color: var(--accent); }
+  body[data-view="3d"] #depthWrap, body:not(.has-data) #depthWrap { display: none; }
+  .depth-pop { position: fixed; z-index: 25; width: 316px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 9px; box-shadow: 0 10px 34px #000a; display: none; }
+  .depth-pop.on { display: block; }
+  .depth-pop p { margin: 4px 0 8px; }
+  .depth-pop .row, .depth-pop .row2 { margin: 4px 0; }
+  .depth-pop-head { display: flex; align-items: center; justify-content: space-between; }
+  .depth-curve-head, .depth-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 8px 0 4px; }
+  .depth-row .check { margin: 0; }
+  .depth-presets { display: inline-flex; gap: 3px; }
+  .depth-curve { display: block; border: 1px solid var(--line); border-radius: 5px; cursor: crosshair; touch-action: none; }
+  .depth-readout { min-height: 16px; margin-top: 3px; }
   ol.log { margin: 4px 0; padding-left: 20px; font-size: 12px; max-height: 200px; overflow: auto; color: var(--text); }
   ol.log li { margin: 2px 0; }
   .checklist { display: flex; flex-direction: column; gap: 0; max-height: 220px; overflow: auto; }
@@ -332,6 +351,7 @@
     <button data-view="ortho" title="Orthogonal XY / XZ / YZ + 3D (3)">Ortho</button>
   </div>
   <label class="check" id="projWrap" title="Show maximum projections instead of single slices: through all Z in Slice; in Ortho, each pane through its own depth (XY along Z, XZ along Y, YZ along X). Inside the clipping box."><input type="checkbox" id="projXY"> Max projection</label>
+  <span id="depthWrap"><label class="check" title="Depth context (D): on a single plane, ghosts of the planes just above (pink) and below (cyan); on a max projection, colours by depth. For one channel, the ZYP1 channel by default."><input type="checkbox" id="depthOn"> Depth</label><button id="depthMore" class="mini" title="Depth settings: channel, range and the attenuation curve">▾</button></span>
   <button id="btnSnap" title="Save the current view as PNG">Snapshot</button>
   <div class="spacer"></div>
   <span id="fileLabel"></span>
@@ -413,6 +433,7 @@
 <script src="js/traces-io.js"></script>
 <script src="js/nuclei.js"></script>
 <script src="js/notes.js"></script>
+<script src="js/depth.js"></script>
 <script>
   window.app = new App();
   document.getElementById('appVer').textContent = 'v' + APP_VERSION;

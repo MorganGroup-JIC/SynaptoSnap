@@ -1139,6 +1139,7 @@ class UI {
         k('R', 'Reset the 3D view'),
         k('T', 'Show / hide all traces'),
         k('M', 'Show / hide the notes placed in the image'),
+        k('D', 'Depth context in the slices on / off (settings: ▾ next to Depth in the header)'),
         sec('Nuclei (Analyze › Nuclei)'),
         k('N · Shift+N', 'Next / previous nucleus: frames it and switches to its trace'),
         k('Drag (✎ Edit regions)', 'On the XY view: draw a new region · drag a region to move it, its edges or corners to resize it · click one to select it'),

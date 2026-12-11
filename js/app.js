@@ -753,6 +753,7 @@ class App {
       } else if (k === 'h' || k === 'H') this.ui.toggleHelp();
       else if ((k === 't' || k === 'T') && this.trace && !e.ctrlKey && !e.metaKey && !e.altKey) this.traceToggleVisible();
       else if ((k === 'm' || k === 'M') && this.pinToggleShown && !e.ctrlKey && !e.metaKey && !e.altKey) this.pinToggleShown(); // notes in the image (notes.js)
+      else if ((k === 'd' || k === 'D') && this.depthToggle && !e.ctrlKey && !e.metaKey && !e.altKey) this.depthToggle(); // depth context in the slices (depth.js)
       else if ((k === '[' || k === ']') && this.trace) this.traceStepSegment(k === ']' ? 1 : -1); // previous / next segment along the chromosome (Segs dropdown)
       else if (k === 'Delete' && this.selected && e.shiftKey) this.removeLayer(this.selectedId);
     });
