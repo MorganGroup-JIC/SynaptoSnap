@@ -3177,7 +3177,7 @@
     traceHit(proj, x, y) {
       const t = this.trace;
       if (!t) return null;
-      if (!t.visible) { if (this.tool === 'trace') this.toast('Traces are hidden — press T (or tick Show traces) to see and click them'); return null; }
+      if (!t.visible) { if (this.tool === 'trace') this.toast('Traces are hidden — press T (or click the eye at the top of the trace table) to see and click them'); return null; }
       if (!t.hidden || !t.hidden.size) return this.tracer.hitTest(t, proj, x, y, 9);
       const atNode = chromsAtNodes(t);
       return this.tracer.hitTest(t, proj, x, y, 9, (i) => edgeShown(t, i), (i) => bridgeShown(t, ...bridgeChroms(t, t.bridges[i], atNode)));
@@ -3210,7 +3210,7 @@
       if (!t) return;
       t.visible = !t.visible;
       this.traceVisChanged();
-      this.toast(t.visible ? 'Traces shown' : 'Traces hidden — press T to show them again');
+      this.toast(t.visible ? 'Traces shown' : 'Traces hidden — press T (or the eye at the top of the trace table) to show them again');
     },
     /**
      * An edit for chromosome k (0 = unassigning) makes sure you can see its result: it shows the traces
@@ -3610,10 +3610,10 @@
           tbody.append(atr);
         }
       });
-      // the unassigned pieces ("none"): shown while there are any, and always in Edit mode. A row like the others: a
+      // the unassigned pieces ("none"): always there. A row like the others: a
       // click highlights them and makes "no chromosome" the active one (new traces are then unassigned); [ and ]
       // step through them, longest first
-      const nUn = segmentOrder(t, 0).flat().length, showNone = nUn > 0 || app.tool === 'trace';
+      const nUn = segmentOrder(t, 0).flat().length, showNone = true;
       if (showNone) {
         const hlOn = !!(hlKs && hlKs.has(0));
         const ur = h('tr', { class: ['unrow', hlOn ? 'sel' : '', isShown(t, 0) ? '' : 'hid', activeK === 0 ? 'act' : ''].filter(Boolean).join(' '),
@@ -3635,20 +3635,24 @@
       addRow.addEventListener('click', () => app.traceNewChromosome());
       tbody.append(addRow);
       const allOpen = rows.filter((r) => r.nSeg).every((r) => this.traceOpen.has(r.id));
+      // the eye in the heading shows or hides all the trace lines at once (key T), as the "Show traces" tick did
+      const allEye = h('button', { type: 'button', class: 'eyebtn' + (t.visible ? '' : ' off'), 'aria-pressed': String(t.visible), 'aria-label': (t.visible ? 'Hide' : 'Show') + ' all traces',
+        title: (t.visible ? 'All traces shown: click to hide them all' : 'All traces hidden: click to show them') + ' (key T), e.g. to look at the image underneath. The eyes below hide single chromosomes, or the unassigned pieces.',
+        onclick: (ev) => { ev.stopPropagation(); app.traceToggleVisible(); } });
+      allEye.innerHTML = t.visible ? EYE_SVG : EYE_OFF_SVG;
       const heads = [
-        h('th', { class: 'eye', title: 'Show / hide' }, h('span', { html: EYE_SVG })),
+        h('th', { class: 'eye' }, allEye),
         h('th', { class: 'id', title: allOpen ? 'Fold every chromosome\'s axes away' : 'Show every chromosome\'s axes', onclick: () => { if (allOpen) this.traceOpen.clear(); else for (const r of rows) if (r.nSeg) this.traceOpen.add(r.id); this.refreshTrace(); } }, h('span', { class: 'twist' + (allOpen ? ' open' : '') }, '▸'), '#'),
         h('th', { class: 'bar', title: 'Length to one scale: synapsed solid, unpaired axes a (top edge, lighter) and b (bottom edge, darker) as thin lines going on from it. Click a bar to change that chromosome\'s colour' }),
         h('th', { title: 'Length of the synapsed part (the SC), gap links included, µm' }, 'Syn. µm'),
         h('th', { class: 'un', title: 'Length of unpaired axis a (where the trace splits), µm' }, 'Unsyn. a'),
         h('th', { class: 'un', title: 'Length of unpaired axis b, µm' }, 'Unsyn. b'),
         h('th', { class: 'status', title: '✓ one path with two ends · ⚠ needs checking (hover for why) · ○ not traced yet' })];
-      host.append(h('div', { class: 'tablewrap' }, h('table', { class: 'data trace-table' }, h('thead', null, h('tr', null, heads)), tbody)));
+      host.append(h('div', { class: 'tablewrap' }, h('table', { class: 'data trace-table' + (t.visible ? '' : ' all-hidden') }, h('thead', null, h('tr', null, heads)), tbody)));
       this.segInfo = h('p', { class: 'muted small seginfo' });
       host.append(this.segInfo);
       const nHid = t.hidden ? t.hidden.size : 0, solo = t.active > 0 ? t.active : 0;
       host.append(
-        check('Show traces (key T)', t.visible, (v) => { t.visible = v; app.traceVisChanged(); }, 'Hide or show all trace lines at once, e.g. to look at the image underneath. The eyes in the table hide single chromosomes, or the unassigned pieces.'),
         check('Draw chromosomes as ladders (two axes)', app.traceLadders !== false, (v) => { app.traceLadders = v; app.requestRender(); }, 'A chromosome\'s synapsed stretches are drawn as two rails with rungs (its two axes, the SC); where a trace splits, the unpaired axes are drawn as single thin lines. Untick for plain lines.'),
         h('div', { class: 'btns' },
           h('button', { disabled: (!nHid && t.visible) || null, title: 'Show every chromosome and the unassigned pieces', onclick: () => app.traceShowOnly(null) }, 'Show all'),

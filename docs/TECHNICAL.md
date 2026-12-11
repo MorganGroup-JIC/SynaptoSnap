@@ -152,7 +152,7 @@ A **trace** here means one continuous line: for a chromosome, its connected piec
 - **One chromosome:** untick it in the first column of the chromosome table. Its lines and ends disappear from every view, and so does its colour in the *Chromosomes* labels layer (slices and 3D; chromosomes 1–32).
 - **Unassigned pieces:** untick the *none* row at the bottom of the table, or click **Hide unassigned**.
 - **Only one chromosome:** pick it (number key or a click on its row), then click **Show only chromosome N**. **Show all** brings everything back.
-- **All trace lines at once:** press `T`, or untick **Show traces**, e.g. to look at the image underneath. The labels layer has its own tick in the Layers panel.
+- **All trace lines at once:** press `T`, or click the eye at the top of the trace table (it replaced the *Show traces* tick, 2026-12-11), e.g. to look at the image underneath. The rows dim while all are hidden. The labels layer has its own tick in the Layers panel.
 
 **Looking at a chromosome's segments.** A chromosome's segments have an order along it (`segmentOrder`): from one end through its segments and gap bridges, piece by piece (longest piece first) when it is in several. The unassigned segments are ordered longest first. Until 2026-12-11 each table row had a **Segs** dropdown listing them; it was removed when the table was slimmed, and `[` / `]` do the same job.
 
@@ -826,7 +826,7 @@ The tracing results took most of the panel: four stat tiles, a warning box repea
 - **The active chromosome in the table** (2026-12-11, requested). The number buttons under *New traces get chromosome* are gone, and the table sets the active chromosome instead (`t.active`, where new traces and Paint go):
   - **Marked:** the active row has an accent edge and ✎. The panel names it on one line: *New traces go to* / *This trace is* (a new trace being drawn) / *Paint gives segments to*.
   - **A row click** (`traceHighlight`) highlights the row and makes it active, as before. A plain click while a new trace is being drawn (`traceDrawingNew`: a start point, or a fresh trace that has not joined another) also gives that trace the number, through `traceDigit(k, …, button)`, which is what the number buttons did.
-  - **The none row** is a row like the others. It is always there in Edit mode, and otherwise while there are unassigned pieces. A click highlights the unassigned pieces and makes "no chromosome" active, so new traces are unassigned. `[` / `]` step through them, and Delete (Edit on) deletes them.
+  - **The none row** is a row like the others. It is always there (at first only in Edit mode or with unassigned pieces, which hid it while not editing; changed 2026-12-11, reported). A click highlights the unassigned pieces and makes "no chromosome" active, so new traces are unassigned. `[` / `]` step through them, and Delete (Edit on) deletes them.
     - In highlights, 0 stands for the unassigned pieces (`inChroms`), not for "no second chromosome". Without that, every unshared segment would have matched.
   - **＋ New chromosome** (`traceNewChromosome`): the lowest number with no segments (`traceFreeNumber`) becomes active. A new trace being drawn takes it too. It does not change the mode or switch editing on.
   - **Select mode:** an *Assign to* menu (chromosomes with segments, *none*, *a new chromosome (N)*) and Delete. Keys 1–9 and 0 still assign, and Shift or the tick still makes a shared segment.

@@ -149,7 +149,7 @@ SynaptoSnap assumes 5 chromosomes unless told otherwise (N in the automatic trac
 - three lengths: **Syn. µm**, **Unsyn. a** and **Unsyn. b**;
 - a status: ✓ one path with two ends, ⚠ to check (hover for why: `branched`, `loop`, `2 pieces`…), ○ not traced yet.
 
-Hovering a row also gives its segments, gaps, ends and share of the total. The table lists the chromosomes traced so far (the expected number is in the summary line: *7/8 chromosomes*), then the *none* row for unassigned pieces (always there while editing) and **＋ New chromosome**.
+Hovering a row also gives its segments, gaps, ends and share of the total. The table lists the chromosomes traced so far (the expected number is in the summary line: *7/8 chromosomes*), then the *none* row for unassigned pieces (always there: click it to make new traces unassigned) and **＋ New chromosome**.
 
 **Colours.** Click a chromosome's bar to pick another colour for it. Its lines, both shades of its axes and its part of the Chromosomes layer follow, in every view. The colour is saved with the traces, as the path's colour in the `.traces` file, and comes back when the file is opened again. Right-click the bar to go back to its usual colour.
 
@@ -247,7 +247,7 @@ While a new trace is being drawn, clicking a row (or ＋) gives that trace the r
 **Seeing what you are doing.**
 
 - On slices, trace parts near the current slice are solid and parts further away fade out (*Solid within ± µm* sets the distance); only the solid parts can be clicked.
-- Click a chromosome's eye in the table to hide it, use **Show only chromosome N** / **Show all**, or **Hide unassigned**. `T` hides or shows all trace lines.
+- Click a chromosome's eye in the table to hide it, use **Show only chromosome N** / **Show all**, or **Hide unassigned**. The eye at the top of the table (or `T`) hides or shows all trace lines at once.
 - The *Chromosomes* labels layer (each chromosome's voxels in its colour) starts hidden; tick it in the Layers panel to see it. The trace lines show the result either way.
 - **Going through a chromosome's segments:** click its row, then `]` goes to its first segment and on to the next, `[` to the previous (starting from its last). The line under the table says which one is shown, its length and depth range. Click the *none* row to do the same with the unassigned pieces, longest first.
 - **Clear chromosome** and **Unassign all** start a chromosome over; **Renumber by length** orders chromosomes from longest to shortest.

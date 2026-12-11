@@ -269,7 +269,8 @@
   .eyebtn:hover { background: var(--ctl-hover, #ffffff1a); }
   .eyebtn.off { color: var(--muted); opacity: .7; }
   table.data th.eye { text-align: center; padding: 4px 2px; }
-  table.data th.eye svg { vertical-align: middle; opacity: .7; }
+  table.data th.eye svg { vertical-align: middle; }
+  table.data.all-hidden tbody { opacity: .45; }   /* all traces hidden (the heading's eye, key T) */
   table.data .id { text-align: left; }
   table.data td.bar, table.data th.bar { width: 40%; min-width: 36px; padding: 2px 6px; }
   /* the bar: synapsed solid; unpaired a and b as 2 px lines going on from it, flush with its top and bottom edges */
