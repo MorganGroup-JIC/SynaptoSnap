@@ -46,6 +46,8 @@ Files with several scenes or time points, or very large files, open a dialog whe
 - **Mouse:** drag rotates (3D) or pans (slices); `Shift`- or right-drag pans 3D; the wheel zooms 3D or changes the slice; `Ctrl`+wheel zooms slices; double-click resets the view. `Space` turns auto-rotate on and off.
 - **Pictures and movies:** PNG snapshots at 1×, 2× or 4× resolution, and a 360° turntable video (WebM).
 - **Arranging the window:** drag the thin line between a side panel and the views to resize the panel, or click the small arrow tab on that line to hide it. In Ortho, drag the lines between the panes (or the dot where they cross) to resize them. Double-click a line to go back to the default. The layout is remembered.
+  - The panels adapt to their own width. In a narrow panel the forms tighten, the chromosome table drops its % and then its Ends column, and at the narrowest labels go above their controls.
+  - In a small window the header drops the Morgan Group link first (it is also in the quick guide, `H`), then the version number, then the app's name, keeping the icon.
 
 ## Processing (Process tab)
 

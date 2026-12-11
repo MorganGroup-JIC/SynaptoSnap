@@ -338,7 +338,7 @@ class App {
     }
     this.selectedId = this.layers.length ? this.layers[0].id : null;
     document.body.classList.add('has-data');
-    $('#fileLabel').textContent = v.name;
+    $('#fileLabel').textContent = v.name; $('#fileLabel').title = v.name;
     document.title = v.name + ' — SynaptoSnap';
     Object.values(this.sliceViews).forEach((s) => { s.zoom = 0; s.offKey = ''; });
     this.layoutViews();

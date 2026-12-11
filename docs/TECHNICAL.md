@@ -731,6 +731,41 @@ Rejections of at least 0.3× the typical area are listed with their reason and d
   - Not yet tried on a real .czi in the app.
 - **Not yet tested:** opening the exported files in ZEN or Fiji. Please check one before relying on them.
 
+## Layout at different sizes (2026-12-11)
+
+The side panels (`aside`) are CSS size containers (`container-type: inline-size`), so their contents follow the panel's own width rather than the window's. A panel can be 180–600 px wide: its default is 300 / 340 px, or 250 / 300 px in windows of 1100 px and less. The rules are at the end of the panel styles in `index.html`; widths are the panel's content width.
+
+- **Chromosome table:**
+  - ≤ 440 px: tighter cells and 11 px text, a narrower Segs menu, and the Status column may wrap.
+  - ≤ 340 px: headings wrap and the % column goes.
+  - ≤ 280 px: the Ends column goes.
+  - It fits without scrolling sideways in panels from 280 to 600 px; below that it scrolls inside its own box.
+- **Forms:**
+  - ≤ 360 px: the label column of two-column rows (`.row2`) narrows from 112 to 100 px.
+  - ≤ 300 px: labels narrow to 80 px and slider rows to 78 / 56 px. Number boxes lose their spin arrows so the value fits, and menus use 12 px text.
+  - ≤ 215 px: labels go above their controls, long buttons may wrap, and the summary tiles stack.
+  - Chrome draws no "…" in a `<select>`, so menus have to be given the room.
+- **Other narrow-panel changes:**
+  - The layer type tags hide at ≤ 250 px.
+  - The voxel-size row is a grid without spin arrows, on two rows at ≤ 250 px.
+  - Rows of colour swatches wrap.
+  - The *Display ·* heading is one line with an ellipsis, with the full name in its tooltip.
+  - In the Export channel list the type goes under the name when they do not fit side by side.
+- **Header:** buttons no longer shrink over each other; the file name gives way first and has the full name as its tooltip. Narrower windows drop, in turn:
+  - the Morgan Group link at ≤ 1180 px (it is also in the quick guide);
+  - the version at ≤ 1000 px;
+  - the app's name at ≤ 860 px (the icon stays).
+- **Edit-mode hint** along the bottom of the XY view: it keeps clear of the scale bar, and wraps onto up to three lines instead of being cut short.
+- **Checked** with a script that measures, in every right-panel tab:
+  - panels and the header scrolling sideways;
+  - elements running past their panel;
+  - menus and boxes whose text does not fit;
+  - buttons whose text overflows;
+  - overlapping controls;
+  - tables scrolling inside their box.
+
+  It ran on the dense demo with two extra channels with long names and an automatic trace, at windows of 840, 1024, 1280, 1440 and 1920 px and panels of 180–600 px, and the results were looked over in screenshots. Before: up to 24 problems per size, including a horizontal scroll bar in the Render tab and a table 89–129 px too wide. After: none at the default panel widths, except menus and boxes showing long user-given names (a derived layer's name, the export file name).
+
 ## Loading speed
 
 **How a file is loaded (2026-11-27).** After the header is read, the planes of the selected scene, time point, channels and Z range are decoded by a pool of background workers: one fewer than the processor cores, at most 8 (`App.loadPlanes`, `CZIReader.plan` / `decodePlane`). Each worker reads whole planes straight from the file, so reads and zstd decompression run in parallel. While it has a plane in hand, each worker also:

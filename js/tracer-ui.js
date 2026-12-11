@@ -3119,13 +3119,21 @@
     if (hint) {
       ctx.globalAlpha = 1; ctx.setLineDash([]);
       ctx.font = '12px Lato, Segoe UI, sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
-      const W = view.host.clientWidth, H = view.host.clientHeight, pad = 7;
-      let txt = hint;
-      while (txt.length > 20 && ctx.measureText(txt).width > W - 24) txt = txt.slice(0, -2);
-      if (txt !== hint) txt = txt.slice(0, -1) + '…';
-      const w = ctx.measureText(txt).width + 2 * pad;
-      ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillRect(8, H - 32, w, 22);
-      ctx.fillStyle = '#ffffff'; ctx.fillText(txt, 8 + pad, H - 21);
+      const W = view.host.clientWidth, H = view.host.clientHeight, pad = 7, LH = 17;
+      // clear of the scale bar in the bottom-right corner; in a narrow view on two lines rather than cut short
+      const room = Math.max(120, W - 24 - 2 * pad - (app.showScaleBar ? 128 : 0));
+      const lines = [];
+      let line = '';
+      for (const word of hint.split(' ')) {
+        const t = line ? line + ' ' + word : word;
+        if (line && ctx.measureText(t).width > room) { lines.push(line); line = word; } else line = t;
+      }
+      if (line) lines.push(line);
+      if (lines.length > 3) { let last = lines[2] + ' ' + lines.slice(3).join(' '); while (last.length > 4 && ctx.measureText(last + '…').width > room) last = last.slice(0, -1); lines.length = 2; lines.push(last + '…'); }
+      const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 2 * pad, bh = 22 + (lines.length - 1) * LH;
+      ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillRect(8, H - 10 - bh, w, bh);
+      ctx.fillStyle = '#ffffff';
+      lines.forEach((l, i) => ctx.fillText(l, 8 + pad, H - 10 - bh + 11 + i * LH));
     }
     ctx.restore();
   };
@@ -3319,9 +3327,9 @@
           h('td', null, h('span', { class: 'swatch', style: { background: chromColor(r.id), width: '14px' } })),
           h('td', null, String(r.id)), h('td', null, fmtNum(r.length)),
           ...(anySplit ? [h('td', null, r.unA ? fmtNum(r.unA) : ''), h('td', null, r.unB ? fmtNum(r.unB) : '')] : []),
-          h('td', null, (r.rel * 100).toFixed(1)),
+          h('td', { class: 'pct' }, (r.rel * 100).toFixed(1)),
           segCell(r.id), h('td', null, r.nGap ? r.nGap + ' (' + fmtNum(r.gapLen) + ')' : '0'),
-          h('td', null, String(r.nEnds)), h('td', { class: r.status === 'ok' ? 'ok' : 'bad' }, r.status));
+          h('td', { class: 'ends' }, String(r.nEnds)), h('td', { class: 'status ' + (r.status === 'ok' ? 'ok' : 'bad') }, r.status));
         tr.addEventListener('click', () => { t.anchor = null; app.traceHighlight(r.id); });
         tbody.append(tr);
       });
@@ -3330,14 +3338,14 @@
         tbody.append(h('tr', { class: 'unrow' + (isShown(t, 0) ? '' : ' hid'), title: 'Pieces not assigned to any chromosome (muted colours)' },
           eye(0, 'the unassigned pieces'),
           h('td', null, h('span', { class: 'swatch', style: { background: '#9aa0a6', width: '14px' } })),
-          h('td', { style: { textAlign: 'left' } }, 'none'), h('td', null, fmtNum(S.unassigned)), ...(anySplit ? [h('td', null, ''), h('td', null, '')] : []), h('td', null, ''), segCell(0), h('td', null, ''), h('td', null, ''), h('td', null, '')));
+          h('td', { style: { textAlign: 'left' } }, 'none'), h('td', null, fmtNum(S.unassigned)), ...(anySplit ? [h('td', null, ''), h('td', null, '')] : []), h('td', { class: 'pct' }, ''), segCell(0), h('td', null, ''), h('td', { class: 'ends' }, ''), h('td', { class: 'status' }, '')));
       }
       const eyeHead = h('th', { title: 'Show / hide' }, '👁');
       const heads = [['', null], ['#', null], [anySplit ? 'Synapsed µm' : 'Length µm', anySplit ? 'Length of the synapsed part (the SC), gap links included' : null],
         ...(anySplit ? [['Unsyn. a', 'Length of unpaired axis a (where the trace split)'], ['Unsyn. b', 'Length of unpaired axis b']] : []),
         ['%', null], ['Segs', 'Number of segments; click it for a list of them to look at one by one'], ['Gaps (µm)', null], ['Ends', null], ['Status', null]];
       host.append(h('div', { class: 'tablewrap' }, h('table', { class: 'data' },
-        h('thead', null, h('tr', null, eyeHead, heads.map(([c, tip]) => h('th', tip ? { title: tip } : null, c)))), tbody)));
+        h('thead', null, h('tr', null, eyeHead, heads.map(([c, tip]) => h('th', { title: tip, class: c === '%' ? 'pct' : c === 'Status' ? 'status' : c === 'Ends' ? 'ends' : null }, c)))), tbody)));
       // the chromosomes' axes followed through splits and joins: synapsed and unsynapsed length of each
       if (anySplit) {
         const hs = homologs(t), hb = h('tbody');
