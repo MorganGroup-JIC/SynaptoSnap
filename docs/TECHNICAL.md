@@ -59,7 +59,7 @@ The icon files in `icons/`, `icon.svg` and `icon.ico` are all drawn by `tools/ma
 
 **Fonts:** everything uses Lato: Regular for text and headings, Light for explanatory paragraphs. Labels drawn on the views (scale bars, axes, nucleus names) use Lato too. The `.woff2` files in `fonts/` are listed in `sw.js` and allowed by `tools/launch.ps1`; a new font file needs adding to both. Characters outside the Latin subset (such as ✓ and ●) fall back to the system font.
 
-**Section explanations:** what a section is for and how to use it is not printed in the panels but attached to the section header with `explain(header, text)` (js/ui.js). A small "i" marks such a header; resting the pointer on it for about half a second, or giving it keyboard focus, opens the text in a callout (Esc, a click or scrolling closes it). Status lines, counts and results stay in the panel.
+**Section explanations:** what a section is for and how to use it is not printed in the panels but attached to the section header with `explain(header, text)` (js/ui.js). A small "i" after the header (`.tip-i`, its letter drawn in CSS so the header's text is unchanged) opens the text in a callout under the header. It opens when the pointer rests on the "i" for about a third of a second (not anywhere on the header: 2026-12-11, requested), when the "i" has keyboard focus, or on a click or Enter on it. A click on the "i" does not open or close the section. Esc, a click elsewhere or scrolling closes it. Status lines, counts and results stay in the panel.
 
 ## How the automatic trace works
 

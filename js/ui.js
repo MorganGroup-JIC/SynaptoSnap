@@ -54,21 +54,26 @@ function check(label, value, onChange, hint) {
   return h('label', { class: 'check', title: hint || null }, c, label);
 }
 /**
- * Section explanations. explain(header, text) gives a section header (an h2, or a section's summary) an explanation, shown
- * in a callout when the pointer rests on the header for a moment or the header has keyboard focus; an empty text
+ * Section explanations. explain(header, text) gives a section header (an h2, or a section's summary) a small ⓘ after
+ * its text; the explanation opens in a callout when the pointer rests on the ⓘ (not on the rest of the header), when
+ * the ⓘ has keyboard focus, or when it is clicked (a click on it does not open or close the section). An empty text
  * removes it. Blank lines in the text separate paragraphs. Returns the header.
  */
 function explain(el, text) {
+  let i = el.querySelector(':scope > .tip-i');
   if (text) {
-    el.dataset.tip = text; el.classList.add('has-tip');
-    if (el.tagName !== 'SUMMARY' && !el.hasAttribute('tabindex')) el.tabIndex = 0;   // so the keyboard reaches it too
-  } else { delete el.dataset.tip; el.classList.remove('has-tip'); }
+    if (!i) {
+      i = h('span', { class: 'tip-i', tabindex: 0, role: 'button', 'aria-label': 'About this section' }); // its "i" is drawn in CSS, so the header's text stays as it is
+      el.append(i);
+    }
+    i.dataset.tip = text; el.classList.add('has-tip');
+  } else { if (i) i.remove(); el.classList.remove('has-tip'); }
   return el;
 }
 (() => {
-  const DELAY = 550, GRACE = 250;   // ms: resting before it opens; time to move onto it before it closes
+  const DELAY = 350, GRACE = 250;   // ms: resting on the ⓘ before it opens; time to move onto the callout before it closes
   let box = null, owner = null, tShow = 0, tHide = 0;
-  const tipOf = (n) => (n && n.closest ? n.closest('.has-tip') : null);
+  const tipOf = (n) => (n && n.closest ? n.closest('.tip-i') : null);
   const ensure = () => {
     if (box) return box;
     box = h('div', { id: 'callout', role: 'tooltip' });
@@ -84,7 +89,7 @@ function explain(el, text) {
     owner = t;
     b.textContent = '';
     for (const para of t.dataset.tip.split(/\n\s*\n/)) b.append(h('p', null, para.trim()));
-    const r = t.getBoundingClientRect(), w = Math.min(340, innerWidth - 16);
+    const r = (t.closest('.has-tip') || t).getBoundingClientRect(), w = Math.min(340, innerWidth - 16);   // under its header
     b.style.width = w + 'px';
     b.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
     b.classList.add('on');
@@ -112,10 +117,14 @@ function explain(el, text) {
     clearTimeout(tShow);
     if (t === owner) hideSoon();
   });
-  document.addEventListener('focusin', (e) => { const t = e.target; if (t.classList && t.classList.contains('has-tip') && t.matches(':focus-visible')) show(t); });
+  document.addEventListener('focusin', (e) => { const t = e.target; if (t.classList && t.classList.contains('tip-i') && t.matches(':focus-visible')) show(t); });
+  // a click on the ⓘ (or Enter / Space on it) opens the explanation at once (Esc, or a click elsewhere, closes it),
+  // and does not open or close the section it is in
+  document.addEventListener('click', (e) => { const t = tipOf(e.target); if (!t) return; e.preventDefault(); e.stopPropagation(); show(t); }, true);
+  document.addEventListener('keydown', (e) => { const t = tipOf(e.target); if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); show(t); } }, true);
   document.addEventListener('focusout', (e) => { if (e.target === owner) hide(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && owner) hide(); }, true);   // Esc still reaches the app
-  document.addEventListener('mousedown', (e) => { if (owner && !box.contains(e.target)) hide(); }, true);
+  document.addEventListener('mousedown', (e) => { if (owner && !box.contains(e.target) && !owner.contains(e.target)) hide(); }, true);
   addEventListener('scroll', (e) => { if (owner && !(box && box.contains(e.target))) hide(); }, true);
   addEventListener('resize', () => { if (owner) hide(); });
 })();

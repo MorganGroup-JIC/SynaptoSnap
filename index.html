@@ -137,12 +137,15 @@
   .trace-file b { color: var(--text); font-weight: 600; }
   .trace-file.unsaved { color: var(--warn); }
   p.desc { color: var(--muted); font-size: 12px; margin: 4px 0 8px; }
-  /* section explanations (explain() in js/ui.js): a small "i" after the header; the text opens in a callout */
-  .has-tip::after { content: "i"; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 11px; height: 11px; margin-left: 6px;
-    border: 1px solid currentColor; border-radius: 50%; font: italic 500 8px/1 Georgia, serif; letter-spacing: 0; text-transform: none; opacity: .6; vertical-align: 1px; }
-  h2.has-tip { cursor: help; }
-  h2.has-tip::after { margin-left: 0; }   /* h2 is a flex row with its own gap */
-  .has-tip:hover::after { opacity: 1; color: var(--accent-text); }
+  /* section explanations (explain() in js/ui.js): a small "i" after the header; resting on it (not the rest of the
+     header), focusing it or clicking it opens the text in a callout */
+  .tip-i { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 11px; height: 11px; margin-left: 6px;
+    border: 1px solid currentColor; border-radius: 50%; font: italic 500 8px/1 Georgia, serif; letter-spacing: 0; text-transform: none; opacity: .6; vertical-align: 1px;
+    cursor: help; position: relative; }
+  .tip-i::after { content: "i" / ""; }   /* drawn, not text: screen readers and textContent see only the header */
+  .tip-i::before { content: ""; position: absolute; inset: -5px; }   /* a slightly larger target than the 11 px circle */
+  h2.has-tip .tip-i { margin-left: 0; }   /* h2 is a flex row with its own gap */
+  .tip-i:hover, .tip-i:focus-visible { opacity: 1; color: var(--accent-text); outline: none; }
   #callout { position: fixed; z-index: 40; padding: 8px 11px; background: var(--ctl); border: 1px solid var(--line-strong); border-radius: 8px;
     box-shadow: 0 8px 24px #000a; color: var(--text); font-size: 12px; line-height: 1.45; opacity: 0; visibility: hidden; pointer-events: none;
     transition: opacity .12s, visibility 0s .12s; }
