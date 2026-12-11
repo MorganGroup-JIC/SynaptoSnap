@@ -11,7 +11,8 @@
  */
 (function () {
   const hex2 = (v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0');
-  const chromHex = (k) => { const c = Colormaps.labelColor(k); return '#' + hex2(c[0]) + hex2(c[1]) + hex2(c[2]); };
+  /** Chromosome k's colour as #rrggbb: the palette's, or (with trace t) the one picked for it in the chromosome table. */
+  const chromHex = (k, t) => { const c = t && t.colors && t.colors[k]; if (c) return c; const p = Colormaps.labelColor(k); return '#' + hex2(p[0]) + hex2(p[1]) + hex2(p[2]); };
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const fmt = (v) => String(Math.round(v * 1e6) / 1e6);
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -73,7 +74,7 @@
       }
       const a = (k) => { const v = el.getAttribute(k); return v == null || v === '' ? null : v; };
       paths.push({
-        id: a('id'), name: a('name') || '', pts,
+        id: a('id'), name: a('name') || '', color: a('color'), pts,
         startson: a('startson'), startsindex: num(el, 'startsindex', NaN), endson: a('endson'), endsindex: num(el, 'endsindex', NaN),
         fitted: a('fitted'), fittedversionof: a('fittedversionof'), usefitted: a('usefitted') === 'true',
       });
@@ -267,9 +268,16 @@
       }
     }
     const n = Math.max(0, ...edgeChrom);
+    // colours picked in the chromosome table come back from the paths SynaptoSnap names "Chromosome N" (other
+    // names keep the palette, so a Fiji file whose paths are all one SNT colour does not make them all alike)
+    const colors = {};
+    for (const p of use) {
+      const m = /^Chromosome (\d+)$/.exec(p.name || ''), c = /^#[0-9a-f]{6}/i.exec(p.color || '');
+      if (m && c && c[0].toLowerCase() !== chromHex(+m[1])) colors[+m[1]] = c[0].toLowerCase();
+    }
     return {
       edges, nodes, edgeChrom: Int32Array.from(edgeChrom), edgeChain: Int32Array.from(edgeChain), tube: { box: tb, data: tube }, warnings, n,
-      nPaths: use.length, nTrees: trees.size, named, nUnassigned: edgeChrom.filter((k) => !k).length,
+      nPaths: use.length, nTrees: trees.size, named, nUnassigned: edgeChrom.filter((k) => !k).length, colors,
     };
   }
 
@@ -407,7 +415,7 @@
       const kind = (x) => (i) => has(i, k) && axOf(E[i]) === x;
       const axes = [];
       for (const x of ['a', 'b']) { const ax = es.filter(kind(x)); if (ax.length) axes.push({ x, items: itemsOf(ax, kind(x)) }); }
-      groups.push({ k, name: 'Chromosome ' + k, color: chromHex(k), items: itemsOf(es.filter(kind(null)), kind(null)), axes });
+      groups.push({ k, name: 'Chromosome ' + k, color: chromHex(k, t), items: itemsOf(es.filter(kind(null)), kind(null)), axes });
     }
     if (o.unassigned) {
       const byChain = new Map();
@@ -527,6 +535,7 @@
         version: this.tracer.VERSION, source: file.name, nPaths: R.nPaths, named: R.named,
         // the file this trace is saved to (handle: null where the browser cannot write files), and the edit count at the last save
         file: { handle, name: file.name, gzip: info.gzip, fromImport: true }, edits: 0, savedEdits: 0,
+        colors: R.colors || {}, // chromosome colours picked in the table (saved as the paths' colours)
       };
       for (const L of [mask, reg ? null : labels]) if (L) L.madeForTrace = this.trace;
       this.selectedLabel = 0;

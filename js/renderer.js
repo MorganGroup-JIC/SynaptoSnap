@@ -439,7 +439,7 @@ uniform sampler2D u_lut; uniform float u_lutRows;
 uniform vec2 u_clim[${N}]; uniform float u_gamma[${N}]; uniform float u_opac[${N}]; uniform float u_iso[${N}];
 uniform float u_density; uniform float u_atten;
 ${decl}
-${labels ? 'uniform usampler3D u_lab; uniform float u_labOpac; uniform uint u_labSel; uniform int u_labOnlySel; uniform uint u_labHide; uniform vec3 u_ldims;' : ''}
+${labels ? 'uniform usampler3D u_lab; uniform float u_labOpac; uniform uint u_labSel; uniform int u_labOnlySel; uniform uint u_labHide; uniform uint u_labCustom; uniform vec3 u_labCol[32]; uniform vec3 u_ldims;' : ''}
 vec2 hitBox(vec3 o, vec3 d, vec3 bmin, vec3 bmax) {
   vec3 inv = 1.0 / d; vec3 t0 = (bmin - o) * inv, t1 = (bmax - o) * inv;
   vec3 tmin = min(t0, t1), tmax = max(t0, t1);
@@ -464,7 +464,8 @@ bool labHidden(uint id) { return id <= 32u && (u_labHide & (1u << (id - 1u))) !=
 vec4 labelShade(uint id, vec3 q, vec3 rdw) {
   vec3 h = 1.0 / u_ldims;
   vec3 g = vec3(occ(id, q + vec3(h.x,0,0)) - occ(id, q - vec3(h.x,0,0)), occ(id, q + vec3(0,h.y,0)) - occ(id, q - vec3(0,h.y,0)), occ(id, q + vec3(0,0,h.z)) - occ(id, q - vec3(0,0,h.z))) / u_ext;
-  vec3 c = labelColor(id);
+  // a colour picked in the chromosome table (chromosomes 1–32), else the palette's
+  vec3 c = id <= 32u && (u_labCustom & (1u << (id - 1u))) != 0u ? u_labCol[id - 1u] : labelColor(id);
   float a = u_labOpac;
   if (u_labSel != 0u) { if (id == u_labSel) { c = mix(c, vec3(1.0), 0.35); a = 1.0; } else a *= 0.25; }
   return vec4(c * shade(-g, rdw), a);
@@ -598,6 +599,8 @@ void main() {
       gl.uniform1ui(L.u_labSel, lab.selected || 0);
       gl.uniform1i(L.u_labOnlySel, lab.onlySelected ? 1 : 0);
       if (L.u_labHide) gl.uniform1ui(L.u_labHide, lab.hide >>> 0);
+      if (L.u_labCustom) gl.uniform1ui(L.u_labCustom, lab.colors ? lab.colors.mask : 0);
+      if (L.u_labCol && lab.colors) gl.uniform3fv(L.u_labCol, lab.colors.rgb);
       gl.uniform3fv(L.u_ldims, t.dims);
     }
     gl.bindVertexArray(this.vao);
