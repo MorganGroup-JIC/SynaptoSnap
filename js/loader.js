@@ -11,6 +11,7 @@
   const TAU = Math.PI * 2;
   // Timeline (ms): pairing, coarsening, hold on the crossover foci, fade.
   const T = { ZIP: 1500, CO0: 1500, CO1: 5200, HOLD: 6400, END: 7200 };
+  const PULSE = 850;   // ms of the crossover pulse (1.1 s) to show before the overlay fades over the rest
   const clamp = (x, a = 0, b = 1) => (x < a ? a : x > b ? b : x);
   const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
   const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
@@ -110,7 +111,7 @@
     const st = {
       N: opts.foci || 14, seedR: rng(opts.seed ?? ((Math.random() * 2 ** 32) >>> 0)),
       staticAt: opts.staticAt ?? null, reduced: !!(mq && mq.matches),
-      progress: null, shown: 0, released: false, t0: performance.now(), last: 0, raf: 0, t: 0,
+      progress: null, shown: 0, released: false, clock: 0, last: 0, raf: 0, t: 0, onDone: null,
       W: 0, H: 0, dpr: 1, P: null, sim: null, dead: false,
     };
     st.sim = simulate((st.seedR() * 2 ** 32) >>> 0, st.N);
@@ -228,23 +229,27 @@
       ctx.globalAlpha = 1;
     }
 
-    function restart(now = performance.now()) {
+    function restart() {
       st.sim = simulate((st.seedR() * 2 ** 32) >>> 0, st.N);
-      st.t0 = now; st.shown = 0; st.released = false;
+      st.clock = 0; st.shown = 0; st.released = false;
     }
 
     function frame(now) {
       st.raf = requestAnimationFrame(frame);
-      const dt = st.last ? now - st.last : 16; st.last = now;
+      // The animation's own clock: a frame advances it by at most 50 ms, so when the window is busy (the volume going
+      // to the GPU) the animation pauses there instead of jumping ahead past the crossover pulse.
+      const dt = st.last ? Math.min(50, now - st.last) : 16; st.last = now;
       let t;
       if (st.progress != null && !st.released) {
-        // Ease toward the moment that matches the load fraction; coarsening ends as loading ends.
+        // Ease toward the moment that matches the load fraction (faster once loading is done); coarsening ends as
+        // loading ends.
         const target = clamp(st.progress) * T.CO1;
-        st.shown = Math.max(st.shown, st.shown + (target - st.shown) * Math.min(1, dt / 250));
+        st.shown = Math.max(st.shown, st.shown + (target - st.shown) * Math.min(1, dt / (st.progress >= 1 ? 100 : 250)));
         t = st.shown;
-        if (st.progress >= 1 && st.shown > T.CO1 - 25) { st.released = true; st.t0 = now - st.shown; }
-      } else t = now - st.t0;
-      if (t >= T.END) { restart(now); t = 0; if (opts.onCycle) opts.onCycle(); }
+        if (st.progress >= 1 && st.shown > T.CO1 - 25) { st.released = true; st.clock = st.shown; }
+      } else t = st.clock += dt;
+      if (st.onDone && t >= T.CO1 + PULSE && (st.released || st.progress == null)) { const f = st.onDone; st.onDone = null; f(); }
+      if (t >= T.END) { restart(); t = 0; if (opts.onCycle) opts.onCycle(); }
       st.t = t;
       render(t);
     }
@@ -264,6 +269,8 @@
 
     return {
       setProgress(p) { st.progress = p; if (p == null) st.released = false; },
+      /** cb once the load is done and the crossover pulse has mostly played (at once when the animation is still). */
+      whenDone(cb) { if (st.raf) st.onDone = cb; else cb(); },
       setReduced(on) { st.reduced = on; sync(); },
       restart() { restart(); sync(); },
       destroy() { st.dead = true; cancelAnimationFrame(st.raf); st.raf = 0; ro.disconnect(); },
@@ -271,8 +278,10 @@
   }
 
   /* The overlay over the views while a .czi is decoded. It appears only when decoding takes longer than a moment
-     (SHOW_AFTER), so a small file does not flash it, and fades out once the views are ready. */
-  const SHOW_AFTER = 200, FADE = 350;
+     (SHOW_AFTER), so a small file does not flash it. Once the views are ready it lets the animation finish (coarsening,
+     then the crossover pulse) and fades out; clicks already go through to the views meanwhile. SAFETY: fade anyway if
+     the animation stalls (frames stop while the window is in the background). */
+  const SHOW_AFTER = 200, FADE = 350, SAFETY = 3000;
   let el = null, anim = null, showT = 0, hideT = 0, frac = 0;
   function build() {
     el = document.createElement('div');
@@ -306,13 +315,18 @@
       el.querySelector('.la-bar > i').style.width = (f * 100).toFixed(1) + '%';
       if (msg) el.querySelector('.la-msg').textContent = msg;
     },
+    /** The views are ready (or, with now, the load was cancelled or failed: gone at once). */
     hide(now) {
       if (!el) return;
       clearTimeout(showT); clearTimeout(hideT);
-      if (anim) anim.setProgress(1);
-      el.classList.remove('on');
-      const done = () => { el.hidden = true; if (anim) { anim.destroy(); anim = null; } };
-      if (now || el.hidden) done(); else hideT = setTimeout(done, FADE);
+      const done = () => { clearTimeout(hideT); el.classList.remove('on', 'ending'); el.hidden = true; if (anim) { anim.destroy(); anim = null; } };
+      if (now || el.hidden || !anim) return done();
+      const a = anim;
+      const fade = () => { if (anim !== a) return; clearTimeout(hideT); el.classList.remove('on'); hideT = setTimeout(done, FADE); };
+      el.classList.add('ending');
+      a.setProgress(1);
+      a.whenDone(fade);
+      hideT = setTimeout(fade, SAFETY);
     },
   };
 
