@@ -619,7 +619,7 @@ class UI {
     host.innerHTML = '';
     if (!L) return;
     const changed = () => app.displayChanged(L);
-    host.append(h('h2', null, 'Display · ' + (L.name.length > 26 ? L.name.slice(0, 25) + '…' : L.name)));
+    host.append(h('h2', { title: L.name }, h('span', { class: 'h2-text' }, 'Display · ' + L.name)));
     if (L.kind === 'intensity') {
       const hw = new HistWidget(app, L, () => { lo.set(L.disp.lo, true); hi.set(L.disp.hi, true); changed(); });
       this.hist = hw;
@@ -1117,6 +1117,7 @@ class UI {
     const sec = (t) => h('tr', { class: 'help-sec' }, h('th', { colspan: 2 }, t));
     this.modal('SynaptoSnap — quick guide', h('div', { class: 'help' },
       h('p', null, 'Open a .czi (drag & drop works), adjust each channel in the left panel, choose a rendering style in the Render tab, process in the Process tab, quantify in Analyze and save a new .czi from Export. Every processing step creates a new layer, so the original data is never changed.'),
+      h('p', { class: 'muted small' }, 'SynaptoSnap is made by the Morgan Group: ', h('a', { href: 'https://morgangroup-jic.github.io/', target: '_blank', rel: 'noopener' }, 'the group\'s website'), ' (opens in a new tab, so your work here stays open).'),
       h('table', null,
         sec('General'),
         k('Ctrl+O', 'Open a .czi image or an SNT .traces file'),
@@ -1139,6 +1140,7 @@ class UI {
         k('R', 'Reset the 3D view'),
         k('T', 'Show / hide all traces'),
         k('M', 'Show / hide the notes placed in the image'),
+        k('D', 'Depth context in the slices on / off (settings: ▾ next to Depth in the header)'),
         sec('Nuclei (Analyze › Nuclei)'),
         k('N · Shift+N', 'Next / previous nucleus: frames it and switches to its trace'),
         k('Drag (✎ Edit regions)', 'On the XY view: draw a new region · drag a region to move it, its edges or corners to resize it · click one to select it'),

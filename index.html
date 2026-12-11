@@ -60,7 +60,13 @@
   .brand-icon { width: 24px; height: 24px; vertical-align: -7px; margin-right: 7px; }
   .sep { width: 1px; height: 24px; background: var(--line); margin: 0 4px; }
   .spacer { flex: 1; }
-  #fileLabel { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 32vw; }
+  #fileLabel { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 32vw; min-width: 0; }
+  /* in a narrow window the file name gives way first; the buttons keep their size instead of overlapping */
+  header#top > button, header#top > .seg, header#top > .check, header#top > #depthWrap, header#top > .brand { flex-shrink: 0; }
+  /* narrow windows: the group link goes (it is in the quick guide too), then the version, then the app's name (the icon stays) */
+  @media (max-width: 1180px) { header#top > .hdr-link, header#top > .sep:has(+ .hdr-link) { display: none; } }
+  @media (max-width: 1000px) { #appVer { display: none; } header#top { gap: 6px; } }
+  @media (max-width: 860px) { .brand { font-size: 0; margin-right: 0; } .brand-icon { margin-right: 0; } }
   aside { background: var(--panel); overflow-y: auto; padding: 10px 14px 24px; min-height: 0; }
   #left { grid-area: left; border-right: 1px solid var(--line); }
   #right { grid-area: right; border-left: 1px solid var(--line); padding-top: 0; }
@@ -255,6 +261,64 @@
   table.data tr.unrow { cursor: default; color: var(--muted); }
   table.data td.ok { color: var(--ok); }
   table.data td.bad { color: var(--warn); }
+  /* ------------------------------------------------------------------ narrow side panels
+     The side panels are containers: their forms and tables follow the panel's own width (180–600 px, set by dragging
+     its edge, and narrower defaults in small windows), not the window's. */
+  aside { container-type: inline-size; }
+  .inline { flex-wrap: wrap; }
+  h2 .h2-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .vox-row > div { display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr) auto; }
+  .vox-row input.vox { width: 100%; -moz-appearance: textfield; appearance: textfield; }
+  .vox-row input.vox::-webkit-inner-spin-button, .vox-row input.vox::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  /* the chromosome tables: tighter cells, then wrapped headings and fewer columns, so they fit the panel without
+     scrolling sideways (below ~240 px they scroll inside their box) */
+  @container (max-width: 440px) {
+    table.data { font-size: 11px; }
+    table.data th { padding: 4px 2px; }
+    table.data td { padding: 2px 2px; }
+    table.data td.segs { padding: 1px 1px 1px 3px; }
+    table.data select.segmenu { width: 46px; font-size: 11px; }
+    table.data td.status { white-space: normal; text-align: left; }
+  }
+  @container (max-width: 340px) {
+    table.data th { white-space: normal; vertical-align: bottom; }
+    table.data .pct { display: none; }
+    table.data select.segmenu { width: 40px; }
+    table.data td.eye { padding: 0 1px 0 2px; }
+  }
+  @container (max-width: 280px) { table.data .ends { display: none; } }
+  @container (max-width: 360px) { .row2 { grid-template-columns: 100px minmax(0, 1fr); } }
+  @container (max-width: 300px) {
+    .row { grid-template-columns: 78px minmax(0, 1fr) 56px; gap: 6px; }
+    .row input[type=number] { appearance: textfield; -moz-appearance: textfield; }   /* no spin arrows: the value gets the room */
+    .row input[type=number]::-webkit-inner-spin-button, .row input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+    .row2 { grid-template-columns: 80px minmax(0, 1fr); gap: 6px; }
+    select { font-size: 12px; padding-left: 5px; padding-right: 2px; }
+    .seg button { padding: 5px 7px; }
+    .tabs button { font-size: 12px; padding-left: 2px; padding-right: 2px; }
+  }
+  @container (max-width: 250px) {
+    .seg.grid3 button, .seg.grid4 button { font-size: 11.5px; padding-left: 1px; padding-right: 1px; }
+    .tabs button { font-size: 11.5px; letter-spacing: -.01em; }
+    .ltag { display: none; }
+    .vox-row > div { grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr); row-gap: 4px; }
+    .vox-row > div > button { grid-column: span 2; }
+  }
+  /* the narrowest panels (down to 180 px): labels above their controls, so menus and boxes get the whole width;
+     long buttons may wrap, tiles stack */
+  @container (max-width: 215px) {
+    .row { grid-template-columns: minmax(0, 1fr) 56px; row-gap: 1px; }
+    .row > label { grid-column: 1 / -1; }
+    .row2 { grid-template-columns: minmax(0, 1fr); row-gap: 2px; }
+    .checks { grid-template-columns: 1fr; }
+    aside button { white-space: normal; }
+    .seg.grid3 button { font-size: 10.5px; }
+    .stats { grid-template-columns: 1fr; }
+  }
+  @container (max-width: 200px) { .seg.grid3 button { font-size: 10px; letter-spacing: -.02em; } }
+  /* export channel list: the type goes under the name when they do not fit side by side */
+  .checklist .check { flex-wrap: wrap; row-gap: 0; }
+  .checklist .check > .muted { margin-left: auto; }
   body.tool-trace .slice-canvas, body.tool-trace #overlay { cursor: pointer; }
   body.tool-regions .slice-canvas { cursor: crosshair; }
   button.mini { padding: 0 6px; min-width: 0; line-height: 16px; font-size: 13px; }
@@ -269,6 +333,24 @@
   #zbar .check { margin: 0; white-space: nowrap; }
   #projWrap { margin: 0 0 0 4px; white-space: nowrap; }
   body[data-view="3d"] #projWrap, body:not(.has-data) #projWrap { display: none; }
+  /* depth context in the slices (depth.js) */
+  #depthWrap { display: inline-flex; align-items: center; gap: 2px; margin: 0 0 0 2px; white-space: nowrap; }
+  #depthWrap .check { margin: 0; }
+  #depthMore.on { background: var(--accent); border-color: var(--accent); }
+  body[data-view="3d"] #depthWrap, body:not(.has-data) #depthWrap { display: none; }
+  .depth-pop { position: fixed; z-index: 25; width: 316px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 9px; box-shadow: 0 10px 34px #000a; display: none; }
+  .depth-pop.on { display: block; }
+  .depth-pop p { margin: 4px 0 8px; }
+  .depth-pop .row, .depth-pop .row2 { margin: 4px 0; }
+  .depth-pop-head { display: flex; align-items: center; justify-content: space-between; }
+  .depth-curve-head, .depth-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 8px 0 4px; }
+  .depth-row .check { margin: 0; }
+  .depth-presets { display: inline-flex; gap: 3px; }
+  .depth-curve { display: block; border: 1px solid var(--line); border-radius: 5px; cursor: crosshair; touch-action: none; }
+  .depth-readout { min-height: 16px; margin-top: 3px; }
+  .depth-cols { display: flex; align-items: center; gap: 6px; }
+  .depth-cols label { display: inline-flex; align-items: center; gap: 3px; color: var(--text); }
+  .depth-cols input[type="color"] { width: 26px; height: 20px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: none; cursor: pointer; }
   ol.log { margin: 4px 0; padding-left: 20px; font-size: 12px; max-height: 200px; overflow: auto; color: var(--text); }
   ol.log li { margin: 2px 0; }
   .checklist { display: flex; flex-direction: column; gap: 0; max-height: 220px; overflow: auto; }
@@ -278,6 +360,7 @@
   .modal.hidden { display: none; }
   .dialog { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 20px; width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow: auto; box-shadow: 0 10px 40px #000a; }
   .dialog h3 { margin: 0 0 10px; font-size: 15px; }
+  .dialog a { color: var(--accent-text); }
   .help table td { padding: 3px 12px 3px 0; vertical-align: top; }
   kbd { background: var(--ctl); border: 1px solid var(--line); border-radius: 3px; padding: 0 5px; font: inherit; font-size: 11px; white-space: nowrap; }
   #toast { position: fixed; left: 50%; bottom: 44px; transform: translate(-50%, 20px); background: var(--ctl); border: 1px solid var(--line); border-left: 3px solid var(--accent); padding: 9px 14px; border-radius: 7px; opacity: 0; pointer-events: none; transition: all .2s; z-index: 30; max-width: 70vw; box-shadow: 0 6px 24px #0008; }
@@ -333,6 +416,7 @@
     <button data-view="ortho" title="Orthogonal XY / XZ / YZ + 3D (3)">Ortho</button>
   </div>
   <label class="check" id="projWrap" title="Show maximum projections instead of single slices: through all Z in Slice; in Ortho, each pane through its own depth (XY along Z, XZ along Y, YZ along X). Inside the clipping box."><input type="checkbox" id="projXY"> Max projection</label>
+  <span id="depthWrap"><label class="check" title="Depth context (D): on a single plane, ghosts of the planes just above and below (pink and cyan unless changed in ▾); on a max projection, colours by depth. For one channel, the ZYP1 channel by default."><input type="checkbox" id="depthOn"> Depth</label><button id="depthMore" class="mini" title="Depth settings: channel, range and the attenuation curve">▾</button></span>
   <button id="btnSnap" title="Save the current view as PNG">Snapshot</button>
   <div class="spacer"></div>
   <span id="fileLabel"></span>
@@ -414,6 +498,7 @@
 <script src="js/traces-io.js"></script>
 <script src="js/nuclei.js"></script>
 <script src="js/notes.js"></script>
+<script src="js/depth.js"></script>
 <script>
   window.app = new App();
   document.getElementById('appVer').textContent = 'v' + APP_VERSION;

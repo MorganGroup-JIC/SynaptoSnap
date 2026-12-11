@@ -119,9 +119,12 @@ function compositeSlice(app, axis, index, preview) {
   const src = (L) => (!proj ? L.data : axis !== 'xy' ? projectedSide(app, L, axis, app.roiBox()) : clip ? projectedXY(app, L, clip.z0, clip.z1, rect) : projectedXY(app, L));
   const acc = new Uint16Array(n * 3);
   const layers = app.layers.slice().reverse().filter((L) => L.disp.visible);
+  // depth context (depth.js): one channel drawn with ghosts of the nearby planes, or coloured by depth when projected
+  const dc = window.depthFor ? depthFor(app, axis, proj) : null;
   // intensity layers: additive
   for (const L of layers) {
     if (L.kind !== 'intensity') continue;
+    if (dc && L === dc.L) { depthAccumulate(app, dc, index, { w, base, du, dv, U0, U1, V0, V1 }, acc); continue; }
     const lut = layerLUT(L), t = lut.tab, a = src(L);
     if (lut.mode === 'direct') {
       for (let v = V0; v < V1; v++) {
@@ -300,7 +303,7 @@ class SliceView {
     const idx = this.index;
     const pv = app.previewState();
     const proj = isProjected(app, this.axis);
-    const key = this.axis + '|' + (proj ? 'mip' : idx) + '|' + app.displayVersion + '|' + (pv ? pv.key : '') + '|' + app.selectedLabel + '|' + app.rs.box.join(',');
+    const key = this.axis + '|' + (proj ? 'mip' : idx) + '|' + app.displayVersion + '|' + (pv ? pv.key : '') + '|' + app.selectedLabel + '|' + app.rs.box.join(',') + (window.depthKey ? '|' + depthKey(app) : '');
     if (key !== this.offKey) {
       const img = compositeSlice(app, this.axis, idx, pv);
       this.off.width = img.width; this.off.height = img.height;
@@ -364,6 +367,7 @@ class SliceView {
       ctx.font = '11px Lato, Segoe UI, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
       ctx.fillText(fmtLen(nice), X - len / 2, Y - 5);
     }
+    if (window.drawDepthKey) drawDepthKey(this, ctx, proj);   // key for the depth colours (depth.js)
     const name = this.axis.toUpperCase();
     const coord = this.axis === 'xy' ? 'z' : this.axis === 'xz' ? 'y' : 'x';
     const sp = this.axis === 'xy' ? app.spacing[2] : this.axis === 'xz' ? app.spacing[1] : app.spacing[0];

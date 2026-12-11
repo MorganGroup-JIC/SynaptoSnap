@@ -28,6 +28,7 @@ js/nuclei.js               several nuclei in one image: channel roles, nucleus p
 js/loader.js               loading animation while a .czi is decoded (HEI10 coarsening)
 js/renderer.js             WebGL2 volume ray-marcher and camera
 js/slices.js               2D slice compositing and views
+js/depth.js                depth context in the slices: ghosts of nearby planes, depth-coloured max projection
 js/ops.js                  processing catalogue (parameters, defaults, help text)
 js/ui.js, js/app.js        interface and application state
 js/exporter.js             CZI export, snapshots, video, line profiles
@@ -608,6 +609,20 @@ Rejections of at least 0.3× the typical area are listed with their reason and d
 - Edit regions: draw (depth found automatically), resize, move, undo, delete and undo-delete. Labels: 14 031 → 0 → 14 031 voxels;
 - deleting a traced nucleus clears exactly its labels; no errors.
 
+## Depth context in the slices (2026-12-11)
+
+`js/depth.js`. One intensity channel gets depth context. By default it is the channel with the ZYP1 role (Analyze › Nuclei), else the selected layer; the Depth popover can pin another. `compositeSlice` (slices.js) hands that channel to `depthAccumulate` in place of its usual look-up-table pass; every other layer is drawn as before.
+
+- **Single plane (onion skin).** For each pixel, with `b(z)` the channel's displayed brightness (its own contrast and gamma, 0–1):
+  - The plane is drawn as `b(z0)` in white, or through the channel's own colour table.
+  - On each side the ghost is `max over k of b(z0 ± k) · w(k · Δ / R)`, where `Δ` is the slice spacing along the view's axis, `R` the range, and `w` the attenuation curve for that side. Planes outside the clipping box don't count.
+  - The ghosts are added only where the plane is dark, scaled by `max(0, 1 − 1.6 · b(z0))`, so the plane you click on always stays as it is. Their colour is the brighter of `up · C_above` and `down · C_below`, times 0.85 × strength. The two colours can be picked in the popover; the defaults are pink `#ff4d8c` and cyan `#26bfff`.
+- **Attenuation curve.** 2–12 points `[x, w]` with `x` from 0 (next to the plane) to 1 (the edge of the range), one list per side, joined by a monotone cubic (Fritsch–Carlson), so the curve never overshoots its points. The ends can be moved only up and down. Weights below 0.004 are skipped. With *Same above and below*, editing one side copies it to the other.
+- **Max projection.** The maximum and the slice it came from (argmax), along the view's axis inside the clipping box, cached per layer and box. The colour is Turbo (its darkest 8 % at each end left out). It runs between the 1st and 99th percentiles of the argmax, weighted by brightness, over pixels brighter than 0.2, so the colours span the depths the tracks cover rather than empty slices. The brightness is `b(max)`.
+- **Axes.** Each slice view uses its own axis: XY along z (neighbours ±W·H in the data), XZ along y (±W), YZ along x (±1).
+- **Speed.** A 1024 × 1024 XY slice with ± 0.6 µm (5 planes a side at 0.1 µm) took 27 ms. The depth-coloured projection of a 1024 × 1024 × 34 stack took 81 ms once; it is then cached. The demo nucleus (231 × 231) went from 1.0 to 2.7 ms per slice.
+- **Settings** (not the on/off switch or the channel) are kept in localStorage under `synaptoSnap.depthContext`. The slice image cache key includes the channel Auto resolves to, since that follows the selected layer.
+
 ## Test nuclei (Demo volume)
 
 
@@ -708,7 +723,48 @@ Rejections of at least 0.3× the typical area are listed with their reason and d
   - **Taking part of one:** three Shift+scroll notches forward and one back moved the end from 1.0 to 1.5 µm without changing slice; `1` then added exactly 1.48 µm. A click on a suggestion 1 µm along it added 0.97 µm.
   - **Number keys:** with a trace in progress, `3` changed nothing and showed the reminder. After **Done** (which then hid itself) `3` picked chromosome 3.
   - **Accuracy:** see the table above.
+- Depth context (2026-12-11), on the dense demo nucleus in Slice and Ortho, with real clicks and drags:
+  - The header switch, the `D` key and the popover all work. Dragging a curve point changed the weights, mirrored to the other side when linked, redrew the slice and was remembered after a reload.
+  - Pixel checks on the composite image: default (white plane, pink and cyan ghosts); *Channel colour* (the plane in the channel's orange); *Above only* (no cyan); *Below only* (no pink); a clipping box one slice thick (no ghosts); a hidden channel (no depth context); Depth off (as before).
+  - Max projection: coloured over the fitted 1.5–3.6 µm. All three Ortho panes worked, each along its own axis; the key moves below a pane's title when the pane is narrow.
+  - Ghost colours: picking green for *above* turned the higher ghosts green (no pink left) and was remembered; ⇄ swapped the colours and both pickers; ↺ restored pink and cyan.
+  - Not yet tried on a real .czi in the app.
 - **Not yet tested:** opening the exported files in ZEN or Fiji. Please check one before relying on them.
+
+## Layout at different sizes (2026-12-11)
+
+The side panels (`aside`) are CSS size containers (`container-type: inline-size`), so their contents follow the panel's own width rather than the window's. A panel can be 180–600 px wide: its default is 300 / 340 px, or 250 / 300 px in windows of 1100 px and less. The rules are at the end of the panel styles in `index.html`; widths are the panel's content width.
+
+- **Chromosome table:**
+  - ≤ 440 px: tighter cells and 11 px text, a narrower Segs menu, and the Status column may wrap.
+  - ≤ 340 px: headings wrap and the % column goes.
+  - ≤ 280 px: the Ends column goes.
+  - It fits without scrolling sideways in panels from 280 to 600 px; below that it scrolls inside its own box.
+- **Forms:**
+  - ≤ 360 px: the label column of two-column rows (`.row2`) narrows from 112 to 100 px.
+  - ≤ 300 px: labels narrow to 80 px and slider rows to 78 / 56 px. Number boxes lose their spin arrows so the value fits, and menus use 12 px text.
+  - ≤ 215 px: labels go above their controls, long buttons may wrap, and the summary tiles stack.
+  - Chrome draws no "…" in a `<select>`, so menus have to be given the room.
+- **Other narrow-panel changes:**
+  - The layer type tags hide at ≤ 250 px.
+  - The voxel-size row is a grid without spin arrows, on two rows at ≤ 250 px.
+  - Rows of colour swatches wrap.
+  - The *Display ·* heading is one line with an ellipsis, with the full name in its tooltip.
+  - In the Export channel list the type goes under the name when they do not fit side by side.
+- **Header:** buttons no longer shrink over each other; the file name gives way first and has the full name as its tooltip. Narrower windows drop, in turn:
+  - the Morgan Group link at ≤ 1180 px (it is also in the quick guide);
+  - the version at ≤ 1000 px;
+  - the app's name at ≤ 860 px (the icon stays).
+- **Edit-mode hint** along the bottom of the XY view: it keeps clear of the scale bar, and wraps onto up to three lines instead of being cut short.
+- **Checked** with a script that measures, in every right-panel tab:
+  - panels and the header scrolling sideways;
+  - elements running past their panel;
+  - menus and boxes whose text does not fit;
+  - buttons whose text overflows;
+  - overlapping controls;
+  - tables scrolling inside their box.
+
+  It ran on the dense demo with two extra channels with long names and an automatic trace, at windows of 840, 1024, 1280, 1440 and 1920 px and panels of 180–600 px, and the results were looked over in screenshots. Before: up to 24 problems per size, including a horizontal scroll bar in the Render tab and a table 89–129 px too wide. After: none at the default panel widths, except menus and boxes showing long user-given names (a derived layer's name, the export file name).
 
 ## Loading speed
 

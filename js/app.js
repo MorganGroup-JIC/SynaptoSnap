@@ -338,7 +338,7 @@ class App {
     }
     this.selectedId = this.layers.length ? this.layers[0].id : null;
     document.body.classList.add('has-data');
-    $('#fileLabel').textContent = v.name;
+    $('#fileLabel').textContent = v.name; $('#fileLabel').title = v.name;
     document.title = v.name + ' — SynaptoSnap';
     Object.values(this.sliceViews).forEach((s) => { s.zoom = 0; s.offKey = ''; });
     this.layoutViews();
@@ -753,6 +753,7 @@ class App {
       } else if (k === 'h' || k === 'H') this.ui.toggleHelp();
       else if ((k === 't' || k === 'T') && this.trace && !e.ctrlKey && !e.metaKey && !e.altKey) this.traceToggleVisible();
       else if ((k === 'm' || k === 'M') && this.pinToggleShown && !e.ctrlKey && !e.metaKey && !e.altKey) this.pinToggleShown(); // notes in the image (notes.js)
+      else if ((k === 'd' || k === 'D') && this.depthToggle && !e.ctrlKey && !e.metaKey && !e.altKey) this.depthToggle(); // depth context in the slices (depth.js)
       else if ((k === '[' || k === ']') && this.trace) this.traceStepSegment(k === ']' ? 1 : -1); // previous / next segment along the chromosome (Segs dropdown)
       else if (k === 'Delete' && this.selected && e.shiftKey) this.removeLayer(this.selectedId);
     });
