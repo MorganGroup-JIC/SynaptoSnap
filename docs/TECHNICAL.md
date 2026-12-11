@@ -725,7 +725,8 @@ The result is identical to the single-worker loader: checked voxel for voxel on 
 
 - **The coarsening** is a small simulation, new for every load (`Hei10Loader.simulate`). 14 foci exchange HEI10 with their nearest neighbours, down the difference in chemical potential (μ = c^−1/3), so big foci drain small ones (Ostwald ripening). It runs until K foci remain: 1, 2 or 3, about 10, 72 and 18 % of the time over 300 runs. It takes about 3 ms.
 - **It follows the load:** pairing takes the first ~29 % of the decoding and coarsening ends as decoding ends (`LoadAnim.progress`, fed from `App.loadPlanes`). The animation eases toward the load fraction, so uneven progress does not make it jump.
-- **When it shows:** only if decoding takes over 200 ms (small files do not flash it). It stays up through "Preparing the views…" and fades out (0.35 s) once the volume is shown (`App.showLoaded`); it is removed at once on cancel or error.
+- **When it shows:** only if decoding takes over 200 ms (small files do not flash it). It stays up through "Preparing the views…". Once the volume is shown (`App.showLoaded`), it finishes: coarsening catches up, the crossover foci pulse, and then it fades out (0.35 s), about 1–1.5 s in all. Clicks already go through to the views meanwhile. It is removed at once on cancel or error, and fades after 3 s anyway if its frames stall (window in the background).
+- **Its own clock:** each frame advances the animation by at most 50 ms, so while the window is busy (the volume going to the GPU) it pauses instead of jumping past the pulse (2026-12-11, fixing a pulse that never showed).
 - **Reduced motion** (the system setting): the final frame, still.
 - Small sizes follow the icon's levels of detail (no filaments, thicker axes, below ~56 px).
 
