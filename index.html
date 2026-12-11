@@ -120,6 +120,7 @@
   .seg.grid4 button + button { border-left: 1px solid var(--line); }
   details.moretools { margin: 4px 0 2px; }
   details.moretools > summary { cursor: pointer; color: var(--muted); font-size: 11.5px; margin-bottom: 4px; }
+  details.notes-fold { margin-top: 8px; }
   .check { display: flex; gap: 7px; align-items: center; margin: 5px 0; color: var(--muted); cursor: pointer; }
   .check input { accent-color: var(--accent); margin: 0; }
   .checks { display: grid; grid-template-columns: 1fr 1fr; column-gap: 8px; }
@@ -163,6 +164,7 @@
   .layer-row.points { grid-template-columns: 18px 26px 1fr auto auto; cursor: default; }
   .layer-row .eye { accent-color: var(--accent); margin: 0; cursor: pointer; }
   .swatch { display: inline-block; width: 26px; height: 12px; border-radius: 3px; border: 1px solid #0006; flex: none; }
+  /* a colour box that opens the colour picker (chromosome table): the native input covers it, invisible */
   .lname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ltag { font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; text-transform: uppercase; letter-spacing: .04em; }
   .ltag.mask { color: #f6acad; border-color: #6c3438; }   /* coral tint */
@@ -249,11 +251,6 @@
   table.data tr.sel { background: #7f9bc438; }
   .infobox { border: 1px solid #414f62; background: #243141; color: var(--accent-text); border-radius: 6px; padding: 6px 8px; font-size: 12px; margin: 6px 0; }
   .warnbox { border: 1px solid #67591e; background: #24200f; color: #edda83; border-radius: 6px; padding: 6px 8px; font-size: 12px; margin: 6px 0; }
-  .chrom-keys button { flex: 0 0 auto; min-width: 34px; border-width: 2px; font-weight: 600; }
-  table.data td.segs { padding: 1px 2px 1px 6px; }
-  table.data select.segmenu { width: 60px; padding: 0 2px 0 4px; font-size: 11.5px; border-radius: 4px; text-align: right; font-variant-numeric: tabular-nums; cursor: pointer; }
-  table.data select.segmenu.on { border-color: var(--accent); color: var(--accent-text); }
-  table.data select.segmenu option, table.data select.segmenu optgroup { color: var(--text); text-align: left; }
   .seginfo { margin: 4px 0 2px; }
   table.data td.eye { text-align: center; padding: 0 2px 0 4px; width: 18px; }
   table.data td.eye input { margin: 0; cursor: pointer; vertical-align: middle; }
@@ -261,6 +258,47 @@
   table.data tr.unrow { cursor: default; color: var(--muted); }
   table.data td.ok { color: var(--ok); }
   table.data td.bad { color: var(--warn); }
+  /* the chromosome table: a summary line over it; eye, ▸ #, length bar (also the colour control), three lengths, status */
+  .trace-sum { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 12px; color: var(--muted); margin: 6px 0; cursor: default; }
+  .trace-sum b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .trace-sum .warn { color: var(--warn); }
+  .eyebtn { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; background: none; color: var(--text); cursor: pointer; border-radius: 4px; vertical-align: middle; }
+  .eyebtn:hover { background: var(--ctl-hover, #ffffff1a); }
+  .eyebtn.off { color: var(--muted); opacity: .7; }
+  table.data th.eye { text-align: center; padding: 4px 2px; }
+  table.data th.eye svg { vertical-align: middle; opacity: .7; }
+  table.data .id { text-align: left; }
+  table.data td.bar, table.data th.bar { width: 40%; min-width: 36px; padding: 2px 6px; }
+  /* the bar: synapsed solid; unpaired a and b as 2 px lines going on from it, flush with its top and bottom edges */
+  .lbar { position: relative; display: block; height: 12px; }
+  .lbar i { position: absolute; left: 0; top: 3px; height: 6px; border-radius: 1px; }
+  .lbar i.una { top: 3px; height: 2px; border-radius: 0 1px 1px 0; }
+  .lbar i.unb { top: 7px; height: 2px; border-radius: 0 1px 1px 0; }
+  .lbar i.stub { width: 10px; height: 4px; top: 4px; border: 1px solid; background: none; }
+  /* a bar is the chromosome's colour control: the native colour input covers it, invisible */
+  .lbar.pick { cursor: pointer; border-radius: 3px; }
+  .lbar.pick:hover { outline: 1px solid #fff6; outline-offset: 1px; }
+  .lbar.pick input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; padding: 0; border: 0; cursor: pointer; }
+  .twist { display: inline-block; width: 12px; color: var(--muted); cursor: pointer; transition: transform .12s; text-align: center; }
+  .twist.open { transform: rotate(90deg); }
+  .twist.none { cursor: default; }
+  /* axis rows under an opened chromosome: indented, just its colour and name */
+  table.data tr.axrow td { border-top-color: transparent; font-size: 11px; }
+  table.data td.axname { text-align: left; padding-left: 22px; color: var(--muted); }
+  table.data tr.axrow.sel td.axname, table.data tr.axrow:hover td.axname { color: var(--text); }
+  .axcol { display: inline-block; width: 14px; height: 4px; border-radius: 1px; margin-right: 6px; vertical-align: middle; }
+  table.data td.status, table.data th.status { text-align: center; width: 16px; }
+  table.data td.status.muted { color: var(--muted); }
+  /* the active chromosome (where new traces and Paint go): an accent edge and ✎; the + row adds one */
+  table.data tr.act > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+  table.data .actmark { color: var(--accent-text); margin-left: 4px; font-size: 11px; }
+  table.data tr.unrow { cursor: pointer; }
+  table.data tr.addrow td.add { text-align: left; padding: 4px 6px 4px 24px; color: var(--muted); border-top: 1px dashed var(--line-strong); }
+  table.data tr.addrow:hover td.add { color: var(--text); background: var(--ctl); }
+  .active-line { margin: 2px 0 6px; font-size: 12px; }
+  .active-line b { font-weight: 600; }
+  .act-chip { display: inline-block; width: 14px; height: 6px; border-radius: 1px; margin-right: 6px; vertical-align: middle; }
+  .assign-row select { flex: 1 1 auto; min-width: 0; }
   /* ------------------------------------------------------------------ narrow side panels
      The side panels are containers: their forms and tables follow the panel's own width (180–600 px, set by dragging
      its edge, and narrower defaults in small windows), not the window's. */
@@ -276,14 +314,11 @@
     table.data { font-size: 11px; }
     table.data th { padding: 4px 2px; }
     table.data td { padding: 2px 2px; }
-    table.data td.segs { padding: 1px 1px 1px 3px; }
-    table.data select.segmenu { width: 46px; font-size: 11px; }
-    table.data td.status { white-space: normal; text-align: left; }
+    table.data td.status { white-space: normal; }
   }
   @container (max-width: 340px) {
     table.data th { white-space: normal; vertical-align: bottom; }
     table.data .pct { display: none; }
-    table.data select.segmenu { width: 40px; }
     table.data td.eye { padding: 0 1px 0 2px; }
   }
   @container (max-width: 280px) { table.data .ends { display: none; } }
@@ -342,7 +377,8 @@
   .depth-pop.on { display: block; }
   .depth-pop p { margin: 4px 0 8px; }
   .depth-pop .row, .depth-pop .row2 { margin: 4px 0; }
-  .depth-pop-head { display: flex; align-items: center; justify-content: space-between; }
+  .depth-pop-head { display: flex; align-items: center; justify-content: space-between; cursor: move; user-select: none; touch-action: none; }
+  .depth-pop-head button { cursor: pointer; }
   .depth-curve-head, .depth-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 8px 0 4px; }
   .depth-row .check { margin: 0; }
   .depth-presets { display: inline-flex; gap: 3px; }

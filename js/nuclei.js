@@ -1522,7 +1522,7 @@
         explain(h('summary', null, 'Nuclei (several in one image)'), 'One region per nucleus, each with its own trace and its own .traces file. Find nuclei proposes a region around each whole, clean nucleus (on the ZYP1 channel); add, change or delete regions with Edit regions.\n\n' +
           'Click a region to frame it and work on its trace; tracing (automatic or by hand) works inside its region. N / Shift+N go to the next / previous one. Whole image shows every nucleus\'s trace at once.\n\n' +
           'Edit regions: draw, move and resize regions in XY; in Ortho, set their depth in the XZ and YZ panes. Click a left-out proposal (dashed red) for its ✓ (accept) and ✕ (remove) buttons; a selected region has ✕ too. The 3D view shows the boxes as well.\n\n' +
-          'Notes: each nucleus has its own (the box under the list, with one selected; the whole image\'s with none, as one nucleus the size of the volume; ✎ marks those with notes). Place notes in the image puts notes on the image itself: click the point a note is about, then where its text goes. M shows or hides them.\n\n' +
+          'Notes (▸ Notes, under the list): each nucleus has its own (with one selected; the whole image\'s with none, as one nucleus the size of the volume; ✎ marks those with notes). Place notes in the image puts notes on the image itself: click the point a note is about, then where its text goes. M shows or hides them.\n\n' +
           'Save (Ctrl+S) saves the regions and all notes as {image}.regions whenever they changed (Export… saves a copy anywhere). To open them again, drop the image in together with its .regions file (and its .traces files), or pick them all in Open…. A trace you open is always its own nucleus: Find nuclei never leaves it out. The .traces files are left exactly as SNT reads them.'),
         this.nucHost);
     },
@@ -1596,21 +1596,27 @@
       host.append(h('label', { class: 'sub' }, 'Channels'), ...roleRows, ...(guessBtn ? [h('div', { class: 'btns' }, guessBtn)] : []), btns);
       if (N.info) host.append(h('p', { class: 'muted small' }, N.info));
       host.append(table);
-      // Notes: the selected nucleus's, or the whole image's (with none selected: one nucleus the size of the volume).
-      // Saved in the regions file (Export…), so the .traces files stay as SNT reads them.
+      // Notes, folded away under "Notes" (closed by default; open or closed it stays so while the panel is rebuilt):
+      // the selected nucleus's, or the whole image's (with none selected: one nucleus the size of the volume), and
+      // the notes placed in the image. Saved in the regions file (Export…), so the .traces files stay as SNT reads them.
       const who = act ? act.name : 'the whole image', unsavedTxt = () => (app.nucRegionsDirty() ? '● not saved yet (Ctrl+S)' : '');
+      const text = (act ? act.note : N.imageNote) || '', pinsHere = app.pinsOf ? (act ? app.pinsOf(act) : N.pins || []) : [];
       const hint = h('span', { class: 'muted small' }, unsavedTxt());
+      const what = [text.trim() ? '✎' : null, pinsHere.length ? pinsHere.length + ' in the image' : null].filter(Boolean).join(' · ');
+      const fold = h('details', { class: 'moretools notes-fold', open: this.notesOpen === true || null, ontoggle: (ev) => { this.notesOpen = ev.target.open; } },
+        h('summary', { title: 'Notes on ' + who + ': a text box, and notes placed in the image' }, 'Notes' + (what ? ' (' + what + ')' : ''), ' ', hint));
       const ta = h('textarea', { rows: 3, placeholder: `Notes on ${act ? 'this nucleus' : 'the whole image'} (stage, quality, anything to come back to)…`, 'aria-label': 'Notes on ' + who,
-        title: 'Saved with the regions (Export…), one note per nucleus; the .traces files are left as SNT reads them' }, (act ? act.note : N.imageNote) || '');
+        title: 'Saved with the regions (Export…), one note per nucleus; the .traces files are left as SNT reads them' }, text);
       ta.addEventListener('input', () => { app.nucSetNote(act ? act.id : null, ta.value); hint.textContent = unsavedTxt(); });
       ta.addEventListener('change', () => this.refreshNuclei()); // the ✎ in the list
-      host.append(h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '8px', marginTop: '8px' } }, h('label', { class: 'sub' }, 'Notes on ' + who), hint), ta);
+      fold.append(h('label', { class: 'sub' }, 'Notes on ' + who), ta);
+      host.append(fold);
       // notes placed in the image (notes.js): this nucleus's, or all of them on the whole image
       if (app.pinToolToggle) {
-        const placing = app.tool === 'notes', pins = act ? app.pinsOf(act) : N.pins || [];
-        host.append(h('div', { class: 'btns' },
-          h('button', { class: placing ? 'on' : null, title: 'Place notes in the image: in a slice view, click the point a note is about, then where its text goes, and type (Enter keeps it). Drag a note\'s box or point to move it, double-click its box to edit it, Delete removes the selected one, Ctrl+Z undoes. Esc or this button again: done.', onclick: () => app.pinToolToggle() }, placing ? '✓ Done placing notes (Esc)' : '＋ Place notes in the image'),
-          check('Show notes (M)', app.pinsShown === true, (v) => app.pinToggleShown(v), 'Show or hide the notes placed in the image, in every view')));
+        const placing = app.tool === 'notes', pins = pinsHere;
+        fold.append(h('div', { class: 'btns' },
+          h('button', { class: placing ? 'on' : null, title: 'Place notes in the image: in the XY view (Slice, or Ortho\'s XY pane), click the point a note is about, then where its text goes, and type (Enter keeps it). Drag a note\'s box or point to move it, double-click its box to edit it, Delete removes the selected one, Ctrl+Z undoes. Esc or this button again: done.', onclick: () => app.pinToolToggle() }, placing ? '✓ Done placing notes (Esc)' : '＋ Place notes in the image'),
+          check('Show notes (M)', app.pinsShown === true, (v) => app.pinToggleShown(v), 'Show or hide the notes placed in the image (shown in the XY view and 3D; not in Ortho\'s XZ / YZ panes)')));
         if (pins.length) {
           const list = h('div', { class: 'pin-list' });
           for (const p of pins) {
@@ -1618,7 +1624,7 @@
             list.append(h('button', { class: 'pin-item' + (p.id === app._pinSel ? ' on' : ''), title: 'Go to this note' + (p.text ? ':\n\n' + p.text : ''), onclick: () => app.pinGoTo(p.id) },
               h('span', { class: 'pin-dot' }), h('span', { class: 'pin-txt' }, txt.length > 70 ? txt.slice(0, 68) + '…' : txt), owner ? h('span', { class: 'muted small' }, ' · ' + owner.name) : null));
           }
-          host.append(list);
+          fold.append(list);
         }
       }
       host.append(files);

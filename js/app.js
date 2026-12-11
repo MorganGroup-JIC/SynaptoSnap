@@ -571,7 +571,7 @@ class App {
         id: L.id, clim: [L.disp.lo, L.disp.hi], gamma: L.disp.gamma, opacity: L.disp.opacity, iso: L.disp.iso,
         lut: L.kind === 'mask' ? Colormaps.lut('custom', L.disp.color) : Colormaps.lut(L.disp.cmap, L.disp.color),
       })),
-      labels: lab ? { id: lab.id, opacity: lab.disp.opacity, selected: this.selectedLabel, onlySelected: lab.disp.onlySelected, hide: this.traceHideMask ? this.traceHideMask(lab) : 0 } : null,
+      labels: lab ? { id: lab.id, opacity: lab.disp.opacity, selected: this.selectedLabel, onlySelected: lab.disp.onlySelected, hide: this.traceHideMask ? this.traceHideMask(lab) : 0, colors: this.traceColorUniforms ? this.traceColorUniforms(lab) : null } : null,
       mode: this.rs.mode, quality: interactive ? this.rs.quality * 0.6 : this.rs.quality, density: this.rs.density, attenuation: this.rs.attenuation,
       bg: Colormaps.hexToRgb(this.bgColor), box: this.rs.box, plane: this.planeUniform(), scale: interactive ? (big ? 0.5 : 0.7) : 1,
     };
@@ -718,16 +718,21 @@ class App {
       }
       // N / Shift+N: the next / previous nucleus
       if ((k === 'n' || k === 'N') && !e.ctrlKey && !e.metaKey && !e.altKey && this.nucNext && this._nuc && this._nuc.list.length) { this.nucNext(e.shiftKey ? -1 : 1); return; }
-      // a chromosome or axis highlighted from its row: Delete (or Backspace, unless a trace is being drawn) deletes it;
-      // the click mode stays as it is
+      // chromosomes or an axis highlighted from their rows: with Edit on, Delete (or Backspace, unless a trace is being
+      // drawn) deletes them, whatever the click mode (it stays as it is); with Edit off it only says how
       if (this.trace && this.trace.hl && !e.shiftKey && !e.ctrlKey && !e.metaKey && (k === 'Delete' || (k === 'Backspace' && !(this.tool === 'trace' && this.trace.tip)))) {
-        e.preventDefault(); this.traceDeleteHl(); return;
+        e.preventDefault();
+        if (this.tool === 'trace') this.traceDeleteHl();
+        else this.toast('Editing is off: click ✎ Edit traces first, then Delete deletes what is highlighted');
+        return;
       }
       if (this.tool === 'trace' && this.trace) {
         const m = /^Digit(\d)$/.exec(e.code) || /^Numpad(\d)$/.exec(e.code);
         if (m) { e.preventDefault(); this.traceDigit(+m[1], e.shiftKey); return; }
         if (k === 'Backspace' && this.trace.tip) { e.preventDefault(); if (this.trace.tip.kind === 'node') this.traceUndo(); else this.traceFinish(); return; } // while tracing: take back the last stretch (or the start point)
-        if (k === 'Backspace' || k === 'Delete') { e.preventDefault(); this.traceDigit(-1); return; } // Select mode: delete the selection; otherwise pick the Erase tool
+        // what is highlighted goes, in any click mode: a segment or link picked ([ / ], Select mode), or in Trace the
+        // trace picked to extend; with nothing highlighted, the Erase tool
+        if (k === 'Backspace' || k === 'Delete') { e.preventDefault(); if (!this.traceDeleteLit()) this.traceDigit(-1); return; }
         if (k === 'b' || k === 'B') { this.traceToggleBridge(); return; }
         // F: split the trace in progress into its two axes (or pair them up again); Shift+F: an axis synapses again here,
         // with a new partner; Tab: the other axis
@@ -754,7 +759,7 @@ class App {
       else if ((k === 't' || k === 'T') && this.trace && !e.ctrlKey && !e.metaKey && !e.altKey) this.traceToggleVisible();
       else if ((k === 'm' || k === 'M') && this.pinToggleShown && !e.ctrlKey && !e.metaKey && !e.altKey) this.pinToggleShown(); // notes in the image (notes.js)
       else if ((k === 'd' || k === 'D') && this.depthToggle && !e.ctrlKey && !e.metaKey && !e.altKey) this.depthToggle(); // depth context in the slices (depth.js)
-      else if ((k === '[' || k === ']') && this.trace) this.traceStepSegment(k === ']' ? 1 : -1); // previous / next segment along the chromosome (Segs dropdown)
+      else if ((k === '[' || k === ']') && this.trace) this.traceStepSegment(k === ']' ? 1 : -1); // previous / next segment along the chromosome whose row was clicked
       else if (k === 'Delete' && this.selected && e.shiftKey) this.removeLayer(this.selectedId);
     });
     window.addEventListener('beforeunload', (e) => { if (this.history.length > 1 || (this.traceUnsaved && this.traceUnsaved()) || (this.nucAnyUnsaved && this.nucAnyUnsaved())) { e.preventDefault(); e.returnValue = ''; } });

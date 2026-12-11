@@ -1,9 +1,19 @@
 /* SynaptoSnap — chromosome tracing: results panel, overlays and manual correction. */
 (function () {
+  /** Show / hide icons for the eye column (static markup). */
+  const EYE_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+  const EYE_OFF_SVG = EYE_SVG.replace('</svg>', '<path d="M3 3l18 18"/></svg>');
+  /** "chromosome 3", "chromosomes 3 and 5", "chromosomes 2, 3 and 5"; 0 is "the unassigned pieces". */
+  const chromList = (ks) => { const all = [...ks], l = all.filter((k) => k > 0).sort((a, b) => a - b), parts = []; if (l.length) parts.push(l.length === 1 ? 'chromosome ' + l[0] : 'chromosomes ' + l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1]); if (all.includes(0)) parts.push('the unassigned pieces'); return parts.join(' and '); };
   const css = (rgb) => `rgb(${Math.round(rgb[0] * 255)},${Math.round(rgb[1] * 255)},${Math.round(rgb[2] * 255)})`;
-  const chromColor = (k) => (k ? css(Colormaps.labelColor(k)) : '#9aa0a6');
+  /**
+   * Chromosome k's colour [r, g, b] (0–1) in trace t (the one being edited by default): the one picked for it in the
+   * chromosome table (t.colors, saved as the paths' colours in .traces), else the label palette's.
+   */
+  const chromRGB = (k, t = window.app && window.app.trace) => { const c = t && t.colors && t.colors[k]; return c ? Colormaps.hexToRgb(c) : Colormaps.labelColor(k); };
+  const chromColor = (k, t) => (k ? css(chromRGB(k, t || undefined)) : '#9aa0a6');
   /** The two axes (homologues) of chromosome k in two shades of its colour: rail / axis a lighter, b darker. */
-  const railColor = (k, r) => { if (!k) return '#9aa0a6'; const c = Colormaps.labelColor(k); return css(r === 'b' ? c.map((v) => v * 0.68) : c.map((v) => v + (1 - v) * 0.5)); };
+  const railColor = (k, r, t) => { if (!k) return '#9aa0a6'; const c = chromRGB(k, t || undefined); return css(r === 'b' ? c.map((v) => v * 0.68) : c.map((v) => v + (1 - v) * 0.5)); };
   /** A ladder line's rail colours for its +normal and -normal sides ([a, b], or [b, a] where traceAttach flipped it), or null. */
   window.ladderRails = (l) => (l && l.colA ? (l.flip ? [l.colB, l.colA] : [l.colA, l.colB]) : null);
   // unassigned confident tracks: muted, but distinguishable from each other
@@ -214,8 +224,15 @@
    * continues as axis a (b as b); an axis that ends on another trace's end continues as the rail it was joined to
    * (or as the axis it meets). Returns [{ name, k, syn, un, total, partners: [names], traces: [k…], self }].
    */
-  /** Is segment i part of what t.hl highlights: a chromosome ({ k }) or an axis ({ axis: name, edges, unEdges }). */
-  const hlHas = (t, i) => { const h = t.hl; return !!h && (h.edges ? h.edges.has(t.edges[i]) : t.edgeChrom[i] === h.k || t.edgeChrom2[i] === h.k); };
+  /** Is segment i part of what t.hl highlights: chromosomes ({ k, ks }) or an axis ({ axis: name, edges, unEdges }). */
+  const hlHas = (t, i) => {
+    const h = t.hl;
+    if (!h) return false;
+    if (h.edges) return h.edges.has(t.edges[i]);
+    return inChroms(h.ks || new Set([h.k]), t.edgeChrom[i], t.edgeChrom2[i]);
+  };
+  /** Is a segment numbered c1 (and c2, where shared) among chromosomes ks? 0 in ks stands for the unassigned pieces. */
+  const inChroms = (ks, c1, c2) => (c1 > 0 && ks.has(c1)) || (c2 > 0 && ks.has(c2)) || (ks.has(0) && !c1 && !c2);
   function homologs(t) {
     const E = t.edges, parent = new Map(), items = [];
     const key = (n, k, x) => n + '|' + k + '|' + x;
@@ -1273,6 +1290,8 @@
       t.edgeChrom = s.c; t.edgeChrom2 = s.c2;
       if (s.edges) { t.edges = s.edges; t.edgeChain = s.ch; t.gapCands = s.gaps; t.bridges = s.bridges; }
       s.on.forEach((on, i) => { t.bridges[i].on = on; });
+      // a delete that renumbered chromosomes: their colours, hidden set and the active one go back too
+      if (s.renum) { t.colors = s.renum.colors; t.hidden = s.renum.hidden; t.gone = s.renum.gone; t.active = s.renum.active; this.selectedLabel = s.renum.selectedLabel; this.ui.segLastList = null; }
       t.anchor = null; t.linkFrom = null; t.sel = null;
       // undo steps back along a trace still being drawn (the same one: sid), never into one already finished
       t.tip = t.clickMode === 'trace' && t.tip && s.tip && s.tip.sid === t.tip.sid ? s.tip : null;
@@ -1812,7 +1831,7 @@
       if (!t || this.tool !== 'trace' || t.clickMode !== 'trace') return this.toast('Split works with the Trace tool (Edit traces → Trace): trace up to where the two axes part, then press F');
       const at = this.traceTipAt();
       if (!at) return this.toast('Trace up to where the two axes part (or click near a trace\'s end), then press F to split it there');
-      if (!(at.k > 0)) return this.toast('Give this trace a chromosome number first (keys 1–9 before you start, or the number buttons): a chromosome\'s trace splits into its two axes', 'warn');
+      if (!(at.k > 0)) return this.toast('Give this trace a chromosome number first (click its row in the table, or keys 1–9 before you start): a chromosome\'s trace splits into its two axes', 'warn');
       let own = tp.kind === 'node' && tp.own.length ? tp.own : kEdgesAt(t, at.n, at.k).slice(0, 1);
       const chain = tp.chain != null ? tp.chain : null, k = at.k;
       if (!own.length) return this.toast('Trace a stretch first, then press F where the two axes part');
@@ -2143,7 +2162,7 @@
       const t = this.trace;
       if (!t || this.tool !== 'trace' || t.clickMode !== 'trace') return '';
       const tp = t.tip, name = (k) => (k > 0 ? 'chromosome ' + k : 'unassigned');
-      if (!tp) return `New trace: ${name(t.active)} (keys 1–9 pick it) · click along a chromosome`;
+      if (!tp) return `New trace: ${name(t.active)} (click a row, or keys 1–9) · click along a chromosome`;
       const s = this.traceSuggestions(), img = this.traceImage(), R = this.traceRef, at = this.traceTipAt();
       if (at && at.x) {
         const ai = this.traceAxisImage();
@@ -2446,9 +2465,10 @@
       this.requestRender();
     },
     /**
-     * Show segment i picked from a Segs dropdown in the trace table (k = that row's chromosome, 0 = unassigned):
-     * highlights it, shows it if it was hidden and brings it into view on the slice views. It does not change
-     * the mode: outside Edit mode this is only for looking; in Edit mode (Select) 1–9, 0 and Delete act on it.
+     * Show segment i ([ / ] along the chromosome whose row was clicked, or a click on the unassigned row; k = that
+     * chromosome, 0 = unassigned): highlights it alone (a row highlight lets go, so Delete takes only this segment),
+     * shows it if it was hidden and brings it into view on the slice views. It does not change the mode: outside Edit
+     * mode this is only for looking; in Edit mode Delete deletes it, and in Select mode 1–9 and 0 reassign it.
      */
     traceSelectSegment(i, k) {
       const t = this.trace;
@@ -2456,7 +2476,7 @@
       if (k != null) this.ui.segChrom = k;
       if (!edgeShown(t, i)) this.traceReveal(t.edgeChrom[i] || t.edgeChrom2[i] || 0);
       t.visible = true;
-      t.anchor = null; t.linkFrom = null;
+      t.anchor = null; t.linkFrom = null; t.hl = null;
       t.sel = { type: 'edge', id: i };
       this.selectedLabel = t.edgeChrom[i] || 0;
       this.traceFocus(t.edges[i].pts);
@@ -2465,44 +2485,79 @@
       this.requestRender();
     },
     /**
-     * Highlight a chromosome (k) or an axis (axis: its name in the Axes table) from its row, in white in every view;
-     * clicking the same row again lets go. Delete then deletes it (traceDeleteHl). The click mode stays as it is.
+     * Highlight chromosomes or an axis (axis: its name, from the axis rows under an opened chromosome) from their rows, in white in every view.
+     * how: null, a plain click (that row alone; the same row again lets go); 'add', Ctrl+click (adds the row, or takes
+     * it out); 'range', Shift+click (the rows from the last one clicked to this one, in the table's order).
+     * Chromosomes: t.hl = { k, ks } (k the last clicked, ks all of them). With Edit on, Delete then deletes them
+     * (traceDeleteHl). The click mode stays as it is.
      */
-    traceHighlight(k, axis = null) {
+    traceHighlight(k, axis = null, how = null) {
       const t = this.trace;
       if (!t) return;
-      const same = t.hl && (axis ? t.hl.axis === axis : !t.hl.axis && t.hl.k === k);
-      if (same) t.hl = null;
-      else if (axis) { const x = homologs(t).find((y) => y.name === axis); t.hl = x ? { axis, k: x.k, edges: x.edges, unEdges: x.unEdges } : null; }
-      else t.hl = { k };
-      if (t.hl) { t.sel = null; t.active = t.hl.k; this.selectedLabel = t.hl.k; this.ui.segChrom = t.hl.k; }
+      const cur = t.hl && !t.hl.axis ? t.hl.ks || new Set([t.hl.k]) : null;
+      if (axis) {
+        const same = t.hl && t.hl.axis === axis;
+        const x = same ? null : homologs(t).find((y) => y.name === axis);
+        t.hl = x ? { axis, k: x.k, edges: x.edges, unEdges: x.unEdges } : null;
+        // its chromosome's row opens once, now; ▸ can still fold it while the axis stays highlighted
+        if (x) (this.ui.traceOpen || (this.ui.traceOpen = new Set())).add(x.k);
+      } else if (how === 'add' && cur) {
+        const ks = new Set(cur);
+        if (ks.has(k)) ks.delete(k); else ks.add(k);
+        t.hl = ks.size ? { k: ks.has(k) ? k : [...ks].pop(), ks } : null;
+        if (ks.has(k)) t.hlAnchor = k;
+      } else if (how === 'range' && cur && t.hlAnchor != null) {
+        const order = this.ui.traceRowOrder || [], a = order.indexOf(t.hlAnchor), b = order.indexOf(k);
+        const ks = a < 0 || b < 0 ? new Set([k]) : new Set(order.slice(Math.min(a, b), Math.max(a, b) + 1));
+        t.hl = { k, ks };
+      } else {
+        const same = cur && cur.size === 1 && cur.has(k);
+        t.hl = same ? null : { k, ks: new Set([k]) };
+        t.hlAnchor = k;
+      }
+      if (t.hl) {
+        t.sel = null; t.active = t.hl.k; this.ui.segChrom = t.hl.k;
+        this.selectedLabel = t.hl.ks && t.hl.ks.size > 1 ? 0 : t.hl.k; // the labels layer lights one chromosome; lines show them all
+      }
       this.ui.refreshTrace(); this.requestRender();
     },
     /**
-     * Delete the highlighted chromosome or axis: a chromosome's segments (one it shares with another chromosome
-     * only loses this one's number); an axis's unpaired segments (its synapsed part belongs to both homologues). The
-     * click mode stays as it is (Trace stays Trace). Returns true when something was highlighted.
+     * Delete the highlighted chromosomes or axis: a chromosome's segments (one it shares with a chromosome not being
+     * deleted only loses this one's number); an axis's unpaired segments (its synapsed part belongs to both
+     * homologues). Chromosomes above deleted ones move down to close the gap, keeping their colours (traceCompact). The click
+     * mode stays as it is (Trace stays Trace). Returns true when something was highlighted.
      */
     traceDeleteHl() {
       const t = this.trace, hl = t && t.hl;
       if (!hl) return false;
+      const ks = hl.axis ? null : hl.ks || new Set([hl.k]);
       const drop = new Set(), unshare = [];
       t.edges.forEach((e, i) => {
         if (hl.axis) { if (hl.unEdges.has(e)) drop.add(i); return; }
-        if (t.edgeChrom[i] !== hl.k && t.edgeChrom2[i] !== hl.k) return;
-        const other = t.edgeChrom[i] === hl.k ? t.edgeChrom2[i] : t.edgeChrom[i];
-        if (other > 0 && other !== hl.k) unshare.push(i); else drop.add(i);
+        const c1 = t.edgeChrom[i], c2 = t.edgeChrom2[i];
+        if (!inChroms(ks, c1, c2)) return;
+        if (!c1 && !c2) { drop.add(i); return; } // an unassigned piece (the none row)
+        const other = c1 > 0 && ks.has(c1) ? c2 : c1;
+        if (other > 0 && !ks.has(other)) unshare.push(i); else drop.add(i);
       });
-      const name = hl.axis ? 'axis ' + hl.axis : 'chromosome ' + hl.k;
+      const name = hl.axis ? 'axis ' + hl.axis : chromList([...ks]);
       t.hl = null;
-      if (!drop.size && !unshare.length) { this.toast(hl.axis ? `Axis ${hl.axis} has no unpaired stretch to delete (its synapsed part belongs to both axes)` : `Chromosome ${hl.k} has no segments`); this.ui.refreshTrace(); this.requestRender(); return true; }
+      if (hl.axis && !drop.size) {
+        this.toast(`Axis ${hl.axis} has no unpaired stretch to delete (its synapsed part belongs to both axes)`);
+        this.ui.refreshTrace(); this.requestRender(); return true;
+      }
+      // chromosomes: deleted ones go, and those above them move down a number, keeping their colours (traceCompact)
+      const prior = this.traceNumbering();
       this.traceSnapshot();
-      for (const i of unshare) { if (t.edgeChrom[i] === hl.k) t.edgeChrom[i] = t.edgeChrom2[i]; t.edgeChrom2[i] = 0; }
+      t.undo[t.undo.length - 1].renum = prior; // Ctrl+Z gives back the numbers' colours, hidden set and active one
+      for (const i of unshare) { if (ks.has(t.edgeChrom[i])) t.edgeChrom[i] = t.edgeChrom2[i]; t.edgeChrom2[i] = 0; }
       let len = 0;
       for (const i of drop) len += t.edges[i].length;
-      deleteItems(t, drop, new Set());
+      if (drop.size) deleteItems(t, drop, new Set());
       t.sel = null; t.tip = null; t.anchor = null; t.linkFrom = null;
-      this.toast(`Deleted ${name}: ${drop.size} segment${drop.size === 1 ? '' : 's'} (${fmtNum(len)} µm)` + (unshare.length ? `; ${unshare.length} shared with another chromosome kept for it` : '') + ' — Ctrl+Z restores');
+      const moved = ks ? this.traceCompact(ks) : '';
+      this.toast((drop.size || unshare.length ? `Deleted ${name}: ${drop.size} segment${drop.size === 1 ? '' : 's'} (${fmtNum(len)} µm)` : `Removed ${name} (no segments)`) +
+        (unshare.length ? `; ${unshare.length} shared with another chromosome kept for it` : '') + (moved ? `; ${moved}` : '') + ' — Ctrl+Z restores');
       this.traceChanged();
       this.requestRender();
       return true;
@@ -2516,12 +2571,19 @@
       this.ui.refreshTrace();
       this.requestRender();
     },
-    /** Next (+1) or previous (−1) segment along the chromosome whose dropdown the shown segment came from. */
+    /**
+     * Next (+1) or previous (−1) segment along the chromosome whose row was last clicked (or the shown segment's).
+     * With none shown yet, ] starts at its first segment and [ at its last.
+     */
     traceStepSegment(dir) {
       const t = this.trace;
       if (!t) return;
-      if (!t.sel || t.sel.type !== 'edge') return this.toast('Pick a segment from the Segs dropdown in the trace table first; then [ and ] step along its chromosome');
       const list = this.ui.segListOrder ? this.ui.segListOrder() : [];
+      if (!t.sel || t.sel.type !== 'edge') {
+        if (this.ui.segChrom == null) return this.toast('Click a chromosome\'s row in the trace table first; then [ and ] step through its segments');
+        if (!list.length) return this.toast('That chromosome has no segments');
+        return this.traceSelectSegment(dir > 0 ? list[0] : list[list.length - 1]);
+      }
       if (!list.length) return this.toast('No segments in the list');
       const ui = this.ui, cur = list.indexOf(t.sel.id);
       if (cur < 0 && ui.segLastChrom === ui.segChrom && ui.segLastList) {
@@ -2638,6 +2700,118 @@
       this.traceChanged();
       this.requestRender();
     },
+    /**
+     * The Delete key in Edit mode with something highlighted that was not picked from the rows (those: traceDeleteHl):
+     * the segment or link picked (shown with [ / ], or in Select mode), whatever the click mode; or, in Trace mode,
+     * the trace picked to extend (white). A chromosome this leaves with no segments goes, as when its row is deleted:
+     * those above it move down a number (traceCompact). Ctrl+Z brings it all back. Returns false when nothing is highlighted.
+     */
+    traceDeleteLit() {
+      const t = this.trace;
+      if (!t) return false;
+      const tip = t.clickMode === 'trace' && t.tip && t.tip.kind === 'trace' && t.tip.edges.length ? t.tip : null;
+      if (!t.sel && !tip) return false;
+      const dropE = t.sel ? (t.sel.type === 'edge' ? new Set([t.sel.id]) : new Set()) : new Set(tip.edges);
+      const dropB = t.sel && t.sel.type !== 'edge' ? new Set([t.sel.id]) : new Set();
+      // chromosomes this empties: they go, and those above them move down a number (traceCompact)
+      const hit = new Set(), left = new Set();
+      t.edges.forEach((_, i) => { for (const c of [t.edgeChrom[i], t.edgeChrom2[i]]) if (c > 0) (dropE.has(i) ? hit : left).add(c); });
+      const emptied = new Set([...hit].filter((c) => !left.has(c)));
+      const prior = this.traceNumbering();
+      this.traceSnapshot();
+      t.undo[t.undo.length - 1].renum = prior; // Ctrl+Z gives back the numbers' colours, hidden set and active one
+      let len = 0;
+      for (const i of dropE) len += t.edges[i].length;
+      deleteItems(t, dropE, dropB);
+      t.tip = null;
+      const moved = this.traceCompact(emptied);
+      const parts = [];
+      if (dropE.size) parts.push(`${dropE.size} segment${dropE.size > 1 ? 's' : ''} (${fmtNum(len)} µm)`);
+      if (dropB.size) parts.push(`${dropB.size} link${dropB.size > 1 ? 's' : ''}`);
+      this.toast(`Deleted ${parts.join(' and ')}` + (emptied.size ? ` — that was all of ${chromList([...emptied])}` : '') + (moved ? `; ${moved}` : '') + ' — Ctrl+Z restores');
+      this.traceChanged();
+      this.requestRender();
+      return true;
+    },
+    /** The lowest chromosome number with no segments: what + New chromosome adds. */
+    traceFreeNumber() {
+      const t = this.trace, used = new Set();
+      for (let i = 0; i < t.edges.length; i++) { if (t.edgeChrom[i] > 0) used.add(t.edgeChrom[i]); if (t.edgeChrom2[i] > 0) used.add(t.edgeChrom2[i]); }
+      let k = 1;
+      while (used.has(k)) k++;
+      return k;
+    },
+    /** Is a new trace being drawn (one that has not joined another yet), so a row click or + numbers it? */
+    traceDrawingNew() {
+      const t = this.trace, tp = t && this.tool === 'trace' && t.clickMode === 'trace' ? t.tip : null;
+      return !!(tp && (tp.kind === 'point' || (tp.kind === 'node' && tp.fresh)));
+    },
+    /**
+     * + New chromosome (the last row of the table): the lowest free number becomes the active chromosome, so new
+     * traces (and Paint) go to it, and its row shows, empty, until it is traced. A new trace being drawn takes the
+     * number at once. It does not change the mode or switch editing on.
+     */
+    traceNewChromosome() {
+      const t = this.trace;
+      if (!t) return;
+      const k = this.traceFreeNumber(), already = t.active === k;
+      if (this.traceDrawingNew()) this.traceDigit(k, false, true); // the trace in progress becomes chromosome k
+      t.active = k; t.anchor = null; t.linkFrom = null;
+      this.selectedLabel = 0; this.ui.segChrom = k;
+      const goes = this.tool === 'trace' ? (t.clickMode === 'paint' ? 'Paint gives segments to it' : 'new traces go to it') : 'with ✎ Edit traces on, new traces go to it';
+      this.toast(already ? `Chromosome ${k} is already the new one, not traced yet: ${goes}` : `Chromosome ${k} added: ${goes}`);
+      this.ui.refreshTrace(); this.requestRender();
+    },
+    /** What chromosome numbers carry besides the segments (undone with a renumbering). */
+    traceNumbering() {
+      const t = this.trace;
+      return { colors: Object.assign({}, t.colors || {}), hidden: new Set(t.hidden || []), gone: new Set(t.gone || []), active: t.active, selectedLabel: this.selectedLabel };
+    },
+    /**
+     * Chromosomes D were just deleted (they have no segments left): every chromosome above them moves down to close
+     * the gap (3 deleted: 4 → 3, 5 → 4…), keeping its colour (stored in t.colors where it now differs from its new
+     * number's palette colour). Its hidden state, the active chromosome, the open rows and the [ / ] list follow it.
+     * The numbers left free at the top leave the table (t.gone), as deleted rows did. Returns a note on what moved
+     * ("chromosomes 4–8 are now 3–7, in the same colours"), or ''.
+     */
+    traceCompact(D) {
+      const t = this.trace, ui = this.ui;
+      const del = [...D].filter((k) => k > 0).sort((a, b) => a - b);
+      if (!del.length) return '';
+      const Dset = new Set(del), f = (k) => (k > 0 ? k - del.filter((d) => d < k).length : k);
+      let K = t.n || 0;
+      for (let i = 0; i < t.edges.length; i++) K = Math.max(K, t.edgeChrom[i], t.edgeChrom2[i]);
+      for (const k of Object.keys(t.colors || {})) K = Math.max(K, +k);
+      const has = new Set();
+      for (let i = 0; i < t.edges.length; i++) { if (t.edgeChrom[i] > 0) has.add(t.edgeChrom[i]); if (t.edgeChrom2[i] > 0) has.add(t.edgeChrom2[i]); }
+      // colours: each chromosome keeps the one it had
+      const pal = (k) => Colormaps.rgbToHex(...Colormaps.labelColor(k)), old = t.colors || {}, cols = {};
+      for (let k = 1; k <= K; k++) {
+        if (Dset.has(k)) continue;
+        const c = old[k] || (has.has(k) ? pal(k) : null), nk = f(k);
+        if (c && c !== pal(nk)) cols[nk] = c;
+      }
+      t.colors = cols;
+      for (let i = 0; i < t.edges.length; i++) { t.edgeChrom[i] = f(t.edgeChrom[i]); t.edgeChrom2[i] = f(t.edgeChrom2[i]); }
+      const remap = (set) => new Set([...(set || [])].filter((k) => !Dset.has(k)).map(f));
+      t.hidden = remap(t.hidden);
+      t.gone = remap(t.gone);
+      for (let j = 0; j < del.length; j++) if (K - j <= t.n) t.gone.add(K - j); // the numbers left free at the top
+      const after = new Set([...has].filter((k) => !Dset.has(k)).map(f));
+      let free = 1;
+      while (after.has(free)) free++;
+      t.active = Dset.has(t.active) ? free : f(t.active); // a deleted active chromosome: the next new one
+      if (this.selectedLabel > 0) this.selectedLabel = Dset.has(this.selectedLabel) ? 0 : f(this.selectedLabel);
+      if (ui.segChrom > 0) ui.segChrom = Dset.has(ui.segChrom) ? null : f(ui.segChrom);
+      if (ui.traceOpen) ui.traceOpen = remap(ui.traceOpen);
+      ui.segLastList = null;
+      const moved = [...has].filter((k) => !Dset.has(k) && f(k) !== k).sort((a, b) => a - b);
+      if (!moved.length) return '';
+      const lo = moved[0], hi = moved[moved.length - 1], contiguous = moved.length === hi - lo + 1 && f(hi) - f(lo) === hi - lo;
+      return moved.length === 1 ? `chromosome ${lo} is now ${f(lo)}, in the same colour`
+        : contiguous ? `chromosomes ${lo}–${hi} are now ${f(lo)}–${f(hi)}, in the same colours`
+          : `chromosomes ${moved.join(', ')} are now ${moved.map(f).join(', ')}, in the same colours`;
+    },
     /** Delete what is selected (Select mode). */
     traceDeleteSel() {
       const t = this.trace;
@@ -2664,13 +2838,13 @@
       if (!t) return;
       // While a trace is in progress (being drawn, or selected to extend), the number keys belong to its
       // suggestions and never switch the chromosome; they pick a chromosome again once it is finished (Esc).
-      // The number buttons in the panel still renumber the trace in progress.
+      // A click on a row of the table (or the + row) still renumbers the trace in progress.
       const cur = this.tool === 'trace' && t.clickMode === 'trace' ? t.tip : null;
       if (cur && !button && k !== DEL) {
         if (k > 0 && this.traceSuggestAccept(k)) return;
         const s = this.traceSuggestions();
         this.toast(s ? `There is no suggestion ${k}: press ${s.list.length > 1 ? '1–' + s.list.length : '1'} to take ${s.list.length > 1 ? 'one' : 'it'}.`
-          : 'A trace is in progress, so the number keys only take suggestions. To pick another chromosome, finish this trace first: Esc, Enter, a double-click, a right-click or the Done button. (The number buttons in the panel renumber the trace in progress.)');
+          : 'A trace is in progress, so the number keys only take suggestions. To pick another chromosome, finish this trace first: Esc, Enter, a double-click, a right-click or the Done button. (Clicking a row in the trace table gives the trace in progress that number.)');
         return;
       }
       if (k === DEL && t.clickMode === 'select') { this.traceDeleteSel(); return; }
@@ -2886,18 +3060,18 @@
         if (isSel || (editing && (i === t.anchor || (t.linkFrom && t.linkFrom.id === i)))) out.push({ pts: e.pts, color: t.active === DEL && !isSel ? '#ec585b' : '#ffffff', width: x ? W_CHROM : w, geo: true, halo: true });
         if (s1) {
           // an unpaired axis in its homologue's shade of the chromosome colour; a ladder's rails in both shades
-          const L = { pts: e.pts, color: k ? (x ? railColor(k, x) : chromColor(k)) : t.edgeChain ? chainColor(t.edgeChain[i]) : '#9aa0a6', width: isSel ? w + 0.5 : w, geo: true, ladder: !!(k && !x && this.traceLadders !== false) };
-          if (L.ladder) { L.colA = railColor(k, 'a'); L.colB = railColor(k, 'b'); }
+          const L = { pts: e.pts, color: k ? (x ? railColor(k, x, t) : chromColor(k, t)) : t.edgeChain ? chainColor(t.edgeChain[i]) : '#9aa0a6', width: isSel ? w + 0.5 : w, geo: true, ladder: !!(k && !x && this.traceLadders !== false) };
+          if (L.ladder) { L.colA = railColor(k, 'a', t); L.colB = railColor(k, 'b', t); }
           out.push(L); lineOf.set(i, L);
         }
-        if (s2) out.push({ pts: e.pts, color: chromColor(k2), width: W_CHROM, geo: true, dash: [3, 4] });
+        if (s2) out.push({ pts: e.pts, color: chromColor(k2, t), width: W_CHROM, geo: true, dash: [3, 4] });
       });
       const atNode = chromsAtNodes(t);
       t.bridges.forEach((b, i) => {
         const [ka, kb] = bridgeChroms(t, b, atNode), c = ka && ka === kb ? ka : 0;
         if (!bridgeShown(t, ka, kb)) return;
         const isSel = sel && sel.type === 'bridge' && sel.id === i;
-        const col = b.on === false ? '#ec585b' : c ? chromColor(c) : !ka && !kb && t.edgeChain ? chainColor(t.edgeChain[b.ea]) : '#9aa0a6';
+        const col = b.on === false ? '#ec585b' : c ? chromColor(c, t) : !ka && !kb && t.edgeChain ? chainColor(t.edgeChain[b.ea]) : '#9aa0a6';
         (isSel ? top : c ? high : low).push({ pts: [b.pa, b.pb], color: isSel ? '#ffffff' : col, width: isSel ? 3.5 : (c ? 2.2 : 1.5) + (b.user ? 0.5 : 0),
           dash: b.user ? [9, 3] : b.forced ? [2, 3] : b.linked || b.bright ? [6, 3, 1.5, 3] : [5, 4] });
       });
@@ -2961,7 +3135,7 @@
     traceEnds(t = this.trace) {
       if (!t || !t.visible || !t.summary) return [];
       const out = [];
-      for (const r of t.summary.rows) if (isShown(t, r.id)) for (const n of r.ends) if (t.nodes[n]) out.push({ p: t.nodes[n], color: chromColor(r.id) });
+      for (const r of t.summary.rows) if (isShown(t, r.id)) for (const n of r.ends) if (t.nodes[n]) out.push({ p: t.nodes[n], color: chromColor(r.id, t) });
       // splits (and where axes pair up again): rings, places to click and go on from like ends
       const kinds = new Map();
       t.edges.forEach((e, i) => {
@@ -2971,7 +3145,7 @@
       });
       const joined = new Set();
       for (const e of t.edges) if (e.to && axOf(e)) joined.add(e.to.n);
-      for (const c of kinds.values()) if (c.s === 1 && c.a <= 1 && c.b <= 1 && (c.a + c.b > 0 || joined.has(c.n)) && t.nodes[c.n]) out.push({ p: t.nodes[c.n], color: chromColor(c.k), ring: true });
+      for (const c of kinds.values()) if (c.s === 1 && c.a <= 1 && c.b <= 1 && (c.a + c.b > 0 || joined.has(c.n)) && t.nodes[c.n]) out.push({ p: t.nodes[c.n], color: chromColor(c.k, t), ring: true });
       if (t !== this.trace) return out; // another nucleus's trace: no edit marks
       if (this.tool === 'trace' && t.linkFrom && t.linkFrom.p) out.push({ p: t.linkFrom.p, color: '#ffffff', big: true });
       // Trace tool: the ends of unassigned pieces too (small, grey), since a click near an end extends or joins
@@ -3067,6 +3241,47 @@
     traceHiddenFor(L) {
       const t = this.trace;
       return t && t.hidden && t.hidden.size && t.labelsLayer === L ? t.hidden : null;
+    },
+    /**
+     * Chromosome k's colour, picked in the chromosome table (#rrggbb; null or the palette's own: back to the palette).
+     * It colours its lines, ends, axes and its part of the Chromosomes layer, and is saved with the traces (the paths'
+     * colours in .traces). o.live: while the picker is still open (the table is not rebuilt under it); o.from: the
+     * colour when the picker opened, so trying colours and going back to it leaves nothing unsaved.
+     */
+    traceSetColor(k, hex, o = {}) {
+      const t = this.trace;
+      if (!t || !k) return;
+      if (!t.colors) t.colors = {};
+      const was = t.colors[k] || null, pal = Colormaps.rgbToHex(...Colormaps.labelColor(k));
+      hex = hex ? String(hex).toLowerCase() : null;
+      if (!hex || hex === pal) delete t.colors[k]; else t.colors[k] = hex;
+      const now = t.colors[k] || null;
+      if (now !== was || !o.live) {
+        this.displayVersion++; // slice views cache the labels layer's colours
+        this.requestRender();
+      }
+      if (o.live) return;
+      if (now !== (o.from !== undefined ? o.from : was)) t.edits = (t.edits || 0) + 1; // unsaved (App.traceUnsaved)
+      this.ui.refreshTrace();
+    },
+    /** Picked chromosome colours that apply to labels layer L on slices ({ k: '#rrggbb' }), or null. */
+    traceColorFor(L) {
+      const t = this.trace;
+      return t && t.colors && t.labelsLayer === L && Object.keys(t.colors).length ? t.colors : null;
+    },
+    /** The same for the 3D labels layer: { mask: bit k−1 for chromosome k ≤ 32, rgb: 32 × [r, g, b] }, or null. */
+    traceColorUniforms(L) {
+      const cols = this.traceColorFor(L);
+      if (!cols) return null;
+      let mask = 0;
+      const rgb = new Float32Array(96);
+      for (const [key, hex] of Object.entries(cols)) {
+        const k = +key;
+        if (k < 1 || k > 32) continue;
+        mask |= 1 << (k - 1);
+        rgb.set(Colormaps.hexToRgb(hex), 3 * (k - 1));
+      }
+      return { mask: mask >>> 0, rgb };
     },
   });
 
@@ -3261,112 +3476,179 @@
       if (this.traceHandBtn) this.traceHandBtn.style.display = t ? 'none' : '';
       if (!t) return;
       const S = t.summary || app.traceSummary();
-      const rows = S.rows.filter((r) => r.nSeg || r.id <= t.n);
+      // the active chromosome: what new traces and Paint go to (the number of a new trace being drawn, while it is)
+      const activeK = app.traceDrawingNew() ? t.tip.k : t.active;
+      // the rows: chromosomes with segments, and the active one while it is still empty (just added with +). The
+      // expected number (t.n) is only in the summary line; + New chromosome adds rows.
+      const rows = S.rows.filter((r) => r.nSeg || r.id === activeK);
+      if (activeK > 0 && !rows.some((r) => r.id === activeK)) {
+        rows.push({ id: activeK, length: 0, unA: 0, unB: 0, nSeg: 0, nGap: 0, gapLen: 0, nEnds: 0, rel: 0, status: 'empty' });
+        rows.sort((a, b) => a.id - b.id);
+      }
       const found = rows.filter((r) => r.nSeg).length;
-      const issues = rows.filter((r) => r.status !== 'ok');
+      const issues = S.rows.filter((r) => r.status !== 'ok' && (r.nSeg || (t.mode === 'exact' && r.id <= t.n)));
       const forced = t.bridges.filter((b) => b.forced && b.on !== false).length;
-      host.append(h('div', { class: 'stats' },
-        stat('Chromosomes', found + ' / ' + t.n, issues.length ? issues.length + ' need checking' : 'all single paths'),
-        stat('Assigned SC length', fmtNum(S.total) + ' µm', 'mean ' + fmtNum(S.total / Math.max(1, found)) + ' µm'),
-        stat('Unassigned', fmtNum(S.unassigned) + ' µm', t.mode === 'exact' ? 'skeleton not in any track' : t.mode === 'imported' ? 'paths without a chromosome' : t.mode === 'manual' ? 'drawn segments without a chromosome' : t.nChains + ' confident pieces in total'),
-        t.mode === 'imported'
-          ? stat('Imported', t.nPaths + ' path' + (t.nPaths === 1 ? '' : 's'), t.source)
-          : t.mode === 'manual'
-            ? stat('Drawn by hand', t.edges.length + ' segment' + (t.edges.length === 1 ? '' : 's'), 'on ' + (t.source || 'the image'))
-            : stat('Track width', fmtNum(t.params.width) + ' µm', 'gaps ≤ ' + fmtNum(t.params.maxGap) + ' µm bridged' + (t.bridges.some((b) => b.linked) ? ', ' + t.bridges.filter((b) => b.linked).length + ' longer along faint ridges' : '') + (t.bridges.some((b) => b.bright) ? ', ' + t.bridges.filter((b) => b.bright).length + ' where the image stays bright' : '') +
-            (t.bridges.some((b) => b.user && b.on !== false) ? ', ' + t.bridges.filter((b) => b.user && b.on !== false).length + ' linked by hand' : ''))));
+      // one summary line (the rest in its tooltip): chromosomes found, SC length, unassigned, where the trace came from,
+      // and how many rows need checking (each row's status says why)
+      const issueText = (r) => `Chromosome ${r.id}: ${r.status === 'empty' ? 'no segments' : r.status}${r.nEnds !== 2 && r.status !== 'empty' ? ' (' + r.nEnds + ' ends)' : ''}`;
+      const origin = t.mode === 'imported' ? `${t.nPaths} path${t.nPaths === 1 ? '' : 's'} from ${t.source}`
+        : t.mode === 'manual' ? `${t.edges.length} segment${t.edges.length === 1 ? '' : 's'} drawn by hand on ${t.source || 'the image'}`
+          : `Track width ${fmtNum(t.params.width)} µm, gaps ≤ ${fmtNum(t.params.maxGap)} µm bridged` + (t.bridges.some((b) => b.linked) ? ', ' + t.bridges.filter((b) => b.linked).length + ' longer along faint ridges' : '') + (t.bridges.some((b) => b.bright) ? ', ' + t.bridges.filter((b) => b.bright).length + ' where the image stays bright' : '') +
+            (t.bridges.some((b) => b.user && b.on !== false) ? ', ' + t.bridges.filter((b) => b.user && b.on !== false).length + ' linked by hand' : '');
+      const unWhat = t.mode === 'exact' ? 'skeleton not in any track' : t.mode === 'imported' ? 'paths without a chromosome' : t.mode === 'manual' ? 'drawn segments without a chromosome' : t.nChains + ' confident pieces in total';
+      host.append(h('div', { class: 'trace-sum', title: [
+        `${found} of ${t.n} chromosomes traced · ${fmtNum(S.total)} µm of SC, mean ${fmtNum(S.total / Math.max(1, found))} µm`,
+        `Unassigned: ${fmtNum(S.unassigned)} µm (${unWhat})`, origin, 'Tracer ' + (t.version || 'unknown (old build)'),
+        ...issues.map(issueText)].join('\n') },
+        h('span', null, h('b', null, found + '/' + t.n), ' chromosomes'),
+        h('span', null, h('b', null, fmtNum(S.total)), ' µm SC'),
+        h('span', null, fmtNum(S.unassigned) + ' µm unassigned'),
+        t.mode === 'imported' ? h('span', null, t.nPaths + ' path' + (t.nPaths === 1 ? '' : 's')) : null,
+        issues.length ? h('span', { class: 'warn' }, '⚠ ' + issues.length + ' to check') : null));
       // (how imported paths are numbered, and how tracing by hand works: README, not the panel)
       if (t.mode !== 'imported' && t.mode !== 'manual' && t.mode !== 'exact') {
         host.append(h('div', { class: 'infobox' }, `Dense nucleus: too many contacts to separate all ${t.n} chromosomes automatically with confidence, so nothing was forced. The ${t.n} longest confident tracks are numbered as a start; the other pieces are shown in muted colours. Join pieces with Trace (click one piece, then the next: they are joined along the image and take the first one's number), trace missing stretches by clicking points, cut wrong joins with Erase, or number whole pieces with Paint.`));
       }
-      const warn = [...(t.warnings || []), ...issues.filter((r) => r.nSeg || t.mode === 'exact').map((r) => `Chromosome ${r.id}: ${r.status === 'empty' ? 'no segments' : r.status}${r.nEnds !== 2 && r.status !== 'empty' ? ' (' + r.nEnds + ' ends)' : ''}`)];
+      // warnings that are not about one row (those show in its Status)
+      const warn = [...(t.warnings || [])];
       if (forced) warn.push(`${forced} long or sharply bent gap bridge${forced > 1 ? 's were' : ' was'} needed (dotted) — worth checking`);
       if (warn.length) host.append(h('div', { class: 'warnbox' }, warn.map((w) => h('div', null, w))));
       if (t.version !== app.tracer.VERSION) host.append(h('div', { class: 'warnbox' }, 'The tracing engine is out of date: close and reopen the app (or press Ctrl+R), then trace again.'));
-      host.append(h('div', { style: { fontSize: '11px', opacity: 0.6, margin: '2px 0 6px' } }, 'Tracer ' + (t.version || 'unknown (old build)')));
       const tbody = h('tbody');
-      // show/hide tick per chromosome (and for the unassigned pieces); a click on it does not select the row
-      const eye = (k, what) => h('td', { class: 'eye' }, h('input', {
-        type: 'checkbox', checked: isShown(t, k), title: 'Show ' + what + ' in all views (lines, ends' + (k ? ' and its colour in the Chromosomes layer' : '') + ')',
-        onclick: (ev) => ev.stopPropagation(), onchange: (ev) => app.traceSetShown(k, ev.target.checked),
-      }));
-      // Segs cell: a dropdown of that chromosome's segments in order along it (pieces longest first; unassigned
-      // pieces longest first). Picking one highlights it and brings it into view, without changing the mode.
-      this.segSelects = new Map();
-      const segCell = (k) => {
-        const pieces = segmentOrder(t, k).filter((p) => p.length), n = pieces.reduce((s, p) => s + p.length, 0);
-        const sel = h('select', {
-          class: 'segmenu', title: (k ? `Segments of chromosome ${k} in order along it` : 'Unassigned segments, longest first') + ': place, segment #, length, depth range. Picking one highlights it and brings it into view (the mode stays as it is). [ and ] step to the previous / next one; Esc clears the highlight.',
-          onclick: (ev) => ev.stopPropagation(),
-          onchange: (ev) => { const v = ev.target.value; ev.target.value = ''; ev.target.blur(); if (v === 'none') app.traceUnselect(); else if (v !== '') app.traceSelectSegment(+v, k); },
-        }, h('option', { value: '' }, String(n)));
-        let num = 0;
-        pieces.forEach((p, pi) => {
-          const len = p.reduce((s, i) => s + t.edges[i].length, 0);
-          const into = pieces.length > 1 ? h('optgroup', { label: `Piece ${pi + 1} of ${pieces.length} · ${fmtNum(len)} µm` }) : sel;
-          for (const i of p) {
-            const e = t.edges[i];
-            let z0 = Infinity, z1 = -Infinity;
-            for (const q of e.pts) { if (q[2] < z0) z0 = q[2]; if (q[2] > z1) z1 = q[2]; }
-            const other = k ? (t.edgeChrom[i] === k ? t.edgeChrom2[i] : t.edgeChrom[i]) : 0;
-            const label = `${++num}.  #${i + 1} · ${fmtNum(e.length)} µm · z ${z0.toFixed(1)}–${z1.toFixed(1)} µm` + (other ? ` · shared with ${other}` : '') + (e.guided ? ' · drawn' : '');
-            into.append(h('option', { value: i, 'data-text': label }, label));
-          }
-          if (into !== sel) sel.append(into);
-        });
-        sel.disabled = !n;
-        this.segSelects.set(k, { sel, list: pieces.flat() });
-        return h('td', { class: 'segs' }, sel);
+      // show/hide eye per chromosome (and for the unassigned pieces); a click on it does not select the row
+      const eye = (k, what) => {
+        const on = isShown(t, k);
+        const b = h('button', { type: 'button', class: 'eyebtn' + (on ? '' : ' off'), 'aria-pressed': String(on), 'aria-label': (on ? 'Hide ' : 'Show ') + what,
+          title: (on ? 'Shown: click to hide ' : 'Hidden: click to show ') + what + ' in all views (lines, ends' + (k ? ' and its colour in the Chromosomes layer' : '') + ')',
+          onclick: (ev) => { ev.stopPropagation(); app.traceSetShown(k, !on); } });
+        b.innerHTML = on ? EYE_SVG : EYE_OFF_SVG;
+        return h('td', { class: 'eye' }, b);
       };
-      // traces split into unpaired axes: their unsynapsed lengths too (Length is then the synapsed part)
-      const anySplit = rows.some((r) => r.split);
+      // rows open into their axes (homologues, followed through splits and joins); computed only when one is open
+      if (!this.traceOpen) this.traceOpen = new Set();
+      const anyOpen = rows.some((r) => this.traceOpen.has(r.id));
+      const axesOf = new Map();
+      if (anyOpen) for (const x of homologs(t)) { if (!axesOf.has(x.k)) axesOf.set(x.k, []); axesOf.get(x.k).push(x); }
+      // The length bar, to one scale (the longest chromosome): the synapsed part solid in the chromosome's colour, its
+      // unpaired axes as thin lines going on from it, flush with its top (a, lighter shade) and bottom (b, darker).
+      // It is also the chromosome's colour control: a click opens the colour picker, a right-click goes back to the
+      // palette's colour; neither selects the row.
+      const maxLen = Math.max(1e-6, ...rows.map((r) => r.length + Math.max(r.unA || 0, r.unB || 0)));
+      const pc = (v) => (100 * Math.min(1, v / maxLen)).toFixed(2) + '%';
+      const paint = (el, k) => {
+        const s = el.querySelector('.syn'), a = el.querySelector('.una'), b = el.querySelector('.unb'), st = el.querySelector('.stub');
+        if (s) s.style.background = chromColor(k, t);
+        if (st) st.style.borderColor = chromColor(k, t);
+        if (a) a.style.background = railColor(k, 'a', t);
+        if (b) b.style.background = railColor(k, 'b', t);
+      };
+      const barCell = (k, syn, unA, unB) => {
+        const custom = !!(t.colors && t.colors[k]);
+        const el = h('label', { class: 'lbar pick',
+          title: `Chromosome ${k}: synapsed ${fmtNum(syn)} µm` + (unA || unB ? `, unpaired a ${fmtNum(unA)} µm, b ${fmtNum(unB)} µm` : '') +
+            `\nClick to change its colour (its lines, axes and its part of the Chromosomes layer; saved with the traces)` + (custom ? '. Right-click: back to its usual colour' : ''),
+          onclick: (ev) => ev.stopPropagation(),
+          oncontextmenu: (ev) => { ev.preventDefault(); ev.stopPropagation(); if (custom) app.traceSetColor(k, null); } });
+        if (syn > 0) el.append(h('i', { class: 'syn', style: { width: pc(syn) } }));
+        else if (!unA && !unB) el.append(h('i', { class: 'stub' })); // not traced yet: an outline in its colour
+        if (unA > 0) el.append(h('i', { class: 'una', style: { left: pc(syn), width: pc(unA) } }));
+        if (unB > 0) el.append(h('i', { class: 'unb', style: { left: pc(syn), width: pc(unB) } }));
+        paint(el, k);
+        let from;
+        el.append(h('input', { type: 'color', value: Colormaps.rgbToHex(...chromRGB(k, t)), 'aria-label': `Colour of chromosome ${k}`,
+          onclick: (ev) => { ev.stopPropagation(); from = (t.colors && t.colors[k]) || null; },
+          oninput: (ev) => { app.traceSetColor(k, ev.target.value, { live: true }); paint(el, k); },
+          onchange: (ev) => app.traceSetColor(k, ev.target.value, { from }) }));
+        return h('td', { class: 'bar' }, el);
+      };
+      const num = (v, cls) => h('td', cls ? { class: cls } : null, v ? fmtNum(v) : '');
+      // status: ✓ when it is one path with two ends, ⚠ with what is wrong, ○ not traced yet
+      const statusCell = (r) => r.status === 'ok' ? h('td', { class: 'status ok', title: 'One path, two ends' }, '✓')
+        : r.status === 'empty' ? h('td', { class: 'status muted', title: 'Not traced yet' }, '○')
+          : h('td', { class: 'status bad', title: r.status + (r.nEnds !== 2 ? ' (' + r.nEnds + ' ends)' : '') }, '⚠');
+      const twist = (k, has) => (has ? h('span', { class: 'twist' + (this.traceOpen.has(k) ? ' open' : ''), role: 'button', 'aria-expanded': String(this.traceOpen.has(k)),
+        title: this.traceOpen.has(k) ? 'Fold its axes away' : 'Show its axes (homologues a and b)',
+        onclick: (ev) => { ev.stopPropagation(); if (this.traceOpen.has(k)) this.traceOpen.delete(k); else this.traceOpen.add(k); this.refreshTrace(); } }, '▸') : h('span', { class: 'twist none' }));
+      const NCOL = 7; // eye, #, bar, Syn., Unsyn. a, Unsyn. b, status
+      const hlKs = t.hl && !t.hl.axis ? t.hl.ks || new Set([t.hl.k]) : null, nHl = hlKs ? hlKs.size : 0;
+      // a row click: highlights it and makes it the active chromosome (traceHighlight); a plain click while a new
+      // trace is being drawn also gives that trace the row's number
+      const rowClick = (k) => (ev) => {
+        t.anchor = null;
+        const how = ev.ctrlKey || ev.metaKey ? 'add' : ev.shiftKey ? 'range' : null;
+        if (!how && app.traceDrawingNew()) app.traceDigit(k, false, true);
+        app.traceHighlight(k, null, how);
+      };
+      const actMark = (k) => (k === activeK ? h('span', { class: 'actmark', title: (app.traceDrawingNew() ? 'The trace being drawn is ' : 'New traces go to ') + (k ? 'chromosome ' + k : 'no chromosome (unassigned)') }, '✎') : null);
+      const activeTip = (k) => (k === activeK ? `\n✎ Active: ${app.traceDrawingNew() ? 'the trace being drawn is' : 'new traces' + (t.clickMode === 'paint' ? ' and Paint' : '') + ' go to'} ${k ? 'this chromosome' : 'no chromosome'}` : `\nClick to make it the active one: new traces${t.clickMode === 'paint' ? ' and Paint' : ''} go to ${k ? 'it' : 'no chromosome'}`);
       rows.forEach((r) => {
-        const hlOn = !!(t.hl && !t.hl.axis && t.hl.k === r.id);
-        const tr = h('tr', { 'data-label': r.id, class: (hlOn ? 'sel' : '') + (isShown(t, r.id) ? '' : ' hid') || null, title: hlOn ? 'Highlighted: Delete deletes chromosome ' + r.id + '; click again (or Esc) to let go' : 'Click to highlight chromosome ' + r.id + ' (Delete then deletes it)' },
+        const hlOn = !!(hlKs && hlKs.has(r.id));
+        const facts = r.nSeg ? `\n${r.nSeg} segment${r.nSeg === 1 ? '' : 's'}, ${r.nGap ? r.nGap + ' gap' + (r.nGap === 1 ? '' : 's') + ' (' + fmtNum(r.gapLen) + ' µm)' : 'no gaps'}, ${r.nEnds} ends; ${(r.rel * 100).toFixed(1)}% of the SC length. [ and ] step through its segments` : '\nNot traced yet';
+        const tip = (hlOn
+          ? `Highlighted: with ✎ Edit traces on, Delete deletes ${nHl > 1 ? 'the ' + nHl + ' highlighted rows' : 'chromosome ' + r.id}; click again (or Esc) to let go. Ctrl+click adds or removes rows, Shift+click selects a range`
+          : `Click to highlight chromosome ${r.id} (with ✎ Edit traces on, Delete then deletes it). Ctrl+click adds it to the highlighted rows, Shift+click selects a range`) + activeTip(r.id) + facts;
+        const tr = h('tr', { 'data-label': r.id, class: [hlOn ? 'sel' : '', isShown(t, r.id) ? '' : 'hid', r.id === activeK ? 'act' : ''].filter(Boolean).join(' ') || null, title: tip },
           eye(r.id, 'chromosome ' + r.id),
-          h('td', null, h('span', { class: 'swatch', style: { background: chromColor(r.id), width: '14px' } })),
-          h('td', null, String(r.id)), h('td', null, fmtNum(r.length)),
-          ...(anySplit ? [h('td', null, r.unA ? fmtNum(r.unA) : ''), h('td', null, r.unB ? fmtNum(r.unB) : '')] : []),
-          h('td', { class: 'pct' }, (r.rel * 100).toFixed(1)),
-          segCell(r.id), h('td', null, r.nGap ? r.nGap + ' (' + fmtNum(r.gapLen) + ')' : '0'),
-          h('td', { class: 'ends' }, String(r.nEnds)), h('td', { class: 'status ' + (r.status === 'ok' ? 'ok' : 'bad') }, r.status));
-        tr.addEventListener('click', () => { t.anchor = null; app.traceHighlight(r.id); });
+          h('td', { class: 'id' }, twist(r.id, r.nSeg > 0), String(r.id), actMark(r.id)),
+          barCell(r.id, r.length, r.unA || 0, r.unB || 0),
+          num(r.length), num(r.unA, 'un'), num(r.unB, 'un'),
+          statusCell(r));
+        tr.addEventListener('mousedown', (ev) => { if (ev.shiftKey || ev.ctrlKey || ev.metaKey) ev.preventDefault(); }); // no text selection
+        tr.addEventListener('click', rowClick(r.id));
         tbody.append(tr);
-      });
-      const nUn = t.edges.reduce((s, e, i) => s + (!t.edgeChrom[i] && !t.edgeChrom2[i] ? 1 : 0), 0);
-      if (nUn) {
-        tbody.append(h('tr', { class: 'unrow' + (isShown(t, 0) ? '' : ' hid'), title: 'Pieces not assigned to any chromosome (muted colours)' },
-          eye(0, 'the unassigned pieces'),
-          h('td', null, h('span', { class: 'swatch', style: { background: '#9aa0a6', width: '14px' } })),
-          h('td', { style: { textAlign: 'left' } }, 'none'), h('td', null, fmtNum(S.unassigned)), ...(anySplit ? [h('td', null, ''), h('td', null, '')] : []), h('td', { class: 'pct' }, ''), segCell(0), h('td', null, ''), h('td', { class: 'ends' }, ''), h('td', { class: 'status' }, '')));
-      }
-      const eyeHead = h('th', { title: 'Show / hide' }, '👁');
-      const heads = [['', null], ['#', null], [anySplit ? 'Synapsed µm' : 'Length µm', anySplit ? 'Length of the synapsed part (the SC), gap links included' : null],
-        ...(anySplit ? [['Unsyn. a', 'Length of unpaired axis a (where the trace split)'], ['Unsyn. b', 'Length of unpaired axis b']] : []),
-        ['%', null], ['Segs', 'Number of segments; click it for a list of them to look at one by one'], ['Gaps (µm)', null], ['Ends', null], ['Status', null]];
-      host.append(h('div', { class: 'tablewrap' }, h('table', { class: 'data' },
-        h('thead', null, h('tr', null, eyeHead, heads.map(([c, tip]) => h('th', { title: tip, class: c === '%' ? 'pct' : c === 'Status' ? 'status' : c === 'Ends' ? 'ends' : null }, c)))), tbody)));
-      // the chromosomes' axes followed through splits and joins: synapsed and unsynapsed length of each
-      if (anySplit) {
-        const hs = homologs(t), hb = h('tbody');
-        for (const x of hs) {
-          const on = !!(t.hl && t.hl.axis === x.name);
-          const tr = h('tr', { class: on ? 'sel' : null, title: (x.self ? 'This axis is paired with itself somewhere: check the rails at its joins. ' : '') + (on ? 'Highlighted: Delete deletes its unpaired stretches; click again (or Esc) to let go' : 'Click to highlight axis ' + x.name + ' (Delete then deletes its unpaired stretches)') },
-            h('td', null, h('span', { class: 'swatch', style: { background: railColor(x.k, x.r), width: '14px' } })),
-            h('td', { style: { textAlign: 'left' } }, x.name), h('td', null, fmtNum(x.syn)), h('td', null, fmtNum(x.un)), h('td', null, fmtNum(x.total)),
-            h('td', { style: { textAlign: 'left' }, class: x.self ? 'bad' : null }, (x.partners.join(', ') || '–') + (x.self ? ' (itself!)' : '')));
-          tr.addEventListener('click', () => app.traceHighlight(x.k, x.name));
-          hb.append(tr);
+        // its axes, indented under it: each one's colour (its shade) and name; a click highlights it. Lengths and
+        // partners are in the tooltip.
+        if (!this.traceOpen.has(r.id)) return;
+        for (const x of axesOf.get(r.id) || []) {
+          const on = !!(t.hl && t.hl.axis === x.name), partners = x.partners || [];
+          const atr = h('tr', { class: 'axrow' + (on ? ' sel' : '') + (isShown(t, r.id) ? '' : ' hid'),
+            title: `Axis ${x.name}: ${fmtNum(x.syn)} µm synapsed, ${fmtNum(x.un)} µm unpaired, ${fmtNum(x.total)} µm in all` + (partners.length ? '; paired with ' + partners.join(', ') : '') + (x.self ? '. It is paired with itself somewhere: check the rails at its joins' : '') +
+              '\n' + (on ? 'Highlighted: with ✎ Edit traces on, Delete deletes its unpaired stretches; click again (or Esc) to let go' : 'Click to highlight axis ' + x.name + ' (with ✎ Edit traces on, Delete then deletes its unpaired stretches)') },
+            h('td', { class: 'eye' }),
+            h('td', { class: 'axname', colspan: NCOL - 1 }, h('i', { class: 'axcol', style: { background: railColor(x.k, x.r, t) } }), x.name, x.self ? h('span', { class: 'bad' }, ' ⚠') : null));
+          atr.addEventListener('click', () => app.traceHighlight(x.k, x.name));
+          tbody.append(atr);
         }
-        host.append(h('label', { class: 'sub', title: 'Each axis (homologous chromosome) followed along its trace: rail a of a synapsed stretch goes on as axis a where the trace splits, and an axis that ends on another trace goes on as the rail it joined. Named after the first trace it is in (3a = chromosome 3, axis a).' }, 'Axes (homologues), followed through splits'),
-          h('div', { class: 'tablewrap' }, h('table', { class: 'data' },
-            h('thead', null, h('tr', null, ['', 'Axis', 'Synapsed µm', 'Unsyn. µm', 'Total µm', 'Paired with'].map((c) => h('th', null, c)))), hb)));
+      });
+      // the unassigned pieces ("none"): shown while there are any, and always in Edit mode. A row like the others: a
+      // click highlights them and makes "no chromosome" the active one (new traces are then unassigned); [ and ]
+      // step through them, longest first
+      const nUn = segmentOrder(t, 0).flat().length, showNone = nUn > 0 || app.tool === 'trace';
+      if (showNone) {
+        const hlOn = !!(hlKs && hlKs.has(0));
+        const ur = h('tr', { class: ['unrow', hlOn ? 'sel' : '', isShown(t, 0) ? '' : 'hid', activeK === 0 ? 'act' : ''].filter(Boolean).join(' '),
+          title: (nUn ? `Pieces not assigned to any chromosome (muted colours): ${nUn}, ${fmtNum(S.unassigned)} µm` : 'No unassigned pieces yet') +
+            (hlOn ? '\nHighlighted: with ✎ Edit traces on, Delete deletes them; click again (or Esc) to let go' : '\nClick to highlight them (with ✎ Edit traces on, Delete then deletes them); [ and ] step through them') + activeTip(0) },
+          eye(0, 'the unassigned pieces'),
+          h('td', { class: 'id' }, h('span', { class: 'twist none' }), 'none', actMark(0)),
+          h('td', { class: 'bar' }, nUn ? h('span', { class: 'lbar' }, h('i', { class: 'syn', style: { width: pc(S.unassigned), background: '#9aa0a6' } })) : null),
+          num(S.unassigned), h('td', { class: 'un' }), h('td', { class: 'un' }), h('td', { class: 'status' }));
+        ur.addEventListener('mousedown', (ev) => { if (ev.shiftKey || ev.ctrlKey || ev.metaKey) ev.preventDefault(); });
+        ur.addEventListener('click', rowClick(0));
+        tbody.append(ur);
       }
+      this.traceRowOrder = rows.map((r) => r.id).concat(showNone ? [0] : []); // Shift+click selects a range in this order
+      // + New chromosome: the lowest free number becomes the active one, ready to trace
+      const nextK = app.traceFreeNumber();
+      const addRow = h('tr', { class: 'addrow', title: `Add chromosome ${nextK} and make it the active one: new traces${t.clickMode === 'paint' ? ' and Paint' : ''} go to it` + (app.traceDrawingNew() ? ', and so does the trace being drawn' : '') },
+        h('td', { class: 'add', colspan: NCOL }, '＋ New chromosome', h('span', { class: 'muted' }, ' (' + nextK + ')')));
+      addRow.addEventListener('click', () => app.traceNewChromosome());
+      tbody.append(addRow);
+      const allOpen = rows.filter((r) => r.nSeg).every((r) => this.traceOpen.has(r.id));
+      const heads = [
+        h('th', { class: 'eye', title: 'Show / hide' }, h('span', { html: EYE_SVG })),
+        h('th', { class: 'id', title: allOpen ? 'Fold every chromosome\'s axes away' : 'Show every chromosome\'s axes', onclick: () => { if (allOpen) this.traceOpen.clear(); else for (const r of rows) if (r.nSeg) this.traceOpen.add(r.id); this.refreshTrace(); } }, h('span', { class: 'twist' + (allOpen ? ' open' : '') }, '▸'), '#'),
+        h('th', { class: 'bar', title: 'Length to one scale: synapsed solid, unpaired axes a (top edge, lighter) and b (bottom edge, darker) as thin lines going on from it. Click a bar to change that chromosome\'s colour' }),
+        h('th', { title: 'Length of the synapsed part (the SC), gap links included, µm' }, 'Syn. µm'),
+        h('th', { class: 'un', title: 'Length of unpaired axis a (where the trace splits), µm' }, 'Unsyn. a'),
+        h('th', { class: 'un', title: 'Length of unpaired axis b, µm' }, 'Unsyn. b'),
+        h('th', { class: 'status', title: '✓ one path with two ends · ⚠ needs checking (hover for why) · ○ not traced yet' })];
+      host.append(h('div', { class: 'tablewrap' }, h('table', { class: 'data trace-table' }, h('thead', null, h('tr', null, heads)), tbody)));
       this.segInfo = h('p', { class: 'muted small seginfo' });
       host.append(this.segInfo);
       const nHid = t.hidden ? t.hidden.size : 0, solo = t.active > 0 ? t.active : 0;
       host.append(
-        check('Show traces (key T)', t.visible, (v) => { t.visible = v; app.traceVisChanged(); }, 'Hide or show all trace lines at once, e.g. to look at the image underneath. The ticks in the table hide single chromosomes, or the unassigned pieces.'),
+        check('Show traces (key T)', t.visible, (v) => { t.visible = v; app.traceVisChanged(); }, 'Hide or show all trace lines at once, e.g. to look at the image underneath. The eyes in the table hide single chromosomes, or the unassigned pieces.'),
         check('Draw chromosomes as ladders (two axes)', app.traceLadders !== false, (v) => { app.traceLadders = v; app.requestRender(); }, 'A chromosome\'s synapsed stretches are drawn as two rails with rungs (its two axes, the SC); where a trace splits, the unpaired axes are drawn as single thin lines. Untick for plain lines.'),
         h('div', { class: 'btns' },
           h('button', { disabled: (!nHid && t.visible) || null, title: 'Show every chromosome and the unassigned pieces', onclick: () => app.traceShowOnly(null) }, 'Show all'),
@@ -3392,16 +3674,34 @@
       const moreModes = h('details', { class: 'moretools', open: older || null },
         h('summary', null, 'More tools' + (older ? ' — ' + MODE_NAME[t.clickMode] + ' in use' : '')),
         h('div', { class: 'seg grid3' }, MORE_MODES.map(modeBtn)));
-      const nKeys = Math.max(t.n, found);
       const tp = t.clickMode === 'trace' ? t.tip : null;
-      const keyOn = (k) => (t.clickMode === 'select' ? false : tp && tp.kind !== 'trace' && (tp.kind === 'point' || tp.fresh) ? tp.k === k : t.active === k);
-      const keys = h('div', { class: 'btns chrom-keys' },
-        Array.from({ length: nKeys + 1 }, (_, i) => i + 1).map((k) => h('button', { class: keyOn(k) ? 'on' : null, title: (t.clickMode === 'select' ? 'Assign the selected segment to chromosome ' : t.clickMode === 'trace' ? 'New traces get chromosome ' : 'Active chromosome ') + k + (k <= 9 ? ' (key ' + k + ')' : ''), style: { borderColor: chromColor(k) }, onclick: () => app.traceDigit(k, false, true) }, String(k))),
-        h('button', { class: keyOn(0) ? 'on' : null, title: (t.clickMode === 'select' ? 'Unassign the selected segment' : t.clickMode === 'trace' ? 'New traces get no chromosome (muted)' : 'Unassign tool: clicks take segments off their chromosome') + ' (key 0). Unassigned segments stay in the trace, muted, and can be painted again; they are left out of lengths and exports.', onclick: () => app.traceDigit(0, false, true) }, 'Unassign'),
-        t.clickMode === 'select' ? h('button', { class: 'danger', title: 'Delete the selected segment or link from the trace (key Delete). Ctrl+Z restores it.', onclick: () => app.traceDigit(DEL) }, 'Delete') : null);
+      // Which chromosome clicks go to. The table's rows set it (a click makes a row the active one; + New chromosome
+      // adds one), as do keys 1–9 and 0, so the panel only says which it is. Select mode: an Assign to menu for the
+      // selected segment, and Delete.
+      const who = (k) => (k > 0 ? 'chromosome ' + k : 'no chromosome (unassigned)');
+      const chip = (k) => h('i', { class: 'act-chip', style: { background: k > 0 ? chromColor(k, t) : '#9aa0a6' } });
+      let keyLabel, keys;
+      if (t.clickMode === 'select') {
+        const nk = app.traceFreeNumber(), ids = rows.filter((r) => r.nSeg).map((r) => r.id);
+        const menu = h('select', { 'aria-label': 'Assign the selected segment to', title: 'Assign the selected segment to a chromosome (keys 1–9; 0 unassigns; Shift, or the tick below: as a shared segment)',
+          onchange: (ev) => { const v = ev.target.value; ev.target.value = ''; ev.target.blur(); if (v !== '') app.traceDigit(v === 'new' ? nk : +v, false, true); } },
+        h('option', { value: '' }, 'Assign to…'),
+        ...ids.map((k) => h('option', { value: k }, 'chromosome ' + k + (k <= 9 ? '   (key ' + k + ')' : ''))),
+        h('option', { value: 0 }, 'none: unassign   (key 0)'),
+        h('option', { value: 'new' }, 'a new chromosome (' + nk + ')'));
+        keyLabel = 'Selected segment';
+        keys = h('div', { class: 'btns assign-row' }, menu,
+          h('button', { class: 'danger', title: 'Delete the selected segment or link from the trace (key Delete). Ctrl+Z restores it.', onclick: () => { if (!app.traceDeleteLit()) app.traceDigit(DEL); } }, 'Delete'));
+      } else {
+        const drawing = app.traceDrawingNew();
+        keyLabel = t.clickMode === 'trace' ? (drawing ? 'This trace is' : 'New traces go to') : t.clickMode === 'paint' ? 'Paint gives segments to' : 'Active chromosome';
+        const k = drawing ? t.tip.k : t.active;
+        keys = h('p', { class: 'active-line', title: 'Click a row in the table to change it, ＋ New chromosome for a new one, or press 1–9 (0: no chromosome)' },
+          chip(k), h('b', null, t.clickMode === 'paint' && !k ? 'none: Paint takes segments off their chromosome' : who(k)),
+          h('span', { class: 'muted small' }, '  · click a row, or ＋ New chromosome'));
+      }
       const shared = t.clickMode === 'paint' || t.clickMode === 'route' || t.clickMode === 'select' ? check('Add as shared segment (two chromosomes lie together)', t.shared, (v) => { t.shared = v; }, 'Same as Shift+click / Shift+digit') : null;
       this.traceSelInfo = h('p', { class: 'muted small' });
-      const keyLabel = t.clickMode === 'select' ? 'Assign selected segment to' : t.clickMode === 'trace' ? (tp && tp.kind === 'node' && tp.fresh ? 'This trace is chromosome' : 'New traces get chromosome') : 'Active chromosome';
       // the channel Trace and Guide follow (the ZYP1 channel): shown, and changeable, so a wrong default is visible
       let traceOn = null;
       if (t.clickMode === 'trace' || t.clickMode === 'guide') {
@@ -3480,18 +3780,19 @@
       this.refreshTraceSelection();
       this.refreshTraceFile();
     },
-    /** Segment ids of the chromosome that [ and ] step along (the row whose dropdown was used), in list order. */
+    /** Segment ids of the chromosome that [ and ] step along (the row last clicked, or the shown segment's), in order. */
     segListOrder() {
       const t = this.app.trace;
       return t && this.segChrom != null ? segmentOrder(t, this.segChrom).flat() : [];
     },
     /**
-     * Mark the shown segment in the table's Segs dropdowns ("4/11" in its row) and in the line under the table.
-     * The stepping list follows a newly selected segment to its chromosome, otherwise stays on the row you used.
+     * The line under the table for the segment shown ([ / ], a click on the unassigned row, Select mode): which one
+     * of its chromosome's it is. The stepping list follows a newly selected segment to its chromosome, otherwise
+     * stays on the row you used.
      */
     syncSegMenus() {
       const app = this.app, t = app.trace;
-      if (!t || !this.segSelects) return;
+      if (!t) return;
       const selId = t.sel && t.sel.type === 'edge' && t.edges[t.sel.id] ? t.sel.id : -1;
       const k1 = selId >= 0 ? t.edgeChrom[selId] : 0, k2 = selId >= 0 ? t.edgeChrom2[selId] : 0;
       const inList = (k) => (k ? k1 === k || k2 === k : !k1 && !k2);
@@ -3499,25 +3800,15 @@
         this.segSelSeen = selId;
         if (selId >= 0 && !inList(this.segChrom)) this.segChrom = k1 || k2 || 0;
       }
-      for (const [k, { sel, list }] of this.segSelects) {
-        const cur = list.indexOf(selId);
-        sel.options[0].textContent = cur >= 0 ? `${cur + 1}/${list.length}` : String(list.length);
-        sel.classList.toggle('on', cur >= 0);
-        for (const o of sel.options) if (o.dataset.text) o.textContent = (+o.value === selId ? '▶ ' : '') + o.dataset.text;
-        const clr = sel.querySelector('option[value="none"]');
-        if (cur >= 0 && !clr) sel.options[0].after(h('option', { value: 'none' }, '✕  Clear the highlight (Esc)'));
-        else if (cur < 0 && clr) clr.remove();
-        sel.value = '';
-        if (k === this.segChrom && cur >= 0) { this.segLastList = list; this.segLastChrom = k; }
-      }
+      const k = inList(this.segChrom) ? this.segChrom : k1 || k2 || 0;
+      const list = selId >= 0 ? segmentOrder(t, k).flat() : [], pos = list.indexOf(selId);
+      if (pos >= 0 && k === this.segChrom) { this.segLastList = list; this.segLastChrom = k; }
       if (this.segInfo) {
-        const row = selId >= 0 && this.segSelects.get(inList(this.segChrom) ? this.segChrom : k1 || k2 || 0);
-        const pos = row ? row.list.indexOf(selId) : -1;
         if (pos >= 0) {
-          const e = t.edges[selId], k = inList(this.segChrom) ? this.segChrom : k1 || k2 || 0;
+          const e = t.edges[selId];
           let z0 = Infinity, z1 = -Infinity;
           for (const q of e.pts) { if (q[2] < z0) z0 = q[2]; if (q[2] > z1) z1 = q[2]; }
-          this.segInfo.textContent = `Showing segment ${pos + 1} of ${row.list.length} ${k ? 'along chromosome ' + k : 'unassigned (longest first)'}: #${selId + 1}, ${fmtNum(e.length)} µm, z ${z0.toFixed(1)}–${z1.toFixed(1)} µm. [ and ] step to the previous / next one; Esc clears the highlight.`;
+          this.segInfo.textContent = `Showing segment ${pos + 1} of ${list.length} ${k ? 'along chromosome ' + k : 'unassigned (longest first)'}: #${selId + 1}, ${fmtNum(e.length)} µm, z ${z0.toFixed(1)}–${z1.toFixed(1)} µm. [ and ] step to the previous / next one; Esc clears the highlight.`;
           this.segInfo.style.display = '';
         } else { this.segInfo.textContent = ''; this.segInfo.style.display = 'none'; }
       }

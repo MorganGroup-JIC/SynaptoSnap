@@ -823,7 +823,9 @@ class UI {
   buildAnalyzeTab() {
     const app = this.app, host = $('#tab-analyze');
     this.anaForms = {};
-    const sec = (title, sub, form, resHost) => h('details', { class: 'section', open: true }, explain(h('summary', null, title), sub), form ? form.el : null, resHost);
+    // Spot detection, Object measurements, Pattern spectrum and Line profile start closed (the nuclei and tracing
+    // sections above them stay open)
+    const sec = (title, sub, form, resHost) => h('details', { class: 'section' }, explain(h('summary', null, title), sub), form ? form.el : null, resHost);
     // spots
     this.anaForms.spots = new OpForm(this, ANALYSIS_DEFS.spots, { noDesc: true, applyLabel: 'Detect spots', onApply: (inp, p) => this.runSpots(inp, p) });
     this.spotsRes = h('div', { class: 'result' });
@@ -1153,16 +1155,16 @@ class UI {
         k('Enter · double-click · right-click · Esc', 'Finish the trace being drawn (Esc again leaves Edit mode)'),
         k('Backspace', 'Take back the last stretch of the trace being drawn'),
         k('Ctrl+Z', 'Undo'),
-        k('1–9 · 0', 'Chromosome for new traces · Unassign. Select mode: assign / unassign the selected segment (Shift: as a shared stretch)'),
+        k('1–9 · 0', 'Active chromosome (new traces, Paint) · none; the same as clicking its row in the trace table. Select mode: assign / unassign the selected segment (Shift: as a shared stretch)'),
         k('1 (trace in progress)', 'Take the suggested way on (dashed yellow line). While a trace is in progress the number keys only take suggestions; finish it to pick another chromosome'),
         k('Shift+wheel · click on it', 'Make the suggestion longer / shorter · take it up to the place clicked'),
         k('F', 'Trace: split the trace in progress into its two axes here (asynapsis, partner switch); clicks then trace axis a · while tracing an axis: pair it up with its partner again (where that cannot be: as Shift+F) · a click on a junction (the bar across a ladder\'s end: a split, or where an axis joined a ladder) starts the strand it still lacks'),
         k('Shift+F', 'Trace, while tracing an axis: it synapses again here with a new partner (an inversion loop): clicks go on synapsed, and the other rail here is left for another axis to join. Rails and axes a / b are drawn in a lighter / darker shade of the chromosome\'s colour'),
         k('Tab', 'Trace, after a split: go on with the other axis'),
         k('Shift+wheel (Erase)', 'Make the eraser bigger / smaller (also the Eraser radius slider)'),
-        k('Delete', 'Erase tool · Select mode: delete the selected segment'),
+        k('Delete', 'With ✎ Edit traces on, delete what is highlighted: chromosomes picked in the table (click, Ctrl+click, Shift+click rows), a segment shown with [ · ] or picked in Select mode, or the trace picked to extend in Trace mode · with nothing highlighted, the Erase tool'),
         k('B', 'Turn the selected gap link on / off'),
-        k('[ · ]', 'Previous / next segment along a chromosome, after picking one from a Segs list in the trace table')),
+        k('[ · ]', 'Previous / next segment along the chromosome whose row you clicked in the trace table (] starts at its first, [ at its last); after a click on the unassigned row, through the unassigned pieces')),
       h('p', { class: 'muted small' }, 'On a Mac use Cmd instead of Ctrl.'),
       h('p', { class: 'muted small' }, 'Supported: uncompressed, zstd and JPEG compressed CZI; Gray 8/16/32-bit and RGB; Z-stacks, channels, scenes, time points, tiled mosaics. JPEG-XR compressed files must be re-saved from ZEN without that compression.')),
       [h('button', { class: 'primary', onclick: () => this.closeModal() }, 'Close')]);

@@ -35,7 +35,7 @@ Files with several scenes or time points, or very large files, open a dialog whe
 - **Depth** (Slice and Ortho; the **Depth** switch beside Max projection, or `D`) gives one channel, the ZYP1 channel by default, a sense of depth while you label:
   - **On a single plane** the plane is drawn as usual (in white, or in the channel's own colour). Where the plane is dark, faint ghosts of the nearby planes show what lies just above (pink by default) and below (cyan by default), so you can see where a track is heading before you click.
   - **With Max projection on** the projection is coloured by depth instead: blue for the lowest tracks, through green and yellow, to red for the highest. The colours span the depths the tracks actually cover; the key in the corner gives the range in µm.
-  - **Settings** (the **▾** next to Depth): the channel; the plane in white or in the channel's colour; the **ghost colours** for above and below (**⇄** swaps them, **↺** goes back to pink and cyan); the **range** (how far above and below to look, in µm); the ghosts' **strength**; and an **attenuation curve** for how much each nearby plane counts.
+  - **Settings** (the **▾** next to Depth): the channel; the plane in white or in the channel's colour; the **ghost colours** for above and below (**⇄** swaps them, **↺** goes back to pink and cyan); the **range** (how far above and below to look, in µm); the ghosts' **strength**; and an **attenuation curve** for how much each nearby plane counts. Drag the window by its title to move it out of the way; it opens there again until you double-click the title, which puts it back at the right edge.
     - Drag a point on the curve to change it, double-click to add a point, double-click a point to remove it. The stems show the planes actually used, and the line under the curve reads out the distance and weight under the pointer.
     - **Smooth**, **Linear**, **Nearest** and **Flat** set both sides at once. Untick **Same above and below** to shape the two sides separately; **Below only** and **Above only** switch one side off.
     - **Colour the max projection by depth** turns the coloured projection off and on.
@@ -125,8 +125,8 @@ A field with many nuclei gets **one region per nucleus**, each with its own trac
 - **Save (`Ctrl+S`) saves the regions and notes too**, as `{image}.regions` (a small JSON file: names, boxes in voxels and µm, the channel roles, each region's trace file, and all notes), whenever that file does not exist yet or they changed since it was saved. So do Save as… and Save all traces…. It goes back to the file it came from, or else where you choose (the dialog opens beside the image). With no trace, `Ctrl+S` saves just the regions file.
 - **Export… / Import…** save the regions file anywhere (the dialog opens beside the image) and load one. Import also reads the `_regions.json` files of earlier versions, and `Ctrl+O` or a drop opens a `.regions` file too.
 - **Open an image with all its files at once:** select `Experiment.czi`, `Experiment.regions` and its `.traces` files in File Explorer and drag them onto the window together (or pick them all in **Open…**). Whatever the order, the image opens first, then its regions and notes, then each trace in its nucleus. In Chrome and Edge, Save then writes back to those same files. (A web page cannot look in the image's folder by itself, so the files it needs come in with it.)
-- **Notes:** select a nucleus and type in the box under the list (stage, quality, anything to come back to); with no nucleus selected the box holds the whole image's notes, as one nucleus the size of the volume. They are saved in the regions file (with Save, or Export…), so the `.traces` files stay exactly as SNT reads them. Closing the page asks first if they are not saved.
-- **Notes in the image:** **＋ Place notes in the image**, then in a slice view click the point a note is about (as you would place a trace point; on a max projection it lands at the brightest depth), then where its text should go, and type (`Enter` keeps it, `Shift+Enter` for a new line). A line joins the point to the text box, in every view, 3D included.
+- **Notes:** open **▸ Notes** under the list (it starts folded; it shows ✎ when there is text, and how many notes are placed in the image), select a nucleus and type in the box (stage, quality, anything to come back to); with no nucleus selected the box holds the whole image's notes, as one nucleus the size of the volume. They are saved in the regions file (with Save, or Export…), so the `.traces` files stay exactly as SNT reads them. Closing the page asks first if they are not saved.
+- **Notes in the image:** **＋ Place notes in the image**, then in the XY view (Slice, or Ortho's XY pane) click the point a note is about (as you would place a trace point; on a max projection it lands at the brightest depth), then where its text should go, and type (`Enter` keeps it, `Shift+Enter` for a new line). A line joins the point to the text box. Notes show in the XY view and in 3D, but not in Ortho's XZ / YZ panes, where they would cover the side views.
   - With the tool on, drag a note's box or its point to move it, double-click the box to edit the text, `Delete` removes the selected note, and `Ctrl+Z` undoes. `Esc` or the button again finishes.
   - A note belongs to the nucleus whose region holds its point, or to the whole image. Each nucleus's notes are listed under its notes box; click one to go to it.
   - Notes are hidden at first. `M` (or **Show notes**) shows or hides them all, as `T` does the traces; placing notes shows them.
@@ -140,15 +140,39 @@ Tracing is done by hand first; the automatic trace is experimental and folded aw
 
 ### Tracing and editing by hand
 
-In the Analyze tab, under **Chromosome tracing**, click **✎ Trace by hand** (or **✎ Edit traces** once there is a trace). Pick a chromosome number and click points along it with Trace; the stretch between clicks follows the image. Click near a trace's end first to extend it, or click two traces' ends to join them. If you run the automatic trace later (also while you draw), your drawn traces keep their numbers and its pieces come in unassigned, for you to paint.
+In the Analyze tab, under **Chromosome tracing**, click **✎ Trace by hand** (or **✎ Edit traces** once there is a trace). Click the chromosome's row in the table (or **＋ New chromosome** at its foot) and click points along it with Trace; the stretch between clicks follows the image. Click near a trace's end first to extend it, or click two traces' ends to join them. If you run the automatic trace later (also while you draw), your drawn traces keep their numbers and its pieces come in unassigned, for you to paint.
 
-SynaptoSnap assumes 5 chromosomes unless told otherwise (N in the automatic tracing form; an opened `.traces` file with more sets more). Each chromosome gets a colour and a number, and a table lists its length, share of the total, number of segments and gaps, ends, and a status (`ok`, `branched`, `loop`, `2 pieces`); one not traced yet shows as `empty`.
+SynaptoSnap assumes 5 chromosomes unless told otherwise (N in the automatic tracing form; an opened `.traces` file with more sets more). Each chromosome gets a colour and a number. One line above the table sums up the trace: chromosomes traced, SC length, unassigned length, and how many need checking (hover it for more). Each row of the table has:
+- an **eye** to show or hide the chromosome;
+- its number, with **▸** to open its axes: one indented row per axis (1a, 1b…) with its colour and name, which you can click to highlight it (hover for its lengths and partners);
+- a **bar** in its colour, to scale: the synapsed part solid, its unpaired axes a and b as thin lines going on from it along its top and bottom edges (a top, b bottom). A chromosome not traced yet shows as a small outline in its colour;
+- three lengths: **Syn. µm**, **Unsyn. a** and **Unsyn. b**;
+- a status: ✓ one path with two ends, ⚠ to check (hover for why: `branched`, `loop`, `2 pieces`…), ○ not traced yet.
 
-**Highlight and delete.** Click a row of the chromosome table to highlight that chromosome in white in every view; click a row of the **Axes** table to highlight that axis. `Delete` then deletes it: a chromosome's segments (a segment shared with another chromosome keeps that one), or an axis's unpaired stretches (its synapsed part belongs to both homologues). The click action stays as it is, so you go on tracing. Click the row again, or press `Esc`, to let go. `Ctrl+Z` brings it back.
+Hovering a row also gives its segments, gaps, ends and share of the total. The table lists the chromosomes traced so far (the expected number is in the summary line: *7/8 chromosomes*), then the *none* row for unassigned pieces (always there while editing) and **＋ New chromosome**.
+
+**Colours.** Click a chromosome's bar to pick another colour for it. Its lines, both shades of its axes and its part of the Chromosomes layer follow, in every view. The colour is saved with the traces, as the path's colour in the `.traces` file, and comes back when the file is opened again. Right-click the bar to go back to its usual colour.
+
+**Highlight and delete.** Click a row of the chromosome table to highlight that chromosome in white in every view; open a chromosome with ▸ and click one of its axis rows to highlight that axis. To highlight several chromosomes, `Ctrl+click` adds a row (or takes it out) and `Shift+click` selects a range of rows.
+- **Deleting:** with **✎ Edit traces** on, in any mode (Trace, Erase…), `Delete` deletes whatever is highlighted in white:
+  - **A chromosome:** its segments (a segment shared with another chromosome keeps that one) and its row in the table.
+  - **An axis:** its unpaired stretches (its synapsed part belongs to both homologues).
+  - **A segment** shown with `[` / `]` (see below), or picked in Select mode.
+  - **In Trace mode, the trace you clicked to extend.**
+  - A chromosome left with no segments also goes, and **the ones above it move down a number to close the gap, keeping their colours** (delete 3 of 8: 4–8 become 3–7). Hidden chromosomes stay hidden under their new numbers. Erasing a whole chromosome with the Erase tool does not renumber, so you can erase one and redraw it.
+- **Nothing highlighted:** `Delete` picks the Erase tool.
+- **Edit off:** `Delete` deletes nothing.
+- **After a delete:** the click action stays as it is, so you go on tracing. `Ctrl+Z` brings back the chromosome, its row and the old numbers.
+- **Letting go:** click the row again, or press `Esc`.
 
 **In a nucleus** (Analyze › Nuclei): the trace shown belongs to the selected nucleus, and Save writes its own `.traces` file; the other nuclei keep theirs.
 
-Pick the chromosome you are working on with the number buttons or keys `1`–`9`. Then choose a click action:
+**The active chromosome** is where new traces and Paint go. It is marked in the table with an accent edge and ✎, and named in the editing panel (*New traces go to: chromosome 3*). To change it:
+- **click a row** (the *none* row: new traces get no chromosome, muted);
+- **＋ New chromosome** at the foot of the table adds the lowest free number and makes it active, ready to trace;
+- **or press `1`–`9`** (`0`: none).
+
+While a new trace is being drawn, clicking a row (or ＋) gives that trace the row's number. In Select mode, **Assign to** (or `1`–`9`, `0`) moves the selected segment to a chromosome, to *none*, or to a new one. Then choose a click action:
 
 | Click action | What it does |
 |---|---|
@@ -164,7 +188,7 @@ Pick the chromosome you are working on with the number buttons or keys `1`–`9`
 
 **Tracing by clicking (Trace).** This works like Fiji's SNT.
 
-- **New trace:** click along a chromosome. The first click sets the start; each further click adds a stretch. New traces get the chromosome picked in the number row.
+- **New trace:** click along a chromosome. The first click sets the start; each further click adds a stretch. New traces get the active chromosome (the row marked ✎).
 - **Extend a trace:** click near one of its ends (shown as dots), then click where it should go.
 - **Join two traces:** click near an end of one, then near an end of the other. They are joined along a path through the image, and the result takes the number of the trace you clicked first. `Shift`+click selects a trace anywhere along it.
 - **Finish:** `Esc`, `Enter`, a double-click (its first click places the last point), a right-click, or **✓ Done with this trace**. While drawing, `Backspace` takes back the last stretch.
@@ -204,14 +228,14 @@ Pick the chromosome you are working on with the number buttons or keys `1`–`9`
   3. If its letter's rail is taken where it ends, it becomes the other axis, as long as its partner isn't traced yet. Then trace the partner on, and `Shift+F` where the second arm starts. Trace that arm synapsed.
   4. Finally click each junction that still lacks a strand, and take that axis to the ladder end with that rail free.
 
-  Every junction then has one ladder and both axes, the status is *ok*, and the Axes table shows the two homologues paired with each other.
+  Every junction then has one ladder and both axes, the status is *ok*, and the axis rows (▸) show the two homologues paired with each other.
 - **Joining loose ends within one trace:**
   - While tracing a synapsed stretch, a click on a loose axis end of the same trace runs the ladder up to it. That axis joins it as its rail, and the tool goes on with the other rail's axis.
   - While tracing an axis, a click on another loose axis end of the same trace joins them. With the same letter they become one axis; with the other letter the two homologues meet and pair up there.
 - **Two pieces of one chromosome** traced separately, each split: join a loose axis of one to a loose axis of the other by clicking its end, then the other end. Which axis is called a and which b was up to each piece, so the piece joined on swaps its letters to match where needed. The message says so.
 - An axis can also just stop (`Esc`): the stretch stays unpaired to its end.
 - In Select mode, **Synapsed / Axis a / Axis b** change what a selected segment is.
-- **Lengths:** the table gives each chromosome's synapsed length and its unpaired axis a and b. The **Axes** table below it follows each homologue through splits and joins (3a = chromosome 3, axis a). It shows the synapsed, unsynapsed and total length of each, and what it pairs with. **Axis lengths CSV…** saves that table. The status says *one axis not traced* where a split has only one axis so far.
+- **Lengths:** the table gives each chromosome's synapsed length and its unpaired axis a and b. ▸ on a row (or on the # heading, for all of them) opens its axes: each homologue followed through splits and joins (3a = chromosome 3, axis a), with its synapsed length, its unpaired length in its own column, and what it pairs with (↔). An axis that goes on into another trace is listed under the chromosome it starts in. **Axis lengths CSV…** saves them all. The status says *one axis not traced* where a split has only one axis so far.
 
 **Unassign or delete?**
 
@@ -223,9 +247,9 @@ Pick the chromosome you are working on with the number buttons or keys `1`–`9`
 **Seeing what you are doing.**
 
 - On slices, trace parts near the current slice are solid and parts further away fade out (*Solid within ± µm* sets the distance); only the solid parts can be clicked.
-- Untick a chromosome in the table to hide it, use **Show only chromosome N** / **Show all**, or **Hide unassigned**. `T` hides or shows all trace lines.
+- Click a chromosome's eye in the table to hide it, use **Show only chromosome N** / **Show all**, or **Hide unassigned**. `T` hides or shows all trace lines.
 - The *Chromosomes* labels layer (each chromosome's voxels in its colour) starts hidden; tick it in the Layers panel to see it. The trace lines show the result either way.
-- The **Segs** number in each table row opens a list of that chromosome's segments in order. Pick one to go to it; `[` and `]` step to the previous and next segment.
+- **Going through a chromosome's segments:** click its row, then `]` goes to its first segment and on to the next, `[` to the previous (starting from its last). The line under the table says which one is shown, its length and depth range. Click the *none* row to do the same with the unassigned pieces, longest first.
 - **Clear chromosome** and **Unassign all** start a chromosome over; **Renumber by length** orders chromosomes from longest to shortest.
 
 ### The automatic trace (experimental)

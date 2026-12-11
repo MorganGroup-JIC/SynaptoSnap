@@ -7,7 +7,10 @@
    They are saved in the regions file (nuclei.js: Export…, `pins`), never in the .traces files, which stay as SNT
    reads them.
 
-   Notes tool (Analyze › Nuclei, "Place notes"): in a slice view, click the point a note is about (it lands as a trace
+   Notes are shown in the XY view (Slice, and Ortho's XY pane) and in 3D, but not in Ortho's XZ / YZ panes, where
+   their boxes would cover the image seen from the side. They are placed in the XY view.
+
+   Notes tool (Analyze › Nuclei, "Place notes"): in the XY view, click the point a note is about (it lands as a trace
    click does: on a max projection, at the brightest depth under the click), then where its text goes; type, Enter.
    Drag a note's box or its point to move it, double-click the box to edit the text, Delete removes the selected
    note, Ctrl+Z undoes. M shows or hides every note (as T does the traces). */
@@ -39,7 +42,7 @@
   }
   const projected = (app, view) => (window.isProjected ? window.isProjected(app, view.axis) : false);
 
-  // ------------------------------------------------------------------ drawing (slice views and 3D)
+  // ------------------------------------------------------------------ drawing (XY views and 3D)
   /** Lines of text wrapped to the box width (newlines kept). */
   function wrap(ctx, text) {
     const out = [], max = BOX_W - 2 * PAD;
@@ -94,11 +97,11 @@
     const depth = window.traceDepth ? window.traceDepth(app) : 0.15, d = Math.abs(alongOf(view, pin.at) - sliceDepth(app, view));
     return d <= depth ? 1 : Math.max(0.3, 1 - ((d - depth) / (4 * depth)) * 0.7);
   }
-  /** Slice views: the notes (and the one being placed). Called from SliceView.draw. */
+  /** XY views (Slice, and Ortho's XY pane; not XZ / YZ): the notes (and the one being placed). Called from SliceView.draw. */
   window.drawNotePins = function (view, ctx) {
     const app = view.app, N = app._nuc;
     view._pinHits = [];
-    if (!N || !app.dims) return;
+    if (!N || !app.dims || view.axis !== 'xy') return;
     if (app.pinsShown === true && N.pins && N.pins.length) {
       const items = [];
       for (const pin of N.pins) {
@@ -196,7 +199,7 @@
         this.nucState();
         this.tool = 'notes';
         this.pinsShown = true; // (hidden by default: placing notes shows them)
-        this.toast(this.view === '3d' ? 'Notes are placed in a slice view (Slice or Ortho): click the point a note is about, then where its text goes' : 'Click the point the note is about, then where its text goes');
+        this.toast(this.view === '3d' ? 'Notes are placed in the XY view (Slice, or Ortho\'s XY pane): click the point a note is about, then where its text goes' : 'In the XY view, click the point the note is about, then where its text goes');
       } else {
         this.pinCloseEditor(true);
         this.tool = null;

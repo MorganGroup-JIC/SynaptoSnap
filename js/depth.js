@@ -430,8 +430,11 @@
       const setCols = (up, dn) => { d.colUp = up; d.colDn = dn; colUp.value = up; colDn.value = dn; save(d); curve.draw(); ch(); };
       colUp.addEventListener('input', () => setCols(colUp.value, d.colDn));
       colDn.addEventListener('input', () => setCols(d.colUp, colDn.value));
+      const head = h('div', { class: 'depth-pop-head', title: 'Drag to move this window; double-click: back to its usual place' },
+        h('b', null, 'Depth in slices'), h('button', { class: 'mini', title: 'Close (Esc)', onclick: () => close() }, '✕'));
+      dragBy(head);
       pop = h('div', { id: 'depthPop', class: 'depth-pop', role: 'dialog', 'aria-label': 'Depth in slices' },
-        h('div', { class: 'depth-pop-head' }, h('b', null, 'Depth in slices'), h('button', { class: 'mini', title: 'Close (Esc)', onclick: () => close() }, '✕')),
+        head,
         h('p', { class: 'muted small' }, 'Single plane: the plane as usual, plus faint ghosts of the planes nearby where the plane is dark, in one colour for higher slices and another for lower ones. The curve sets how much each nearby plane counts.'),
         row2('Channel', layerSel), resolved,
         row2('Plane', selectEl([['white', 'White'], ['layer', 'Channel colour']], d.plane, (v) => { d.plane = v; save(d); ch(); })),
@@ -458,8 +461,25 @@
       resolved.textContent = !app.dims ? 'Load an image first.' : L ? (d.layerId == null ? 'Using ' + L.name + (app.nucRole && app.nucRole('ZYP1') === L ? ' (the ZYP1 channel)' : ' (the selected layer; set a ZYP1 channel in Analyze › Nuclei)') : '') + (L.disp.visible ? '' : ' — hidden') : 'No intensity layer.';
       curve.draw();
     }
-    // at the right edge, over the tools panel, so the slice stays in view while the curve is changed
+    // Moved by dragging its title bar; it then opens where it was left (for this session), kept inside the window.
+    // A double-click on the title bar puts it back in its usual place.
+    let moved = null; // [left, top] (px) once dragged
+    const inWindow = (x, y) => [Math.max(4, Math.min(innerWidth - (pop.offsetWidth || 316) - 4, x)), Math.max(4, Math.min(innerHeight - 40, y))];
+    function dragBy(head) {
+      head.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || e.target.closest('button')) return;
+        e.preventDefault();
+        const r = pop.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+        try { head.setPointerCapture(e.pointerId); } catch (_) { /* synthetic or lost pointer */ }
+        const move = (ev) => { moved = inWindow(ev.clientX - dx, ev.clientY - dy); pop.style.left = moved[0] + 'px'; pop.style.top = moved[1] + 'px'; };
+        const up = () => { head.removeEventListener('pointermove', move); head.removeEventListener('pointerup', up); head.removeEventListener('pointercancel', up); };
+        head.addEventListener('pointermove', move); head.addEventListener('pointerup', up); head.addEventListener('pointercancel', up);
+      });
+      head.addEventListener('dblclick', (e) => { if (!e.target.closest('button')) { moved = null; place(); } });
+    }
+    // at the right edge, over the tools panel, so the slice stays in view while the curve is changed (or where it was moved to)
     function place() {
+      if (moved) { const [x, y] = inWindow(moved[0], moved[1]); pop.style.left = x + 'px'; pop.style.top = y + 'px'; return; }
       const r = more.getBoundingClientRect(), w = pop.offsetWidth || 316;
       pop.style.left = Math.max(8, innerWidth - w - 8) + 'px';
       pop.style.top = r.bottom + 6 + 'px';

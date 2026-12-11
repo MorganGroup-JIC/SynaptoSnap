@@ -91,7 +91,27 @@ A **trace** here means one continuous line: for a chromosome, its connected piec
 **The tracing panel (2026-12-07, requested).**
 - **Hand tracing first:** *✎ Trace by hand* (`traceStartManual`) and *Open .traces (SNT)…* head the section. The automatic pipeline (its form, with *Trace chromosomes*) is folded in *Automatic tracing (experimental)* at the bottom, closed by default (a `details.moretools`, like *More tools*). It is experimental.
 - **Fewer infoboxes:** the nucleus note ("this trace belongs to this nucleus…"), the imported-file note (how paths were numbered by their names, or that each path tree became a chromosome) and the hand-tracing note are gone from the panel. Their content is in the README (Tracing chromosomes; Saving traces › Opening SNT traces). The dense-nucleus note after an automatic trace stays.
-- **Highlight from the tables** (`t.hl`, `traceHighlight`, `hlHas`): a click on a chromosome row sets `t.hl = { k }`; on an Axes row, `{ axis, k, edges, unEdges }` (the axis's segments, and its unpaired ones, from `homologs`). Highlighted segments get the selection's white backing in every view, the row is marked, and the chromosome becomes the active one. The same row again, or `Esc` (before leaving Edit mode), lets go. Only a row click sets it, not `selectedLabel`, which every edit moves.
+- **Highlight from the tables** (`t.hl`, `traceHighlight`, `hlHas`): a click on a chromosome row sets `t.hl = { k, ks }`; on an Axes row, `{ axis, k, edges, unEdges }` (the axis's segments, and its unpaired ones, from `homologs`). Highlighted segments get the selection's white backing in every view, the rows are marked, and the last chromosome clicked becomes the active one. The same row again, or `Esc` (before leaving Edit mode), lets go. Only a row click sets it, not `selectedLabel`, which every edit moves.
+  - **Several rows** (2026-12-11, requested): Ctrl/Cmd+click toggles a row in `ks`; Shift+click sets `ks` to the rows from `t.hlAnchor` (the last plain or Ctrl click) to this one, in the table's order (`ui.traceRowOrder`). With more than one, `selectedLabel` is 0: the labels layer can light only one.
+  - **Delete only with Edit on** (fixed 2026-12-11, reported): rows could be deleted from with Edit off. Now `Delete` / `Backspace` with `t.hl` calls `traceDeleteHl` only when `app.tool === 'trace'`, in any click mode; otherwise a toast says to switch on ✎ Edit traces.
+  - **Deleted rows leave the table** (fixed 2026-12-11, reported): rows 1…`t.n` used to stay as `empty` after their chromosome was deleted. The table hides an empty row whose number is in `t.gone`; since renumbering (below), that is the numbers freed at the top. A row with segments always shows. `t.n` (the expected number, "found / n") is unchanged.
+  - **Delete takes whatever is highlighted** (2026-12-11, requested). With Edit on, `Delete` / `Backspace` (`Backspace` only with no trace in progress) runs `traceDeleteLit` first, in any click mode. That deletes:
+    - the segment or link in `t.sel`: shown with `[` / `]`, picked in Select mode, or the link or Guide stroke just drawn, which are left selected;
+    - in Trace mode, the trace picked to extend (`t.tip.kind === 'trace'`, its `tip.edges`).
+
+    Chromosomes this leaves with no segments are renumbered away (below). With nothing highlighted, `traceDigit(DEL)` behaves as before: the Erase tool, or a hint in Select mode. Select mode's Delete button takes the same path.
+  - **Renumbering after a delete** (2026-12-11, requested; `traceCompact`). When `traceDeleteHl` or `traceDeleteLit` leaves chromosomes D with no segments, every number above them moves down to close the gap: `k → k − |{d ∈ D : d < k}|`. Deleting 3 of 8 turns 4–8 into 3–7, and deleting 2 and 4 of 5 turns 3 and 5 into 2 and 3.
+    - **Colours stay with the chromosome:** its old colour (picked, or its old number's palette colour) goes in `t.colors` under the new number, wherever it differs from that number's palette colour.
+    - **What follows the number:** the edges' numbers, `t.hidden`, `t.gone`, the open rows, the `[` / `]` list and the highlighted label. The Chromosomes layer refills only the edges whose number changed (`traceRefreshLabels` compares numbers per edge).
+    - **The freed top numbers** (up to `t.n`) go into `t.gone`, so the table loses as many rows as were deleted.
+    - **Active chromosome:** a deleted active one becomes the first free number, the next new chromosome.
+    - **Undo:** the undo step stores the colours, hidden set, `t.gone`, active chromosome and highlighted label from before (`renum`, from `traceNumbering`), and `traceUndo` puts them back with the numbers.
+    - **Only Delete renumbers.** The Erase tool emptying a chromosome leaves its number (and an empty row), so one can be erased and redrawn without the others moving.
+    - **Tested** (sparse demo, automatic trace, chromosome 2 recoloured red, 5 hidden):
+      - Deleting row 3: 4 → 3 and 5 → 4, each in its own colour on the lines and in the Chromosomes layer (no voxels left at 5). 2 stayed red, 4 (was 5) stayed hidden, and the table had rows 1–4.
+      - `Ctrl+Z` gave back all five with their colours and 5 hidden.
+      - Deleting rows 2 and 4 together: 3 → 2, 5 → 3.
+      - `]` + Delete on chromosome 3's only segment renumbered the same way.
 - **Delete deletes the highlight** (`traceDeleteHl`, app.js keys): `Delete` (or `Backspace` when no trace is being drawn), in or out of Edit mode. A chromosome's segments go; one shared with another chromosome only loses this number. An axis loses its unpaired segments; its synapsed part belongs to both homologues. One undo step. The click mode stays (Trace stays Trace, Erase stays Erase); without a highlight, `Delete` in Trace mode picks Erase, as before.
 - **Notes in the image start hidden** (`app.pinsShown`, default off): `M` or *Show notes* shows them; turning on *Place notes* shows them. A regions file bringing notes says they are hidden.
 - **The Chromosomes labels layer starts hidden** (2026-12-07, requested): `addLayer` takes `disp.visible` for labels layers too, and the layers made for a trace start hidden: an opened `.traces` file's (`Chromosomes · <file>`), the nuclei's shared one (`Chromosomes · nuclei`) and the automatic trace's. Tested on the demo for all three (and the Layers panel tick off).
@@ -131,15 +151,15 @@ A **trace** here means one continuous line: for a chromosome, its connected piec
 
 - **One chromosome:** untick it in the first column of the chromosome table. Its lines and ends disappear from every view, and so does its colour in the *Chromosomes* labels layer (slices and 3D; chromosomes 1–32).
 - **Unassigned pieces:** untick the *none* row at the bottom of the table, or click **Hide unassigned**.
-- **Only one chromosome:** pick it (number key, number button or a click on its row), then click **Show only chromosome N**. **Show all** brings everything back.
+- **Only one chromosome:** pick it (number key or a click on its row), then click **Show only chromosome N**. **Show all** brings everything back.
 - **All trace lines at once:** press `T`, or untick **Show traces**, e.g. to look at the image underneath. The labels layer has its own tick in the Layers panel.
 
-**Looking at a chromosome's segments.** In the trace table, the **Segs** number of each row is a dropdown. Click it to list that chromosome's segments in order along it, from one end through its segments and gap bridges. Each entry shows its place in the list, the segment number (as in the selection line), its length and its depth range, plus *shared with N* or *drawn* where that applies. A chromosome in several pieces is listed piece by piece, longest first. The *none* row lists the unassigned segments, longest first.
+**Looking at a chromosome's segments.** A chromosome's segments have an order along it (`segmentOrder`): from one end through its segments and gap bridges, piece by piece (longest piece first) when it is in several. The unassigned segments are ordered longest first. Until 2026-12-11 each table row had a **Segs** dropdown listing them; it was removed when the table was slimmed, and `[` / `]` do the same job.
 
-- **Picking a segment** highlights it in white and brings it into view. The slice cursor moves to its middle, so Slice shows its Z, and any slice view that doesn't show all of it is panned to it. A segment of a hidden chromosome is shown again. The mode does not change: outside Edit mode this is only for looking.
-- **Where you are:** the row's dropdown reads e.g. *4/7* (segment 4 of 7), and the line under the table gives the segment's number, length and depth range.
-- **Stepping:** `[` and `]` go to the previous or next segment along that chromosome, in or out of Edit mode. After you reassign a segment to another chromosome, `]` carries on with the segment that came after it.
-- **Clearing:** Esc, or *Clear the highlight* at the top of the dropdown.
+- **Stepping:** click a chromosome's row, then `]` goes to its first segment and on to the next, `[` to the previous (starting from its last). This works in or out of Edit mode. After you reassign a segment to another chromosome, `]` carries on with the segment that came after it. A click on the *none* row shows the longest unassigned segment, and `[` / `]` go on from there.
+- **Showing a segment** highlights it alone in white, letting go of a row highlight, and brings it into view. The slice cursor moves to its middle, so Slice shows its Z, and any slice view that doesn't show all of it is panned to it. A segment of a hidden chromosome is shown again. The mode does not change: outside Edit mode this is only for looking; with Edit on, Delete deletes it.
+- **Where you are:** the line under the table gives its place (*segment 4 of 7 along chromosome 2*), its number, length and depth range.
+- **Clearing:** Esc.
 - **Changing it:** click ✎ **Edit traces**; the highlighted segment stays selected. With Click action on **Select**, `1`–`9` reassigns it, `0` unassigns it and `Delete` removes it. Leaving Edit mode clears the selection.
 
 Hidden parts cannot be clicked, and Trace, Erase, Guide, Paint, Route and Unassign leave them alone. Editing a chromosome shows it again: assigning to a hidden chromosome, or drawing it with Trace or Guide, unhides it and the traces, and unassigning shows the unassigned pieces. A fresh trace or import starts with everything shown.
@@ -224,8 +244,8 @@ The last row is from the real interface: a click every 2.5 µm along hand-traced
 - **Path:** each suggestion is re-traced through the image as clicks 0.8 µm apart would be. It therefore follows the track, not the tracer's straight gap links.
 - **Number keys:**
   - **No trace in progress:** they pick the chromosome for the next trace.
-  - **Trace in progress** (being drawn, or selected to extend): they only take suggestions; another number shows a reminder and changes nothing. The number buttons in the panel still renumber the trace in progress.
-- **Finishing a trace** before starting another: `Esc`, `Enter`, a double-click, a right-click, or **✓ Done with this trace** under the chromosome buttons. The line at the bottom of the XY view always says what the keys do at that moment.
+  - **Trace in progress** (being drawn, or selected to extend): they only take suggestions; another number shows a reminder and changes nothing. A click on a row of the table (or ＋ New chromosome) still renumbers a new trace in progress.
+- **Finishing a trace** before starting another: `Esc`, `Enter`, a double-click, a right-click, or **✓ Done with this trace** under the active-chromosome line. The line at the bottom of the XY view always says what the keys do at that moment.
 
 How often they are right, from your hand traces. Tips were placed every 2.5 µm along each hand trace, with the trace so far made of Trace-tool clicks; a suggestion counts as right if all of it, up to where it stops, lies within 0.25 µm of the hand trace.
 
@@ -399,6 +419,10 @@ The data model could already hold this: each node has one synapsed segment and o
 **Colours** (`railColor`, `strokeLadder(…, rails)`, `traceAttach`):
 - Each chromosome's homologues get two shades of its label colour: a = mixed 50% towards white, b = × 0.68. Rungs stay in the base colour.
 - Unpaired axes are drawn in their letter's shade. In the Axes table each homologue's swatch is its shade.
+- **Picked colours** (2026-12-11, requested; `t.colors`, `chromRGB`, `traceSetColor`). The chromosome's length bar in the table is a colour input (it was a colour square at first). A pick goes in `t.colors[k]` as `#rrggbb`; the palette's own colour, or a right-click, deletes it. Every chromosome colour goes through `chromRGB(k, t)`: lines, ends, both shades, the keypad, and other nuclei's traces with their own `t`.
+  - **Chromosomes layer:** on slices from `traceColorFor(L)`. In 3D, `traceColorUniforms(L)` sets `u_labCustom` (a bit per chromosome ≤ 32) and `u_labCol[32]`; other ids keep the shader's palette. Like the hidden set, it applies to the trace's own labels layer. Nuclei share one, so there the selected nucleus's colours apply.
+  - **Saved** as the `Chromosome N` paths' colours in `.traces`. Reading back takes a colour only from paths named exactly `Chromosome N`, and only when it differs from the palette's. A Fiji file whose paths are all one SNT colour therefore keeps the palette.
+  - **Unsaved:** a pick counts as an edit (`t.edits`) when the picker closes on a colour other than the one it opened with. While the picker is open the views follow live, without rebuilding the table under it.
 - **Stretches, not segments** (fixed 2026-12-01, reported). A synapsed stretch is drawn one segment per click. Sides used to be decided per segment, which caused two bugs:
   - adding an axis flipped only the segment touching the split, so colours changed partway along the ladder;
   - a segment extended from the trace's other end runs the opposite way, so its colours switched where it joined.
@@ -557,7 +581,8 @@ Rejections of at least 0.3× the typical area are listed with their reason and d
   - **Where:** back to the file opened (dropped or picked with the image) or last saved (`N.regionsFile`, asking to write once a session); else the save dialog, opening in the image's folder, named `{base}.regions`. Export… always asks where.
   - **Not** when the trace's own save was cancelled or failed (it is still unsaved). Save as… called from Save counts once (`_nucSaving`).
   - **Tested** (demo, real file handles in the browser's private file system; at the time the file was also written beside the image in an allowed folder, a route since removed): `Ctrl+S` with no trace wrote `Experiment-1805.regions`; again with nothing changed, the file was not rewritten; after a region moved and a note was placed, saving the trace wrote both (the file named the trace's `.traces`); with the trace's save dialog cancelled, the regions were not written and stayed unsaved; opening it again, nothing was unsaved.
-- **Notes in the image** (`js/notes.js`, `N.pins`; 2026-12-07, requested). A point (`at`) and a text box (`label`) joined by a line, drawn in the slice views (`drawNotePins`) and in 3D (wrapping `VolumeRenderer.drawOverlay`), where the point is inside the clipping box.
+- **Notes in the image** (`js/notes.js`, `N.pins`; 2026-12-07, requested). A point (`at`) and a text box (`label`) joined by a line, drawn in the XY view (`drawNotePins`) and in 3D (wrapping `VolumeRenderer.drawOverlay`), where the point is inside the clipping box.
+  - **Not in Ortho's XZ / YZ panes** (2026-12-11, requested): there the boxes covered the side views. `drawNotePins` returns for any view but XY, and the Notes tool takes clicks only in XY (slices.js); in XZ / YZ a click does what it does without the tool.
   - **Ownership by position:** a note belongs to the region holding its point, else to the whole image (one nucleus the size of the volume). It is worked out when needed (`pinOwner`), so editing, deleting or importing regions never strands a note.
   - **Placing** (tool `notes`, *＋ Place notes in the image*): first click, the point. In a slice it is at the slice's depth; on a max projection it takes the brightest voxel in a 3×3 column within the clipping box, on the ZYP1 channel (`pinAnchorAt`). Second click, the box: in the view's plane at the point's depth. A text box over the view takes the text: Enter keeps it, Shift+Enter is a new line, and Esc or an empty text drops a new note.
   - **Editing:** drag the box or the point (in the view's plane, by the drag's offset); a drag elsewhere pans. Double-click the box to edit, Delete removes the selected note, Ctrl+Z undoes (`N.pinUndo`, 50 steps). Esc goes from placing, to the selection, to leaving the tool.
@@ -621,6 +646,7 @@ Rejections of at least 0.3× the typical area are listed with their reason and d
 - **Max projection.** The maximum and the slice it came from (argmax), along the view's axis inside the clipping box, cached per layer and box. The colour is Turbo (its darkest 8 % at each end left out). It runs between the 1st and 99th percentiles of the argmax, weighted by brightness, over pixels brighter than 0.2, so the colours span the depths the tracks cover rather than empty slices. The brightness is `b(max)`.
 - **Axes.** Each slice view uses its own axis: XY along z (neighbours ±W·H in the data), XZ along y (±W), YZ along x (±1).
 - **Speed.** A 1024 × 1024 XY slice with ± 0.6 µm (5 planes a side at 0.1 µm) took 27 ms. The depth-coloured projection of a 1024 × 1024 × 34 stack took 81 ms once; it is then cached. The demo nucleus (231 × 231) went from 1.0 to 2.7 ms per slice.
+- **The popover moves** (2026-12-11, requested). Dragging its title bar moves it (`dragBy`, pointer capture, kept inside the window). It then opens where it was left for the rest of the session (`moved`); a double-click on the title bar sends it back to the right edge under the ▾.
 - **Settings** (not the on/off switch or the channel) are kept in localStorage under `synaptoSnap.depthContext`. The slice image cache key includes the channel Auto resolves to, since that follows the selected layer.
 
 ## Test nuclei (Demo volume)
@@ -736,9 +762,8 @@ Rejections of at least 0.3× the typical area are listed with their reason and d
 The side panels (`aside`) are CSS size containers (`container-type: inline-size`), so their contents follow the panel's own width rather than the window's. A panel can be 180–600 px wide: its default is 300 / 340 px, or 250 / 300 px in windows of 1100 px and less. The rules are at the end of the panel styles in `index.html`; widths are the panel's content width.
 
 - **Chromosome table:**
-  - ≤ 440 px: tighter cells and 11 px text, a narrower Segs menu, and the Status column may wrap.
-  - ≤ 340 px: headings wrap and the % column goes.
-  - ≤ 280 px: the Ends column goes.
+  - ≤ 440 px: tighter cells and 11 px text.
+  - ≤ 340 px: headings wrap.
   - It fits without scrolling sideways in panels from 280 to 600 px; below that it scrolls inside its own box.
 - **Forms:**
   - ≤ 360 px: the label column of two-column rows (`.row2`) narrows from 112 to 100 px.
@@ -765,6 +790,60 @@ The side panels (`aside`) are CSS size containers (`container-type: inline-size`
   - tables scrolling inside their box.
 
   It ran on the dense demo with two extra channels with long names and an automatic trace, at windows of 840, 1024, 1280, 1440 and 1920 px and panels of 180–600 px, and the results were looked over in screenshots. Before: up to 24 problems per size, including a horizontal scroll bar in the Render tab and a table 89–129 px too wide. After: none at the default panel widths, except menus and boxes showing long user-given names (a derived layer's name, the export file name).
+
+## Analyze tab: what starts folded (2026-12-11, requested)
+
+- **Notes** (nuclei.js) sit in a fold, `details.moretools.notes-fold`, under the region list: the notes box, *Place notes in the image*, *Show notes (M)* and the list of placed notes. It starts closed. Its summary reads *Notes (✎ · 3 in the image)* when there is text or placed notes, with the not-saved marker after it. Open or closed, it stays so when the panel is rebuilt (`ui.notesOpen`).
+- **Spot detection, Object measurements, Pattern spectrum and Line profile** start closed. Nuclei and Chromosome tracing start open, as before.
+
+## The chromosome table, slimmed (2026-12-11, requested)
+
+The tracing results took most of the panel: four stat tiles, a warning box repeating the Status column, the tracer version, ten columns, and a second Axes table listing every chromosome twice. The user picked parts of three mock-ups, then trimmed further.
+
+- **Summary line** (`.trace-sum`): `found/n chromosomes · SC µm · unassigned µm · paths`, plus `⚠ n to check`.
+  - Its tooltip holds the rest: the mean length, what the unassigned length is, where the trace came from (file, drawn by hand, or the automatic tracer's track width and bridges), the tracer version, and each row's problem.
+  - The warning box now holds only warnings that aren't about one row: the file's own, and forced bridges. The dense-nucleus info box and the out-of-date-engine warning stay.
+- **Columns:**
+  - **Eye:** `.eyebtn`, an SVG eye, crossed out when hidden.
+  - **▸ #:** ▸ opens the row's axes. ▸ on the heading opens or folds all of them.
+  - **Length bar** (`barCell`): to one scale, the longest chromosome (synapsed + its longer unpaired axis).
+    - The synapsed part is solid. Unpaired a and b are 2 px lines going on from it, flush with its top and bottom edges, in the two shades.
+    - A chromosome not traced yet shows a small outline in its colour (`i.stub`).
+    - **It is the colour control**: a `<label>` over an invisible `<input type="color">`, replacing the colour square. A click opens the picker and a right-click goes back to the palette; neither selects the row. While picking, the bar repaints live (`paint`).
+  - **Syn. µm, Unsyn. a, Unsyn. b:** always shown.
+  - **Status:** ✓, ⚠ (the status in its tooltip) or ○ (not traced).
+
+  %, Gaps, Ends and the segment count moved to the row's tooltip.
+- **No Segs column.** Its dropdown is gone; the segment order (`segmentOrder`) stays:
+  - `[` / `]` (`traceStepSegment`) step through the segments of the chromosome whose row was last clicked (`ui.segChrom`). `]` starts at its first and `[` at its last when none is shown.
+  - Clicking the *none* row shows the longest unassigned piece, then `[` / `]` go through the rest.
+  - The line under the table (`syncSegMenus`, now computed from `segmentOrder` alone) says which one is shown.
+  - `traceSelectSegment` lets go of a row highlight, so Delete then takes only that segment, not the whole chromosome.
+- **Axis rows** (`tr.axrow`) replace the Axes table: `homologs(t)` grouped by the chromosome each axis starts in (`x.k`).
+  - Each is one indented cell (`td.axname`, colspan 6) with its colour (`.axcol`, its rail shade) and name, plus ⚠ when it pairs with itself. Its lengths and partners are in its tooltip.
+  - A click highlights the axis as before, and an axis highlight opens its chromosome.
+  - `homologs` runs only while a row is open. Which rows are open is kept on the panel (`ui.traceOpen`) across refreshes.
+- **The active chromosome in the table** (2026-12-11, requested). The number buttons under *New traces get chromosome* are gone, and the table sets the active chromosome instead (`t.active`, where new traces and Paint go):
+  - **Marked:** the active row has an accent edge and ✎. The panel names it on one line: *New traces go to* / *This trace is* (a new trace being drawn) / *Paint gives segments to*.
+  - **A row click** (`traceHighlight`) highlights the row and makes it active, as before. A plain click while a new trace is being drawn (`traceDrawingNew`: a start point, or a fresh trace that has not joined another) also gives that trace the number, through `traceDigit(k, …, button)`, which is what the number buttons did.
+  - **The none row** is a row like the others. It is always there in Edit mode, and otherwise while there are unassigned pieces. A click highlights the unassigned pieces and makes "no chromosome" active, so new traces are unassigned. `[` / `]` step through them, and Delete (Edit on) deletes them.
+    - In highlights, 0 stands for the unassigned pieces (`inChroms`), not for "no second chromosome". Without that, every unshared segment would have matched.
+  - **＋ New chromosome** (`traceNewChromosome`): the lowest number with no segments (`traceFreeNumber`) becomes active. A new trace being drawn takes it too. It does not change the mode or switch editing on.
+  - **Select mode:** an *Assign to* menu (chromosomes with segments, *none*, *a new chromosome (N)*) and Delete. Keys 1–9 and 0 still assign, and Shift or the tick still makes a shared segment.
+  - **No empty to-do rows:** the table lists the chromosomes with segments, plus the active one while it is empty (just added). The expected number `t.n` is only in the summary line. `t.gone` no longer affects the table; it is kept for undo.
+  - **Tested** (sparse demo, automatic trace):
+    - **Rows:** 1–5, *none*, *＋ New chromosome (6)*; row 1 marked active.
+    - **Clicks:** a row click on 3 made it active and the panel line followed. ＋ added an empty row 6, marked active. The *none* row made new traces unassigned and lit only the unassigned pieces.
+    - **A trace being drawn** took 2 from row 2, 6 from ＋, and none from the *none* row.
+    - **Assign to:** *a new chromosome (6)* moved a segment to 6, and *none* unassigned it.
+    - **Delete** on the *none* row removed the 2 unassigned pieces and left 1–5 as they were.
+
+- **Tested** (sparse demo with `up_split_test.traces`: chromosome 1 split, 2a going on into chromosome 3):
+  - The columns and axis rows were right.
+  - **Colour:** a click on a bar didn't select the row. Picking red repainted the bar live (synapsed `#ff0000`, axis a its lighter shade) and stored `t.colors[1]`; a right-click cleared it.
+  - **Highlights:** axis 2b highlighted.
+  - **Stepping:** after a row click, `]` showed segment 1 of 4 and then 2 of 4, and let go of the row highlight.
+  - **Fit:** the table fit a 340 px panel with no sideways scroll.
 
 ## Loading speed
 
