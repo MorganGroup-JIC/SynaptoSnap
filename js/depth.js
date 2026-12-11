@@ -414,8 +414,8 @@
       const opts = () => [['auto', 'Auto (ZYP1 channel)']].concat(app.layers.filter((L) => L.kind === 'intensity').map((L) => [String(L.id), L.name]));
       layerSel = selectEl(opts(), d.layerId == null ? 'auto' : String(d.layerId), (v) => { d.layerId = v === 'auto' ? null : +v; refresh(); ch(); });
       resolved = h('div', { class: 'muted small' });
-      const range = sliderRow({ label: 'Range ±', min: 0.1, max: 3, log: true, step: 0.01, value: d.range, hint: 'How far above and below the plane to look (µm)', onInput: (v) => { d.range = v; save(d); curve.draw(); ch(); } });
-      const strength = sliderRow({ label: 'Strength', min: 0, max: 2, step: 0.01, value: d.strength, hint: 'How bright the ghosts of nearby planes are', onInput: (v) => { d.strength = v; save(d); ch(); } });
+      const range = sliderRow({ label: 'Range ±', min: 0.1, max: 3, log: true, step: 0.01, value: d.range, fmt: (v) => v.toFixed(2), hint: 'How far above and below the plane to look (µm)', onInput: (v) => { d.range = v; save(d); curve.draw(); ch(); } });
+      const strength = sliderRow({ label: 'Strength', min: 0, max: 2, step: 0.01, value: d.strength, fmt: (v) => v.toFixed(2), hint: 'How bright the ghosts of nearby planes are', onInput: (v) => { d.strength = v; save(d); ch(); } });
       curve = curveEditor(app, ch);
       const preset = (k) => h('button', { class: 'mini', onclick: () => { d.up = copy(PRESETS[k].pts); d.dn = copy(PRESETS[k].pts); save(d); curve.draw(); ch(); } }, PRESETS[k].label);
       const sideOnly = (side) => h('button', { class: 'mini', title: side === 'up' ? 'Only the planes above' : 'Only the planes below', onclick: () => { d.link = false; linkBox.querySelector('input').checked = false; d[side === 'up' ? 'dn' : 'up'] = [[0, 0], [1, 0]]; if (!d[side].some((p) => p[1] > 0)) d[side] = copy(PRESETS.smooth.pts); save(d); curve.draw(); ch(); } }, side === 'up' ? 'Above only' : 'Below only');
