@@ -287,6 +287,9 @@
   .depth-presets { display: inline-flex; gap: 3px; }
   .depth-curve { display: block; border: 1px solid var(--line); border-radius: 5px; cursor: crosshair; touch-action: none; }
   .depth-readout { min-height: 16px; margin-top: 3px; }
+  .depth-cols { display: flex; align-items: center; gap: 6px; }
+  .depth-cols label { display: inline-flex; align-items: center; gap: 3px; color: var(--text); }
+  .depth-cols input[type="color"] { width: 26px; height: 20px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: none; cursor: pointer; }
   ol.log { margin: 4px 0; padding-left: 20px; font-size: 12px; max-height: 200px; overflow: auto; color: var(--text); }
   ol.log li { margin: 2px 0; }
   .checklist { display: flex; flex-direction: column; gap: 0; max-height: 220px; overflow: auto; }
@@ -351,7 +354,7 @@
     <button data-view="ortho" title="Orthogonal XY / XZ / YZ + 3D (3)">Ortho</button>
   </div>
   <label class="check" id="projWrap" title="Show maximum projections instead of single slices: through all Z in Slice; in Ortho, each pane through its own depth (XY along Z, XZ along Y, YZ along X). Inside the clipping box."><input type="checkbox" id="projXY"> Max projection</label>
-  <span id="depthWrap"><label class="check" title="Depth context (D): on a single plane, ghosts of the planes just above (pink) and below (cyan); on a max projection, colours by depth. For one channel, the ZYP1 channel by default."><input type="checkbox" id="depthOn"> Depth</label><button id="depthMore" class="mini" title="Depth settings: channel, range and the attenuation curve">▾</button></span>
+  <span id="depthWrap"><label class="check" title="Depth context (D): on a single plane, ghosts of the planes just above and below (pink and cyan unless changed in ▾); on a max projection, colours by depth. For one channel, the ZYP1 channel by default."><input type="checkbox" id="depthOn"> Depth</label><button id="depthMore" class="mini" title="Depth settings: channel, range and the attenuation curve">▾</button></span>
   <button id="btnSnap" title="Save the current view as PNG">Snapshot</button>
   <div class="spacer"></div>
   <span id="fileLabel"></span>

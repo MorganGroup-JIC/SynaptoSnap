@@ -2,7 +2,8 @@
 
    One intensity channel (the ZYP1 channel by default) can be drawn with depth context:
    - single plane: the plane itself as usual (in white, or in the channel's own colour), plus faint "ghosts" of what
-     lies just above and below it, where the plane itself is dark: pink from higher slices, cyan from lower ones.
+     lies just above and below it, where the plane itself is dark: one colour for higher slices, another for lower
+     ones (pink and cyan unless changed in the popover).
      How much each nearby plane counts is set by an attenuation curve (one for each side) over a range of ± µm,
      edited in the Depth popover in the header.
    - max projection: the projection coloured by the depth of its brightest voxel (blue low, red high, over the
@@ -13,7 +14,10 @@
 (function () {
   if (typeof App === 'undefined' || typeof UI === 'undefined') return;
   const KEY = 'synaptoSnap.depthContext';
-  const WARM = [1.0, 0.3, 0.55], COOL = [0.15, 0.75, 1.0];   // higher / lower slices
+  const DEF_UP = '#ff4d8c', DEF_DN = '#26bfff';   // ghosts of higher / lower slices: pink, cyan (changeable)
+  const HEX = /^#[0-9a-f]{6}$/i;
+  const rgbOf = (hex) => Colormaps.hexToRgb(HEX.test(hex || '') ? hex : '#ffffff');   // 0..1
+  const cssOf = (hex, a = 1) => `rgba(${rgbOf(hex).map((x) => Math.round(x * 255)).join(',')},${a})`;
   const GHOST = 0.85;            // ghost brightness at weight 1 and strength 1
   const KMAX = 200;              // most planes looked at on each side
   const PRESETS = {
@@ -25,7 +29,7 @@
   const copy = (pts) => pts.map((p) => p.slice());
   const fmtRange = (r) => (r < 1 ? r.toFixed(2) : r.toFixed(1)).replace(/\.?0+$/, '');
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-  const defaults = () => ({ on: false, layerId: null, plane: 'white', range: 0.6, strength: 1, link: true, up: copy(PRESETS.smooth.pts), dn: copy(PRESETS.smooth.pts), proj: true });
+  const defaults = () => ({ on: false, layerId: null, plane: 'white', range: 0.6, strength: 1, link: true, up: copy(PRESETS.smooth.pts), dn: copy(PRESETS.smooth.pts), proj: true, colUp: DEF_UP, colDn: DEF_DN });
 
   function load() {
     const d = defaults();
@@ -34,6 +38,7 @@
       if (s && typeof s === 'object') {
         for (const k of ['plane', 'range', 'strength', 'link', 'proj']) if (s[k] != null && typeof s[k] === typeof d[k]) d[k] = s[k];
         for (const k of ['up', 'dn']) if (validCurve(s[k])) d[k] = s[k];
+        for (const k of ['colUp', 'colDn']) if (typeof s[k] === 'string' && HEX.test(s[k])) d[k] = s[k];
         d.range = clamp(d.range, 0.05, 5); d.strength = clamp(d.strength, 0, 3);
         if (d.plane !== 'white' && d.plane !== 'layer') d.plane = 'white';
       }
@@ -48,7 +53,7 @@
   function save(d) {
     clearTimeout(saveT);
     saveT = setTimeout(() => {
-      try { localStorage.setItem(KEY, JSON.stringify({ plane: d.plane, range: d.range, strength: d.strength, link: d.link, up: d.up, dn: d.dn, proj: d.proj })); } catch (e) { /* storage off */ }
+      try { localStorage.setItem(KEY, JSON.stringify({ plane: d.plane, range: d.range, strength: d.strength, link: d.link, up: d.up, dn: d.dn, proj: d.proj, colUp: d.colUp, colDn: d.colDn })); } catch (e) { /* storage off */ }
     }, 250);
   }
 
@@ -222,7 +227,7 @@
     for (let k = 1; k <= Kdn; k++) if (wt.dn[k] > 0.004) kd.push(k);
     const ou = Int32Array.from(ku, (k) => k * st), od = Int32Array.from(kd, (k) => -k * st);
     const wu = Float32Array.from(ku, (k) => wt.up[k]), wd = Float32Array.from(kd, (k) => wt.dn[k]);
-    const gs = 255 * GHOST * d.strength * op, white = d.plane !== 'layer';
+    const gs = 255 * GHOST * d.strength * op, white = d.plane !== 'layer', CU = rgbOf(d.colUp), CD = rgbOf(d.colDn);
     const lut = white ? null : layerLUT(L), lt = lut ? lut.tab : null;
     const lsc = lut && lut.mode !== 'direct' ? lut.scale : 0, loff = lut ? lut.offset : 0;
     const nu = ou.length, nd = od.length;
@@ -246,9 +251,9 @@
         for (let j = 0; j < nd; j++) { const x = bf(a[vi + od[j]]) * wd[j]; if (x > dn) dn = x; }
         if (up <= 0 && dn <= 0) continue;
         const f = gh * gs;
-        acc[p] += Math.max(up * WARM[0], dn * COOL[0]) * f;
-        acc[p + 1] += Math.max(up * WARM[1], dn * COOL[1]) * f;
-        acc[p + 2] += Math.max(up * WARM[2], dn * COOL[2]) * f;
+        acc[p] += Math.max(up * CU[0], dn * CD[0]) * f;
+        acc[p + 1] += Math.max(up * CU[1], dn * CD[1]) * f;
+        acc[p + 2] += Math.max(up * CU[2], dn * CD[2]) * f;
       }
     }
   }
@@ -272,10 +277,10 @@
       ctx.fillStyle = '#dfe5ee'; ctx.textAlign = 'right'; ctx.fillText(lo.toFixed(1), X - w + 31, Y + 11);
       ctx.textAlign = 'left'; ctx.fillText(hi.toFixed(1) + ' µm ' + N.letter, X - w + 38 + bw, Y + 11);
     } else {
-      const lines = [[WARM, `higher ${N.letter}`], [COOL, `lower ${N.letter}`]], w = KW, h = 50;
+      const lines = [[d.colUp, `higher ${N.letter}`], [d.colDn, `lower ${N.letter}`]], w = KW, h = 50;
       bg(w, h);
       lines.forEach(([c, t], i) => {
-        ctx.fillStyle = `rgb(${c.map((x) => Math.round(x * 255)).join(',')})`; ctx.fillRect(X - w + 8, Y + 7 + i * 14, 10, 8);
+        ctx.fillStyle = cssOf(c); ctx.fillRect(X - w + 8, Y + 7 + i * 14, 10, 8);
         ctx.fillStyle = '#dfe5ee'; ctx.textAlign = 'left'; ctx.fillText(t, X - w + 24, Y + 11 + i * 14);
       });
       ctx.fillStyle = '#9aa4b2'; ctx.textAlign = 'left'; ctx.fillText('within ± ' + fmtRange(d.range) + ' µm', X - w + 8, Y + 40);
@@ -308,8 +313,8 @@
       // the planes actually used (Slice view: along z), as stems
       const sp = app.dims ? app.spacing[2] : 0.1, wt = weights(d, sp);
       for (const side of ['dn', 'up']) {
-        const col = side === 'up' ? WARM : COOL, pts = d[side];
-        const rgb = (a) => `rgba(${col.map((x) => Math.round(x * 255)).join(',')},${a})`;
+        const hex = side === 'up' ? d.colUp : d.colDn, pts = d[side];
+        const rgb = (a) => cssOf(hex, a);
         // area and line
         ctx.beginPath(); ctx.moveTo(xOf(side, 0), yOf(0));
         for (let i = 0; i <= 64; i++) { const x = i / 64; ctx.lineTo(xOf(side, x), yOf(curveAt(pts, x))); }
@@ -332,8 +337,8 @@
       ctx.fillStyle = '#9aa4b2'; ctx.textAlign = 'left'; ctx.fillText('−' + fmtRange(d.range) + ' µm', PL, CH - 6);
       ctx.textAlign = 'right'; ctx.fillText('+' + fmtRange(d.range) + ' µm', CW - PR, CH - 6);
       ctx.textAlign = 'center'; ctx.fillStyle = '#dfe5ee'; ctx.fillText('plane', cx, CH - 6);
-      ctx.fillStyle = `rgb(${COOL.map((x) => Math.round(x * 255)).join(',')})`; ctx.textAlign = 'left'; ctx.fillText('lower', PL + 2, PT + 2);
-      ctx.fillStyle = `rgb(${WARM.map((x) => Math.round(x * 255)).join(',')})`; ctx.textAlign = 'right'; ctx.fillText('higher', CW - PR - 2, PT + 2);
+      ctx.fillStyle = cssOf(d.colDn); ctx.textAlign = 'left'; ctx.fillText('lower', PL + 2, PT + 2);
+      ctx.fillStyle = cssOf(d.colUp); ctx.textAlign = 'right'; ctx.fillText('higher', CW - PR - 2, PT + 2);
       const nUp = Array.from(wt.up).filter((x, k) => k && x > 0.004).length, nDn = Array.from(wt.dn).filter((x, k) => k && x > 0.004).length;
       readout.textContent = hover && hover.info ? hover.info : `${nDn} plane${nDn === 1 ? '' : 's'} below, ${nUp} above (Slice: ${sp.toFixed(2)} µm apart)`;
     }
@@ -420,11 +425,21 @@
       const preset = (k) => h('button', { class: 'mini', onclick: () => { d.up = copy(PRESETS[k].pts); d.dn = copy(PRESETS[k].pts); save(d); curve.draw(); ch(); } }, PRESETS[k].label);
       const sideOnly = (side) => h('button', { class: 'mini', title: side === 'up' ? 'Only the planes above' : 'Only the planes below', onclick: () => { d.link = false; linkBox.querySelector('input').checked = false; d[side === 'up' ? 'dn' : 'up'] = [[0, 0], [1, 0]]; if (!d[side].some((p) => p[1] > 0)) d[side] = copy(PRESETS.smooth.pts); save(d); curve.draw(); ch(); } }, side === 'up' ? 'Above only' : 'Below only');
       const linkBox = check('Same above and below', d.link, (v) => { d.link = v; if (v) d.dn = copy(d.up); save(d); curve.draw(); ch(); }, 'Edit both sides together');
+      // ghost colours: one for the planes above, one for those below
+      const colUp = h('input', { type: 'color', value: d.colUp }), colDn = h('input', { type: 'color', value: d.colDn });
+      const setCols = (up, dn) => { d.colUp = up; d.colDn = dn; colUp.value = up; colDn.value = dn; save(d); curve.draw(); ch(); };
+      colUp.addEventListener('input', () => setCols(colUp.value, d.colDn));
+      colDn.addEventListener('input', () => setCols(d.colUp, colDn.value));
       pop = h('div', { id: 'depthPop', class: 'depth-pop', role: 'dialog', 'aria-label': 'Depth in slices' },
         h('div', { class: 'depth-pop-head' }, h('b', null, 'Depth in slices'), h('button', { class: 'mini', title: 'Close (Esc)', onclick: () => close() }, '✕')),
-        h('p', { class: 'muted small' }, 'Single plane: the plane as usual, plus faint ghosts of the planes nearby where the plane is dark — pink from higher slices, cyan from lower ones. The curve sets how much each nearby plane counts.'),
+        h('p', { class: 'muted small' }, 'Single plane: the plane as usual, plus faint ghosts of the planes nearby where the plane is dark, in one colour for higher slices and another for lower ones. The curve sets how much each nearby plane counts.'),
         row2('Channel', layerSel), resolved,
         row2('Plane', selectEl([['white', 'White'], ['layer', 'Channel colour']], d.plane, (v) => { d.plane = v; save(d); ch(); })),
+        h('div', { class: 'depth-row' }, h('span', null, 'Ghost colours'), h('span', { class: 'depth-cols' },
+          h('label', { title: 'Colour of the planes above (higher slices)' }, colUp, 'above'),
+          h('label', { title: 'Colour of the planes below (lower slices)' }, colDn, 'below'),
+          h('button', { class: 'mini', title: 'Swap the two colours', onclick: () => setCols(d.colDn, d.colUp) }, '⇄'),
+          h('button', { class: 'mini', title: 'Back to pink above and cyan below', onclick: () => setCols(DEF_UP, DEF_DN) }, '↺'))),
         range.el, strength.el,
         h('div', { class: 'depth-curve-head' }, h('span', null, 'Attenuation'), h('span', { class: 'depth-presets' }, preset('smooth'), preset('linear'), preset('near'), preset('flat'))),
         curve.el,

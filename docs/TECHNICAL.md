@@ -616,7 +616,7 @@ Rejections of at least 0.3× the typical area are listed with their reason and d
 - **Single plane (onion skin).** For each pixel, with `b(z)` the channel's displayed brightness (its own contrast and gamma, 0–1):
   - The plane is drawn as `b(z0)` in white, or through the channel's own colour table.
   - On each side the ghost is `max over k of b(z0 ± k) · w(k · Δ / R)`, where `Δ` is the slice spacing along the view's axis, `R` the range, and `w` the attenuation curve for that side. Planes outside the clipping box don't count.
-  - The ghosts are added only where the plane is dark, scaled by `max(0, 1 − 1.6 · b(z0))`, so the plane you click on always stays as it is. Their colour is the brighter of pink (`up · (1, 0.3, 0.55)`) and cyan (`down · (0.15, 0.75, 1)`), times 0.85 × strength.
+  - The ghosts are added only where the plane is dark, scaled by `max(0, 1 − 1.6 · b(z0))`, so the plane you click on always stays as it is. Their colour is the brighter of `up · C_above` and `down · C_below`, times 0.85 × strength. The two colours can be picked in the popover; the defaults are pink `#ff4d8c` and cyan `#26bfff`.
 - **Attenuation curve.** 2–12 points `[x, w]` with `x` from 0 (next to the plane) to 1 (the edge of the range), one list per side, joined by a monotone cubic (Fritsch–Carlson), so the curve never overshoots its points. The ends can be moved only up and down. Weights below 0.004 are skipped. With *Same above and below*, editing one side copies it to the other.
 - **Max projection.** The maximum and the slice it came from (argmax), along the view's axis inside the clipping box, cached per layer and box. The colour is Turbo (its darkest 8 % at each end left out). It runs between the 1st and 99th percentiles of the argmax, weighted by brightness, over pixels brighter than 0.2, so the colours span the depths the tracks cover rather than empty slices. The brightness is `b(max)`.
 - **Axes.** Each slice view uses its own axis: XY along z (neighbours ±W·H in the data), XZ along y (±W), YZ along x (±1).
@@ -727,6 +727,7 @@ Rejections of at least 0.3× the typical area are listed with their reason and d
   - The header switch, the `D` key and the popover all work. Dragging a curve point changed the weights, mirrored to the other side when linked, redrew the slice and was remembered after a reload.
   - Pixel checks on the composite image: default (white plane, pink and cyan ghosts); *Channel colour* (the plane in the channel's orange); *Above only* (no cyan); *Below only* (no pink); a clipping box one slice thick (no ghosts); a hidden channel (no depth context); Depth off (as before).
   - Max projection: coloured over the fitted 1.5–3.6 µm. All three Ortho panes worked, each along its own axis; the key moves below a pane's title when the pane is narrow.
+  - Ghost colours: picking green for *above* turned the higher ghosts green (no pink left) and was remembered; ⇄ swapped the colours and both pickers; ↺ restored pink and cyan.
   - Not yet tried on a real .czi in the app.
 - **Not yet tested:** opening the exported files in ZEN or Fiji. Please check one before relying on them.
 
