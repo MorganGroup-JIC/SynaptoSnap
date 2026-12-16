@@ -35,7 +35,7 @@ Files with several scenes or time points, or very large files, open a dialog whe
 - **Depth** (Slice and Ortho; the **Depth** switch beside Max projection, or `D`) gives one channel, the ZYP1 channel by default, a sense of depth while you label:
   - **On a single plane** the plane is drawn as usual (in white, or in the channel's own colour). Where the plane is dark, faint ghosts of the nearby planes show what lies just above (pink by default) and below (cyan by default), so you can see where a track is heading before you click.
   - **With Max projection on** the projection is coloured by depth instead: blue for the lowest tracks, through green and yellow, to red for the highest. The colours span the depths the tracks actually cover; the key in the corner gives the range in µm.
-  - **Settings** (the **▾** next to Depth): the channel; the plane in white or in the channel's colour; the **ghost colours** for above and below (**⇄** swaps them, **↺** goes back to pink and cyan); the **range** (how far above and below to look, in µm); the ghosts' **strength**; and an **attenuation curve** for how much each nearby plane counts. Drag the window by its title to move it out of the way; it opens there again until you double-click the title, which puts it back at the right edge.
+  - **Settings** (the **▾** next to Depth): the channel; the plane in white or in the channel's colour; the **ghost colours** for above and below (**⇄** swaps them, **↺** goes back to pink and cyan); the **range** (how far above and below to look, in µm); the ghosts' **strength**; and an **attenuation curve** for how much each nearby plane counts. Drag the window by its title to move it out of the way; it opens there again until you double-click the title, which puts it back under the **▾**.
     - Drag a point on the curve to change it, double-click to add a point, double-click a point to remove it. The stems show the planes actually used, and the line under the curve reads out the distance and weight under the pointer.
     - **Smooth**, **Linear**, **Nearest** and **Flat** set both sides at once. Untick **Same above and below** to shape the two sides separately; **Below only** and **Above only** switch one side off.
     - **Colour the max projection by depth** turns the coloured projection off and on.
@@ -145,11 +145,11 @@ In the Analyze tab, under **Chromosome tracing**, click **✎ Trace by hand** (o
 SynaptoSnap assumes 5 chromosomes unless told otherwise (N in the automatic tracing form; an opened `.traces` file with more sets more). Each chromosome gets a colour and a number. One line above the table sums up the trace: chromosomes traced, SC length, unassigned length, and how many need checking (hover it for more). Each row of the table has:
 - an **eye** to show or hide the chromosome;
 - its number, with **▸** to open its axes: one indented row per axis (1a, 1b…) with its colour and name, which you can click to highlight it (hover for its lengths and partners);
-- a **bar** in its colour, to scale: the synapsed part solid, its unpaired axes a and b as thin lines going on from it along its top and bottom edges (a top, b bottom). A chromosome not traced yet shows as a small outline in its colour;
+- a **bar** in its colour, to scale, drawn along the chromosome in order: synapsed stretches solid, and where its axes are apart, a and b as thin lines along the top and bottom edges. An unpaired stretch in the middle sits between the synapsed stretches on either side, with both lines running the whole way across it (as long as the longer axis; the lengths are in the Unsyn. columns and the tooltip). A fork at an end sits at that end, each line as long as its axis, so an inversion loop reads synapsed · apart · synapsed · apart · synapsed. A chromosome in pieces shows them with a small gap; one not traced yet shows as a small outline in its colour;
 - three lengths: **Syn. µm**, **Unsyn. a** and **Unsyn. b**;
 - a status: ✓ one path with two ends, ⚠ to check (hover for why: `branched`, `loop`, `2 pieces`…), ○ not traced yet.
 
-Hovering a row also gives its segments, gaps, ends and share of the total. The table lists the chromosomes traced so far (the expected number is in the summary line: *7/8 chromosomes*), then the *none* row for unassigned pieces (always there: click it to make new traces unassigned) and **＋ New chromosome**.
+Hovering a row also gives its segments, gaps, ends and share of the total. The table lists the chromosomes traced so far, and any you add with **＋ New chromosome** or a number key (empty until traced; they stay until deleted). The expected number is in the summary line (*7/8 chromosomes*). Below them come the *none* row for unassigned pieces (always there: click it to make new traces unassigned) and **＋ New chromosome**.
 
 **Colours.** Click a chromosome's bar to pick another colour for it. Its lines, both shades of its axes and its part of the Chromosomes layer follow, in every view. The colour is saved with the traces, as the path's colour in the `.traces` file, and comes back when the file is opened again. Right-click the bar to go back to its usual colour.
 
@@ -246,7 +246,7 @@ While a new trace is being drawn, clicking a row (or ＋) gives that trace the r
 
 **Seeing what you are doing.**
 
-- On slices, trace parts near the current slice are solid and parts further away fade out (*Solid within ± µm* sets the distance); only the solid parts can be clicked.
+- On slices, trace parts near the current slice are solid and parts further away fade out (*Solid within ± µm* sets the distance: 1.5 µm, its maximum, by default); only the solid parts can be clicked.
 - Click a chromosome's eye in the table to hide it, use **Show only chromosome N** / **Show all**, or **Hide unassigned**. The eye at the top of the table (or `T`) hides or shows all trace lines at once.
 - The *Chromosomes* labels layer (each chromosome's voxels in its colour) starts hidden; tick it in the Layers panel to see it. The trace lines show the result either way.
 - **Going through a chromosome's segments:** click its row, then `]` goes to its first segment and on to the next, `[` to the previous (starting from its last). The line under the table says which one is shown, its length and depth range. Click the *none* row to do the same with the unassigned pieces, longest first.

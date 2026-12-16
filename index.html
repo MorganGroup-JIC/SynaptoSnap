@@ -296,6 +296,7 @@
   /* the active chromosome (where new traces and Paint go): an accent edge and ✎; the + row adds one */
   table.data tr.act > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
   table.data .actmark { color: var(--accent-text); margin-left: 4px; font-size: 11px; }
+  table.data .actmark.off { visibility: hidden; }   /* on every row, so the # column keeps its width */
   table.data tr.unrow { cursor: pointer; }
   table.data tr.addrow td.add { text-align: left; padding: 4px 6px 4px 24px; color: var(--muted); border-top: 1px dashed var(--line-strong); }
   table.data tr.addrow:hover td.add { color: var(--text); background: var(--ctl); }

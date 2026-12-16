@@ -94,7 +94,7 @@
   function pinAlpha(app, view, pin) {
     if (!app.inClipBox(pin.at)) return 0;
     if (projected(app, view)) return 1;
-    const depth = window.traceDepth ? window.traceDepth(app) : 0.15, d = Math.abs(alongOf(view, pin.at) - sliceDepth(app, view));
+    const depth = window.traceDepth ? window.traceDepth(app) : 1.5, d = Math.abs(alongOf(view, pin.at) - sliceDepth(app, view));
     return d <= depth ? 1 : Math.max(0.3, 1 - ((d - depth) / (4 * depth)) * 0.7);
   }
   /** XY views (Slice, and Ortho's XY pane; not XZ / YZ): the notes (and the one being placed). Called from SliceView.draw. */

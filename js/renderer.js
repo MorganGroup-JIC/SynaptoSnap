@@ -638,18 +638,25 @@ void main() {
       const lw = window.traceLineW ? window.traceLineW(l) : l.width; // its width at this zoom
       ctx.strokeStyle = l.color; ctx.lineWidth = lw; ctx.setLineDash(l.dash || []);
       // an axis leaving a ladder starts on its rail and eases onto its own course (tracer-ui.js)
-      const S = (l.o0 || l.o1) && window.traceDensify ? window.traceDensify(l, proj).map(proj) : l.pts.map(proj);
+      const Pm = (l.o0 || l.o1) && window.traceDensify ? window.traceDensify(l, proj) : l.pts; // µm
+      const S = Pm.map(proj);
       if ((l.o0 || l.o1) && window.traceTaper) window.traceTaper(S, l);
       if (l.ladder && window.strokeLadder) { // a synapsed stretch: two rails with rungs (tracer-ui.js), per run inside the box
-        let run = [], sides = [], s0 = 0, acc = 0, prev = null;
+        // The rungs sit at fixed places along the chromosome (µm from the start of its line: strokeLadder's geo), so
+        // they stay on it as the view turns. They used to be spaced in screen px from the start of each run, so
+        // wherever turning changed a stretch's length on screen (tilting it towards or away from you) they slid
+        // along it. Only zooming changes their spacing, in steps of two.
+        let run = [], sides = [], at = [], s0 = 0, acc = 0, um = 0, prev = null;
+        const scale = this._pxPerUm > 0 ? this._pxPerUm : 0;
         // a ribbon (l.side) has rail a where l.side puts it, in its own colour; otherwise its side is l.flip's
         const rails = l.side ? [l.colA, l.colB] : window.ladderRails ? window.ladderRails(l) : null;
-        const flush = () => { if (run.length > 1) window.strokeLadder(ctx, run, s0, lw, undefined, rails, l.side ? sides : null); run = []; sides = []; };
+        const flush = () => { if (run.length > 1) window.strokeLadder(ctx, run, s0, lw, undefined, rails, l.side ? sides : null, scale ? { at, scale } : null); run = []; sides = []; at = []; };
         S.forEach((s, i) => {
+          if (i) { const a = Pm[i - 1], b = Pm[i]; um += Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]); }
           if (!s) { flush(); prev = null; return; }
           if (prev) acc += Math.hypot(s[0] - prev[0], s[1] - prev[1]);
           if (!run.length) s0 = acc;
-          run.push(s); prev = s;
+          run.push(s); at.push(um); prev = s;
           if (l.side) sides.push(l.side[i]);
         });
         flush();
@@ -738,7 +745,8 @@ void main() {
           const q = this.project([c[0] + d[0], c[1] + d[1], c[2] + d[2]], M);
           if (q) ss += (q[0] - p0[0]) ** 2 + (q[1] - p0[1]) ** 2;
         });
-        window.traceScale(Math.sqrt(ss / 2));
+        this._pxPerUm = Math.sqrt(ss / 2); // (also where ladder rungs go along a chromosome: drawTraceSet)
+        window.traceScale(this._pxPerUm);
       }
       for (const set of sets) this.drawTraceSet(ctx, set.lines, set.ends, proj);
     }

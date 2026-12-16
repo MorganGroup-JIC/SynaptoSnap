@@ -84,7 +84,7 @@ Choose the **raw image** as input, set **N** (the number of bivalents), and clic
 
 ## Editing: full reference
 
-**Assembling and correcting.** Click **✎ Edit traces**. From 3D, the view switches to an XY max projection with the traces overlaid; you can also work in Slice, Ortho or 3D. Ortho shows single slices unless its own Max projection is ticked (beside the view buttons). On slice views, trace parts within ±0.15 µm of the plane are drawn solid and those further away fade out, so you can see which tracks belong to the slice; *Solid within ± µm* in the tracing panel sets that distance, and only the visible parts can be clicked. Choose a click action: **Trace** (the default), **Erase**, **Paint** or **Select**. The earlier tools Route, Link and Guide are under *More tools*. Pick a chromosome number with a number button or key. `Esc` first drops a trace being drawn, a half-made route or link, a stroke, or the selection (in Select mode); the next `Esc` leaves Edit mode. Leaving Edit mode also clears the selection.
+**Assembling and correcting.** Click **✎ Edit traces**. From 3D, the view switches to an XY max projection with the traces overlaid; you can also work in Slice, Ortho or 3D. Ortho shows single slices unless its own Max projection is ticked (beside the view buttons). On slice views, trace parts within ±1.5 µm of the plane (by default, the slider's maximum; it was ±0.15 µm until 2026-12-16) are drawn solid and those further away fade out, so you can see which tracks belong to the slice; *Solid within ± µm* in the tracing panel sets that distance, and only the visible parts can be clicked. Clicks reach parts within ±3 × the setting (solid and faded alike), and a Guide stroke drawn on a single slice stays within ±3 × it in depth; Trace clicks themselves snap within ±0.2 µm of the slice whatever it is. With the 1.5 µm default both reach ±4.5 µm: kept tied on purpose (2026-12-16, decided), so what is drawn is exactly what can be clicked. Choose a click action: **Trace** (the default), **Erase**, **Paint** or **Select**. The earlier tools Route, Link and Guide are under *More tools*. Pick a chromosome number with a number button or key. `Esc` first drops a trace being drawn, a half-made route or link, a stroke, or the selection (in Select mode); the next `Esc` leaves Edit mode. Leaving Edit mode also clears the selection.
 
 A **trace** here means one continuous line: for a chromosome, its connected piece (segments and the gap links between them); for unassigned pieces, a run up to the next junction.
 
@@ -455,6 +455,11 @@ The data model could already hold this: each node has one synapsed segment and o
   - The widths in `W_CHROM` / `W_AXIS` / `W_MUTED` are now at 60 screen px per µm: a ladder's rails are then ~0.09 µm apart, about a synaptonemal complex. Each view scales them by its own zoom: the slice views by `view.zoom`, the 3D view by px per µm at the middle of the clipping box, measured from 1 µm steps along x, y and z each frame.
   - Only trace geometry scales (lines marked `geo` in `traceLines`: segments, the white behind a selection, a second chromosome's dashes). Bridges, suggestions, end dots, split rings and bars stay a fixed size, as handles.
   - Rail spacing, rail width and rung spacing all follow the width (`ladderGap`, `railW`, rungs every 1.85 × the half-gap). `traceAttach` uses the same scaled width, so axes still leave from the rails.
+  - **Rungs stay on the chromosome in 3D** (fixed 2026-12-16, reported: "the rungs slide around as I rotate").
+    - **Before:** rungs went every 1.85 × half-gap screen px from the start of each run on screen. Turning the view changes a stretch's length on screen, so the rungs slid along it. They moved little where a stretch stayed side-on and a lot where it tilted towards or away from the viewer.
+    - **Now:** `drawTraceSet` passes `strokeLadder` each point's distance along the line in µm (`geo.at`) and the view's px per µm (`geo.scale`, the rotation-free scale already measured for widths, `_pxPerUm`). Rungs go at multiples of `u` µm along the chromosome, with `u = 2^round(log2(step px / px per µm))`. That gives about the same density as before at the current zoom; zooming only adds or drops every other rung.
+    - A stretch seen end-on shows its rungs bunched up, as a real ladder would. The slice views keep screen spacing: only zoom and pan change there, and screen px are proportional to µm.
+    - **Tested:** demo with `inv_test.traces`, five camera turns. The rung counts per ladder were identical at each (37, 43, 30, 37, …). With the old spacing they changed every turn (30, 25, 27, 24, 33 for the first ladder).
   - **Limits:** the scale stays between 0.45 and 1. Lines are never under 0.8 px and rails never under 2 px either side of the centre, so zoomed far out the two rails stay apart.
   - **Zoomed in, they only shrink, never grow** (2026-12-07, reported). Above 60 px/µm the widths stay as they always were (rails 2.7 px either side). Growing with the zoom hid the structure being labelled: first capped at 4 × (rails 10.8 px either side), then 2 × (5.4 px), and both were still too wide at the zooms where the scale bar reads 500 nm (100–200 px/µm).
   - **Tested** (demo, inv_test.traces): XY at 0.25 / 1 / 2 / 4 / 8 × fit (fit = 77 px/µm) gave rail half-gaps of 2 / 2.7 / 2.7 / 2.7 / 2.7 px. In 3D, zooming in grew the rails no further than that, and zooming out shrank them to 2 px. Axes stayed on their rails; no console errors.
@@ -646,7 +651,7 @@ Rejections of at least 0.3× the typical area are listed with their reason and d
 - **Max projection.** The maximum and the slice it came from (argmax), along the view's axis inside the clipping box, cached per layer and box. The colour is Turbo (its darkest 8 % at each end left out). It runs between the 1st and 99th percentiles of the argmax, weighted by brightness, over pixels brighter than 0.2, so the colours span the depths the tracks cover rather than empty slices. The brightness is `b(max)`.
 - **Axes.** Each slice view uses its own axis: XY along z (neighbours ±W·H in the data), XZ along y (±W), YZ along x (±1).
 - **Speed.** A 1024 × 1024 XY slice with ± 0.6 µm (5 planes a side at 0.1 µm) took 27 ms. The depth-coloured projection of a 1024 × 1024 × 34 stack took 81 ms once; it is then cached. The demo nucleus (231 × 231) went from 1.0 to 2.7 ms per slice.
-- **The popover moves** (2026-12-11, requested). Dragging its title bar moves it (`dragBy`, pointer capture, kept inside the window). It then opens where it was left for the rest of the session (`moved`); a double-click on the title bar sends it back to the right edge under the ▾.
+- **The popover moves** (2026-12-11, requested). Dragging its title bar moves it (`dragBy`, pointer capture, kept inside the window). It then opens where it was left for the rest of the session (`moved`); a double-click on the title bar sends it back to its usual place: under the ▾, its left edge at the button's (kept inside the window). It opened at the right edge, over the tools panel, until 2026-12-16 (changed, requested).
 - **Settings** (not the on/off switch or the channel) are kept in localStorage under `synaptoSnap.depthContext`. The slice image cache key includes the channel Auto resolves to, since that follows the selected layer.
 
 ## Test nuclei (Demo volume)
@@ -806,10 +811,25 @@ The tracing results took most of the panel: four stat tiles, a warning box repea
 - **Columns:**
   - **Eye:** `.eyebtn`, an SVG eye, crossed out when hidden.
   - **▸ #:** ▸ opens the row's axes. ▸ on the heading opens or folds all of them.
-  - **Length bar** (`barCell`): to one scale, the longest chromosome (synapsed + its longer unpaired axis).
-    - The synapsed part is solid. Unpaired a and b are 2 px lines going on from it, flush with its top and bottom edges, in the two shades.
+  - **Length bar** (`barCell`, `chromLayout`): the chromosome along its length, to one scale (the longest chromosome's layout).
+    - **The layout** (2026-12-11, requested; it used to be all the synapsed length, then both unpaired totals tacked on at the end):
+      - **Synapsed stretches** are the connected runs of synapsed segments and gap links.
+      - **Unpaired axes** are followed from where they leave a stretch to the next stretch, a free end, or a junction of axes.
+      - **Grouping:** axes joining the same two stretches make a bubble `{ a, b, join: true }` between them. Axes from a stretch to free ends make a fork at the node they leave from.
+      - **Order:** the stretches are walked along these links from an end (preferring one without a fork), depth first. A fork sits on the side of its stretch it leaves from.
+      - **Pieces** of a chromosome in several follow one another, longest first, with a small gap.
+      - **Lengths** are counted as in the table, so the solid parts add up to *Syn. µm* and the lines to *Unsyn. a / b*.
+      - **An inversion loop** (arm, loop, arm, with the axes crossing between them) reads synapsed · bubble · synapsed · bubble · synapsed, because the bubbles are grouped by the stretches they join, not by the nodes.
+    - **Drawing:** synapsed stretches are solid. Unpaired a and b are 2 px lines flush with the bar's top and bottom edges, in the two shades.
+      - **In a bubble** both lines run the whole way between its two synapsed stretches, as long as the longer axis, since both axes join them. The lengths are in the tooltip.
+      - **At a fork** each line is as long as its own axis, to its free end.
+      - **Fixed 2026-12-16 (reported):** a bubble used to draw each axis at its own length, so the shorter one stopped before the next synapsed stretch and left a gap. Seen on chromosome 3 of 6-SIM Processing-06, an inversion loop whose second bubble has a 3.14 µm and b 2.60 µm.
     - A chromosome not traced yet shows a small outline in its colour (`i.stub`).
     - **It is the colour control**: a `<label>` over an invisible `<input type="color">`, replacing the colour square. A click opens the picker and a right-click goes back to the palette; neither selects the row. While picking, the bar repaints live (`paint`).
+    - **Tested:**
+      - `inv_test.traces` (inversion loops): chromosomes 1 and 2 read synapsed · bubble · synapsed · bubble · synapsed; 3 and 4 synapsed · bubble · synapsed.
+      - `up_split_test.traces`: chromosome 1 synapsed · bubble · synapsed (its second part); 2 synapsed · fork.
+      - `up_split_test2.traces`: forks at the end, one with only axis a traced.
   - **Syn. µm, Unsyn. a, Unsyn. b:** always shown.
   - **Status:** ✓, ⚠ (the status in its tooltip) or ○ (not traced).
 
@@ -830,7 +850,16 @@ The tracing results took most of the panel: four stat tiles, a warning box repea
     - In highlights, 0 stands for the unassigned pieces (`inChroms`), not for "no second chromosome". Without that, every unshared segment would have matched.
   - **＋ New chromosome** (`traceNewChromosome`): the lowest number with no segments (`traceFreeNumber`) becomes active. A new trace being drawn takes it too. It does not change the mode or switch editing on.
   - **Select mode:** an *Assign to* menu (chromosomes with segments, *none*, *a new chromosome (N)*) and Delete. Keys 1–9 and 0 still assign, and Shift or the tick still makes a shared segment.
-  - **No empty to-do rows:** the table lists the chromosomes with segments, plus the active one while it is empty (just added). The expected number `t.n` is only in the summary line. `t.gone` no longer affects the table; it is kept for undo.
+  - **No empty to-do rows:** the table lists the chromosomes with segments, plus those added with ＋ New chromosome or a number key (`t.added`). Added rows stay, empty, until traced or deleted. The expected number `t.n` is only in the summary line, and `t.gone` no longer affects the table (it is kept for undo).
+    - **The active chromosome no longer adds a row** (fixed 2026-12-16, reported). The table used to show the active one while it was empty.
+      - **What happened:** 6-SIM Processing-06's trace has no chromosome 1, and 1 is active by default, so an empty row 1 showed. Clicking another row made that one active and row 1 vanished, which looked like a deletion after pressing Delete with editing off (Delete had done nothing). Pressing 1, or ＋ (1 being the lowest free number), brought it back.
+      - **Now:** the panel line still names the active chromosome (*New traces go to: chromosome 1*), but only `t.added` and segments decide the rows.
+      - `traceCompact` remaps `t.added` with the rest, and the undo step restores it.
+    - **The ✎ no longer shifts the bars** (fixed 2026-12-16, reported). The ✎ is now on every row, hidden except on the active one (`.actmark.off`), so the # column keeps its width. Before, *none ✎* widened it by 15 px when none was clicked, and every bar moved right and shrank.
+    - **Tested** on the shifted copy of 6-SIM Processing-06's trace:
+      - **No empty row 1 on load,** and clicking rows, Delete with editing off, and entering Edit mode left the rows alone.
+      - **Bars:** clicking none or another row left every bar in place (823.1 px, 45.5 px wide).
+      - **Adding:** ＋ added row 1 and key 7 added row 7. Both stayed when other rows were clicked. Deleting row 7 took it away, and Ctrl+Z brought it back.
   - **Tested** (sparse demo, automatic trace):
     - **Rows:** 1–5, *none*, *＋ New chromosome (6)*; row 1 marked active.
     - **Clicks:** a row click on 3 made it active and the panel line followed. ＋ added an empty row 6, marked active. The *none* row made new traces unassigned and lit only the unassigned pieces.

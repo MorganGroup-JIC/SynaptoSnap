@@ -84,6 +84,111 @@
     const len = (p) => p.reduce((s, i) => s + E[i].length, 0);
     return pieces.sort((p, q) => len(q) - len(p));
   }
+  /**
+   * Chromosome k laid out along its length, for the table's bar: blocks in order from one end, each { syn } (a
+   * synapsed stretch, µm, gap links included) or { a, b } (where its two axes are apart, µm each: a bubble between two
+   * synapsed stretches, with join: true, or a fork at an end). A chromosome in several pieces gives them one after the other, longest
+   * first, with { gap: true } between them. Lengths are counted as in the table (summarize in tracing.js).
+   *
+   * Synapsed stretches are the connected runs of synapsed segments. Each unpaired axis is followed from where it
+   * leaves a stretch to where it ends (another stretch, or a free end); axes joining the same two stretches make one
+   * bubble between them, and axes from one stretch to free ends a fork at it. So an inversion loop (arm, loop, arm,
+   * the axes crossing over between them) reads synapsed · bubble · synapsed · bubble · synapsed.
+   */
+  function chromLayout(t, k) {
+    const E = t.edges, axOf = (e) => (e && (e.ax === 'a' || e.ax === 'b') ? e.ax : null);
+    const has = (i) => i >= 0 && (t.edgeChrom[i] === k || t.edgeChrom2[i] === k);
+    const es = E.map((_, i) => i).filter(has);
+    if (!es.length) return [];
+    const touch = new Set();
+    for (const i of es) { touch.add(E[i].a); touch.add(E[i].b); }
+    // the pieces: segments, and gap links (one between two ends of the same unpaired axis counts for that axis)
+    const items = es.map((i) => ({ a: E[i].a, b: E[i].b, len: E[i].length, x: axOf(E[i]) }));
+    const kinds = new Map();
+    for (const it of items) for (const n of [it.a, it.b]) { if (!kinds.has(n)) kinds.set(n, { s: 0, a: 0, b: 0 }); kinds.get(n)[it.x || 's']++; }
+    const axisAt = (n) => { const c = kinds.get(n); return c && !c.s ? (c.a && !c.b ? 'a' : c.b && !c.a ? 'b' : null) : null; };
+    for (const br of t.bridges) {
+      if (br.on === false || !(br.user ? touch.has(br.a) && touch.has(br.b) : has(br.ea) && has(br.eb))) continue;
+      items.push({ a: br.a, b: br.b, len: br.length || 0, x: axisAt(br.a) || axisAt(br.b) });
+    }
+    // synapsed stretches: connected runs of synapsed pieces
+    const parent = new Map(), find = (n) => { while (parent.get(n) !== n) { parent.set(n, parent.get(parent.get(n))); n = parent.get(n); } return n; };
+    const add = (n) => { if (!parent.has(n)) parent.set(n, n); };
+    for (const it of items) if (!it.x) { add(it.a); add(it.b); const ra = find(it.a), rb = find(it.b); if (ra !== rb) parent.set(ra, rb); }
+    const stretchOf = (n) => (parent.has(n) ? find(n) : null), synLen = new Map();
+    for (const it of items) if (!it.x) { const s = find(it.a); synLen.set(s, (synLen.get(s) || 0) + it.len); }
+    // unpaired axes, followed from a stretch (or a junction of axes, or a free end) to the next such place
+    const axAdj = new Map();
+    for (const it of items) if (it.x) for (const n of [it.a, it.b]) { if (!axAdj.has(n)) axAdj.set(n, []); axAdj.get(n).push(it); }
+    const stop = (n) => stretchOf(n) != null || (axAdj.get(n) || []).length !== 2;
+    const used = new Set(), chains = [];
+    const follow = (from, it0) => {
+      const c = { u: from, a: 0, b: 0 };
+      let n = from, it = it0;
+      for (;;) {
+        used.add(it); c[it.x] += it.len;
+        n = it.a === n ? it.b : it.a;
+        if (stop(n)) break;
+        const next = axAdj.get(n).find((x) => !used.has(x));
+        if (!next) break;
+        it = next;
+      }
+      c.v = n;
+      chains.push(c);
+    };
+    for (const [n, list] of axAdj) if (stop(n)) for (const it of list) if (!used.has(it)) follow(n, it);
+    for (const [n, list] of axAdj) for (const it of list) if (!used.has(it)) follow(n, it); // rings of axis alone
+    // group them: between two stretches (a bubble), at one stretch (a fork), or at none (axes traced alone)
+    // forks: stretch -> the node they leave from -> { a, b } (a stretch can have one at each of its ends)
+    const links = new Map(), forks = new Map(), loose = { a: 0, b: 0 };
+    for (const c of chains) {
+      const su = stretchOf(c.u), sv = stretchOf(c.v);
+      if (su != null && sv != null && su !== sv) {
+        const fwd = su < sv, key = fwd ? su + '|' + sv : sv + '|' + su;
+        if (!links.has(key)) links.set(key, fwd ? { p: su, q: sv, pn: c.u, qn: c.v, a: 0, b: 0 } : { p: sv, q: su, pn: c.v, qn: c.u, a: 0, b: 0 });
+        const L = links.get(key); L.a += c.a; L.b += c.b;
+      } else if (su != null || sv != null) {
+        const s = su != null ? su : sv, node = su != null ? c.u : c.v;
+        if (!forks.has(s)) forks.set(s, new Map());
+        const at = forks.get(s);
+        if (!at.has(node)) at.set(node, { a: 0, b: 0 });
+        const F = at.get(node); F.a += c.a; F.b += c.b;
+      } else { loose.a += c.a; loose.b += c.b; }
+    }
+    // walk the stretches along their links from an end (preferring one without a fork, so a single fork is at the
+    // right), depth first, so a branched trace still keeps its parts together
+    const adj = new Map([...synLen.keys()].map((s) => [s, []]));
+    for (const L of links.values()) { const blk = { a: L.a, b: L.b, join: true }; adj.get(L.p).push({ to: L.q, here: L.pn, there: L.qn, blk }); adj.get(L.q).push({ to: L.p, here: L.qn, there: L.pn, blk }); }
+    const seen = new Set(), done = new Set(), pieces = [];
+    const starts = [...adj.keys()].sort((p, q) => (adj.get(p).length <= 1 ? 0 : 2) + (forks.has(p) ? 1 : 0) - ((adj.get(q).length <= 1 ? 0 : 2) + (forks.has(q) ? 1 : 0)));
+    for (const s0 of starts) {
+      if (seen.has(s0)) continue;
+      const out = [], put = (blk) => { const last = out[out.length - 1]; if (blk.syn != null && last && last.syn != null) last.syn += blk.syn; else out.push(Object.assign({}, blk)); };
+      // forks go where they are: at the node the walk came in by, before the stretch; at the far end of the stretch the
+      // walk starts from, before it; otherwise after it (a lone stretch with one at each end: one each side)
+      const visit = (s, entry) => {
+        seen.add(s);
+        const linkNodes = new Set(adj.get(s).map((l) => l.here)), before = [], after = [];
+        for (const [node, blk] of forks.get(s) || []) {
+          if (entry != null ? node === entry : linkNodes.size > 0 && !linkNodes.has(node)) before.push(blk); else after.push(blk);
+        }
+        if (entry == null && !linkNodes.size && after.length > 1) before.push(after.shift());
+        before.forEach(put); put({ syn: synLen.get(s) }); after.forEach(put);
+        for (const l of adj.get(s)) {
+          if (done.has(l.blk)) continue;
+          done.add(l.blk); put(l.blk);
+          if (!seen.has(l.to)) visit(l.to, l.there);
+        }
+      };
+      visit(s0, null);
+      pieces.push(out);
+    }
+    if (loose.a || loose.b) pieces.push([{ a: loose.a, b: loose.b }]);
+    const size = (p) => p.reduce((s, b) => s + (b.syn != null ? b.syn : Math.max(b.a, b.b)), 0);
+    pieces.sort((p, q) => size(q) - size(p));
+    return pieces.flatMap((p, i) => (i ? [{ gap: true }, ...p] : p));
+  }
+  window.traceChromLayout = chromLayout; // (also for checking a trace's layout from the console)
   /** The chromosome a segment counts for when picking whole traces (its first one; 0 = unassigned). */
   const kOf = (t, i) => t.edgeChrom[i] || t.edgeChrom2[i] || 0;
   /**
@@ -525,8 +630,12 @@
     }
   };
   // side: per point of P, where rail a is, as a fraction of the gap along the +normal (rail b opposite; a ladder seen
-  // as a ribbon in 3D, traceRibbon), or null: rails[0] all along the +normal side
-  window.strokeLadder = function (ctx, P, s0, w, g = ladderGap(w), rails = null, side = null) {
+  // as a ribbon in 3D, traceRibbon), or null: rails[0] all along the +normal side.
+  // geo: { at: per point of P, its distance along the chromosome (µm), scale: screen px per µm } puts the rungs at fixed
+  // places along the chromosome, about as far apart as without it at this zoom (rounded to a power of two µm, so a
+  // zoom only adds or drops every other one); 3D passes it, so turning the view does not move them along. Without it
+  // they go every `step` screen px from s0 (slice views, where only zoom and pan change and screen px are µm).
+  window.strokeLadder = function (ctx, P, s0, w, g = ladderGap(w), rails = null, side = null, geo = null) {
     const n = P.length;
     if (n < 2) return;
     const lw = ctx.lineWidth, step = Math.max(3, 1.85 * g), col = ctx.strokeStyle; // rungs spaced with the rails (5 px at 2.7)
@@ -555,14 +664,23 @@
     // the rungs (the central element) in the chromosome's own colour
     ctx.lineWidth = Math.max(0.7, 0.3 * w);
     ctx.beginPath();
-    let acc = s0, next = Math.ceil(s0 / step) * step;
-    for (let i = 1; i < n; i++) {
-      const a = P[i - 1], b = P[i], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
-      if (L > 1e-9) {
-        const k = side ? Math.abs(side[i - 1] + side[i]) / 2 : 1, ux = (-dy / L) * g * k, uy = (dx / L) * g * k; // rungs span the rails
-        for (; next < acc + L; next += step) { const f = (next - acc) / L, x = a[0] + dx * f, y = a[1] + dy * f; ctx.moveTo(x + ux, y + uy); ctx.lineTo(x - ux, y - uy); }
+    const rung = (a, dx, dy, L, i, f) => { // across the rails, at fraction f of the step from P[i - 1]
+      const k = side ? Math.abs(side[i - 1] + side[i]) / 2 : 1, ux = (-dy / L) * g * k, uy = (dx / L) * g * k, x = a[0] + dx * f, y = a[1] + dy * f;
+      ctx.moveTo(x + ux, y + uy); ctx.lineTo(x - ux, y - uy);
+    };
+    if (geo && geo.at && geo.scale > 0) {
+      const u = 2 ** Math.round(Math.log2(step / geo.scale)); // µm between rungs
+      for (let i = 1; i < n; i++) {
+        const a = P[i - 1], b = P[i], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy), g0 = geo.at[i - 1], g1 = geo.at[i];
+        if (L > 1e-9 && g1 > g0) for (let m = Math.ceil(g0 / u) * u; m < g1; m += u) rung(a, dx, dy, L, i, (m - g0) / (g1 - g0));
       }
-      acc += L;
+    } else {
+      let acc = s0, next = Math.ceil(s0 / step) * step;
+      for (let i = 1; i < n; i++) {
+        const a = P[i - 1], b = P[i], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
+        if (L > 1e-9) for (; next < acc + L; next += step) rung(a, dx, dy, L, i, (next - acc) / L);
+        acc += L;
+      }
     }
     ctx.stroke();
     ctx.lineWidth = lw;
@@ -1291,7 +1409,7 @@
       if (s.edges) { t.edges = s.edges; t.edgeChain = s.ch; t.gapCands = s.gaps; t.bridges = s.bridges; }
       s.on.forEach((on, i) => { t.bridges[i].on = on; });
       // a delete that renumbered chromosomes: their colours, hidden set and the active one go back too
-      if (s.renum) { t.colors = s.renum.colors; t.hidden = s.renum.hidden; t.gone = s.renum.gone; t.active = s.renum.active; this.selectedLabel = s.renum.selectedLabel; this.ui.segLastList = null; }
+      if (s.renum) { t.colors = s.renum.colors; t.hidden = s.renum.hidden; t.gone = s.renum.gone; if (s.renum.added) t.added = s.renum.added; t.active = s.renum.active; this.selectedLabel = s.renum.selectedLabel; this.ui.segLastList = null; }
       t.anchor = null; t.linkFrom = null; t.sel = null;
       // undo steps back along a trace still being drawn (the same one: sid), never into one already finished
       t.tip = t.clickMode === 'trace' && t.tip && s.tip && s.tip.sid === t.tip.sid ? s.tip : null;
@@ -2748,24 +2866,25 @@
     },
     /**
      * + New chromosome (the last row of the table): the lowest free number becomes the active chromosome, so new
-     * traces (and Paint) go to it, and its row shows, empty, until it is traced. A new trace being drawn takes the
+     * traces (and Paint) go to it, and its row shows, empty, until it is traced or deleted (t.added). A new trace being drawn takes the
      * number at once. It does not change the mode or switch editing on.
      */
     traceNewChromosome() {
       const t = this.trace;
       if (!t) return;
-      const k = this.traceFreeNumber(), already = t.active === k;
+      const k = this.traceFreeNumber(), already = t.active === k || !!(t.added && t.added.has(k));
       if (this.traceDrawingNew()) this.traceDigit(k, false, true); // the trace in progress becomes chromosome k
       t.active = k; t.anchor = null; t.linkFrom = null;
+      (t.added || (t.added = new Set())).add(k); // its row shows, empty, until it is traced or deleted
       this.selectedLabel = 0; this.ui.segChrom = k;
       const goes = this.tool === 'trace' ? (t.clickMode === 'paint' ? 'Paint gives segments to it' : 'new traces go to it') : 'with ✎ Edit traces on, new traces go to it';
-      this.toast(already ? `Chromosome ${k} is already the new one, not traced yet: ${goes}` : `Chromosome ${k} added: ${goes}`);
+      this.toast(already ? `Chromosome ${k} is already in the table, not traced yet: ${goes}` : `Chromosome ${k} added: ${goes}`);
       this.ui.refreshTrace(); this.requestRender();
     },
     /** What chromosome numbers carry besides the segments (undone with a renumbering). */
     traceNumbering() {
       const t = this.trace;
-      return { colors: Object.assign({}, t.colors || {}), hidden: new Set(t.hidden || []), gone: new Set(t.gone || []), active: t.active, selectedLabel: this.selectedLabel };
+      return { colors: Object.assign({}, t.colors || {}), hidden: new Set(t.hidden || []), gone: new Set(t.gone || []), added: new Set(t.added || []), active: t.active, selectedLabel: this.selectedLabel };
     },
     /**
      * Chromosomes D were just deleted (they have no segments left): every chromosome above them moves down to close
@@ -2796,6 +2915,7 @@
       const remap = (set) => new Set([...(set || [])].filter((k) => !Dset.has(k)).map(f));
       t.hidden = remap(t.hidden);
       t.gone = remap(t.gone);
+      t.added = remap(t.added); // rows added with ＋: a deleted one goes, those above move down
       for (let j = 0; j < del.length; j++) if (K - j <= t.n) t.gone.add(K - j); // the numbers left free at the top
       const after = new Set([...has].filter((k) => !Dset.has(k)).map(f));
       let free = 1;
@@ -2866,6 +2986,7 @@
         return;
       }
       t.active = k; t.anchor = null; t.linkFrom = null;
+      if (k > 0) (t.added || (t.added = new Set())).add(k); // its row shows (empty until traced) and stays until deleted
       this.ui.refreshTrace();
       this.requestRender();
     },
@@ -3429,7 +3550,9 @@
   // a view shows a max projection: Slice's XY (projectXY), or every Ortho pane along its own depth (projectOrtho)
   window.isProjected = (app, axis) => (app.view === 'ortho' ? !!app.projectOrtho : axis === 'xy' && !!app.projectXY && app.view === 'xy');
   /** Half-thickness (µm) of the slab around a slice whose traces are drawn solid. */
-  window.traceDepth = (app) => (app.traceDepth > 0 ? app.traceDepth : 0.15);
+  // default 1.5 µm, the slider's maximum (it was 0.15; changed 2026-12-16, requested). On a single slice it also sets
+  // how far from the slice traces can be clicked (traceProjector) and how far in depth a Guide stroke follows: ±3 × it
+  window.traceDepth = (app) => (app.traceDepth > 0 ? app.traceDepth : 1.5);
   /** Screen projector for hit-testing on a slice view (only nearby parts unless projecting). */
   window.traceProjector = function (view) {
     const app = view.app, [sx, sy, sz] = app.spacing, ax = view.axis, idx = view.index;
@@ -3478,13 +3601,15 @@
       const S = t.summary || app.traceSummary();
       // the active chromosome: what new traces and Paint go to (the number of a new trace being drawn, while it is)
       const activeK = app.traceDrawingNew() ? t.tip.k : t.active;
-      // the rows: chromosomes with segments, and the active one while it is still empty (just added with +). The
-      // expected number (t.n) is only in the summary line; + New chromosome adds rows.
-      const rows = S.rows.filter((r) => r.nSeg || r.id === activeK);
-      if (activeK > 0 && !rows.some((r) => r.id === activeK)) {
-        rows.push({ id: activeK, length: 0, unA: 0, unB: 0, nSeg: 0, nGap: 0, gapLen: 0, nEnds: 0, rel: 0, status: 'empty' });
-        rows.sort((a, b) => a.id - b.id);
-      }
+      // the rows: chromosomes with segments, and those added with ＋ New chromosome or a number key (t.added), empty
+      // until traced, which stay until deleted. Which one is active does not add or take away a row: it used to
+      // show the active one while empty, so a file without chromosome 1 (active by default) had an empty row 1 that
+      // vanished as soon as another row was clicked (2026-12-16, reported). The expected number (t.n) is only in the
+      // summary line.
+      const added = t.added || new Set();
+      const rows = S.rows.filter((r) => r.nSeg || added.has(r.id));
+      for (const k of added) if (k > 0 && !rows.some((r) => r.id === k)) rows.push({ id: k, length: 0, unA: 0, unB: 0, nSeg: 0, nGap: 0, gapLen: 0, nEnds: 0, rel: 0, status: 'empty' });
+      rows.sort((a, b) => a.id - b.id);
       const found = rows.filter((r) => r.nSeg).length;
       const issues = S.rows.filter((r) => r.status !== 'ok' && (r.nSeg || (t.mode === 'exact' && r.id <= t.n)));
       const forced = t.bridges.filter((b) => b.forced && b.on !== false).length;
@@ -3529,30 +3654,44 @@
       const anyOpen = rows.some((r) => this.traceOpen.has(r.id));
       const axesOf = new Map();
       if (anyOpen) for (const x of homologs(t)) { if (!axesOf.has(x.k)) axesOf.set(x.k, []); axesOf.get(x.k).push(x); }
-      // The length bar, to one scale (the longest chromosome): the synapsed part solid in the chromosome's colour, its
-      // unpaired axes as thin lines going on from it, flush with its top (a, lighter shade) and bottom (b, darker).
-      // It is also the chromosome's colour control: a click opens the colour picker, a right-click goes back to the
-      // palette's colour; neither selects the row.
-      const maxLen = Math.max(1e-6, ...rows.map((r) => r.length + Math.max(r.unA || 0, r.unB || 0)));
+      // The length bar: the chromosome along its length (chromLayout), to one scale (the longest chromosome). Synapsed
+      // stretches are solid in its colour; where its axes are apart (a bubble in the middle, or a fork at an end) they
+      // are two thin lines, flush with the bar's top (a, lighter shade) and bottom (b, darker), each as long as it is;
+      // pieces of a chromosome in several follow with a small gap. It is also the chromosome's colour control: a click
+      // opens the colour picker, a right-click goes back to the palette's colour; neither selects the row.
+      const layouts = new Map(rows.map((r) => [r.id, r.nSeg ? chromLayout(t, r.id) : []]));
+      const span = (blk) => (blk.gap ? 0 : blk.syn != null ? blk.syn : Math.max(blk.a, blk.b));
+      const rawMax = Math.max(1e-6, ...[...layouts.values()].map((L) => L.reduce((s, b) => s + span(b), 0)));
+      const GAP = 0.025 * rawMax; // between pieces
+      const maxLen = Math.max(1e-6, ...[...layouts.values()].map((L) => L.reduce((s, b) => s + (b.gap ? GAP : span(b)), 0)));
       const pc = (v) => (100 * Math.min(1, v / maxLen)).toFixed(2) + '%';
       const paint = (el, k) => {
-        const s = el.querySelector('.syn'), a = el.querySelector('.una'), b = el.querySelector('.unb'), st = el.querySelector('.stub');
-        if (s) s.style.background = chromColor(k, t);
-        if (st) st.style.borderColor = chromColor(k, t);
-        if (a) a.style.background = railColor(k, 'a', t);
-        if (b) b.style.background = railColor(k, 'b', t);
+        for (const s of el.querySelectorAll('.syn')) s.style.background = chromColor(k, t);
+        for (const s of el.querySelectorAll('.stub')) s.style.borderColor = chromColor(k, t);
+        for (const s of el.querySelectorAll('.una')) s.style.background = railColor(k, 'a', t);
+        for (const s of el.querySelectorAll('.unb')) s.style.background = railColor(k, 'b', t);
       };
-      const barCell = (k, syn, unA, unB) => {
-        const custom = !!(t.colors && t.colors[k]);
+      const barCell = (k, r) => {
+        const custom = !!(t.colors && t.colors[k]), L = layouts.get(k) || [];
+        const bubbles = L.filter((b) => b.join);
         const el = h('label', { class: 'lbar pick',
-          title: `Chromosome ${k}: synapsed ${fmtNum(syn)} µm` + (unA || unB ? `, unpaired a ${fmtNum(unA)} µm, b ${fmtNum(unB)} µm` : '') +
+          title: `Chromosome ${k}: synapsed ${fmtNum(r.length)} µm` + (r.unA || r.unB ? `, unpaired a ${fmtNum(r.unA || 0)} µm, b ${fmtNum(r.unB || 0)} µm` : '') +
+            (bubbles.length ? `\nUnpaired between synapsed stretches (drawn the length of the longer axis): ` + bubbles.map((b) => `a ${fmtNum(b.a)} / b ${fmtNum(b.b)} µm`).join('; ') : '') +
             `\nClick to change its colour (its lines, axes and its part of the Chromosomes layer; saved with the traces)` + (custom ? '. Right-click: back to its usual colour' : ''),
           onclick: (ev) => ev.stopPropagation(),
           oncontextmenu: (ev) => { ev.preventDefault(); ev.stopPropagation(); if (custom) app.traceSetColor(k, null); } });
-        if (syn > 0) el.append(h('i', { class: 'syn', style: { width: pc(syn) } }));
-        else if (!unA && !unB) el.append(h('i', { class: 'stub' })); // not traced yet: an outline in its colour
-        if (unA > 0) el.append(h('i', { class: 'una', style: { left: pc(syn), width: pc(unA) } }));
-        if (unB > 0) el.append(h('i', { class: 'unb', style: { left: pc(syn), width: pc(unB) } }));
+        if (!L.length) el.append(h('i', { class: 'stub' })); // not traced yet: an outline in its colour
+        let x = 0;
+        for (const b of L) {
+          if (b.gap) { x += GAP; continue; }
+          if (b.syn != null) { if (b.syn > 0) el.append(h('i', { class: 'syn', style: { left: pc(x), width: pc(b.syn) } })); x += b.syn; continue; }
+          // a bubble: both axes join the two synapsed stretches, so both lines run the whole way between them (as
+          // long as the longer one); a fork: each line as long as its axis, from the stretch to its free end
+          const w = Math.max(b.a, b.b);
+          if (b.a > 0) el.append(h('i', { class: 'una', style: { left: pc(x), width: pc(b.join ? w : b.a) } }));
+          if (b.b > 0) el.append(h('i', { class: 'unb', style: { left: pc(x), width: pc(b.join ? w : b.b) } }));
+          x += w;
+        }
         paint(el, k);
         let from;
         el.append(h('input', { type: 'color', value: Colormaps.rgbToHex(...chromRGB(k, t)), 'aria-label': `Colour of chromosome ${k}`,
@@ -3579,7 +3718,9 @@
         if (!how && app.traceDrawingNew()) app.traceDigit(k, false, true);
         app.traceHighlight(k, null, how);
       };
-      const actMark = (k) => (k === activeK ? h('span', { class: 'actmark', title: (app.traceDrawingNew() ? 'The trace being drawn is ' : 'New traces go to ') + (k ? 'chromosome ' + k : 'no chromosome (unassigned)') }, '✎') : null);
+      // the ✎ is on every row, shown only on the active one, so the # column keeps its width when the active row
+      // changes (it used to widen when "none" took it, and every bar shifted: 2026-12-16, reported)
+      const actMark = (k) => (k === activeK ? h('span', { class: 'actmark', title: (app.traceDrawingNew() ? 'The trace being drawn is ' : 'New traces go to ') + (k ? 'chromosome ' + k : 'no chromosome (unassigned)') }, '✎') : h('span', { class: 'actmark off', 'aria-hidden': 'true' }, '✎'));
       const activeTip = (k) => (k === activeK ? `\n✎ Active: ${app.traceDrawingNew() ? 'the trace being drawn is' : 'new traces' + (t.clickMode === 'paint' ? ' and Paint' : '') + ' go to'} ${k ? 'this chromosome' : 'no chromosome'}` : `\nClick to make it the active one: new traces${t.clickMode === 'paint' ? ' and Paint' : ''} go to ${k ? 'it' : 'no chromosome'}`);
       rows.forEach((r) => {
         const hlOn = !!(hlKs && hlKs.has(r.id));
@@ -3590,7 +3731,7 @@
         const tr = h('tr', { 'data-label': r.id, class: [hlOn ? 'sel' : '', isShown(t, r.id) ? '' : 'hid', r.id === activeK ? 'act' : ''].filter(Boolean).join(' ') || null, title: tip },
           eye(r.id, 'chromosome ' + r.id),
           h('td', { class: 'id' }, twist(r.id, r.nSeg > 0), String(r.id), actMark(r.id)),
-          barCell(r.id, r.length, r.unA || 0, r.unB || 0),
+          barCell(r.id, r),
           num(r.length), num(r.unA, 'un'), num(r.unB, 'un'),
           statusCell(r));
         tr.addEventListener('mousedown', (ev) => { if (ev.shiftKey || ev.ctrlKey || ev.metaKey) ev.preventDefault(); }); // no text selection

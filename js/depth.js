@@ -477,11 +477,12 @@
       });
       head.addEventListener('dblclick', (e) => { if (!e.target.closest('button')) { moved = null; place(); } });
     }
-    // at the right edge, over the tools panel, so the slice stays in view while the curve is changed (or where it was moved to)
+    // under the ▾ that opens it, its left edge at the button's (kept inside the window), or where it was moved to. It used to
+    // open at the right edge, over the tools panel (changed 2026-12-16, requested)
     function place() {
       if (moved) { const [x, y] = inWindow(moved[0], moved[1]); pop.style.left = x + 'px'; pop.style.top = y + 'px'; return; }
       const r = more.getBoundingClientRect(), w = pop.offsetWidth || 316;
-      pop.style.left = Math.max(8, innerWidth - w - 8) + 'px';
+      pop.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
       pop.style.top = r.bottom + 6 + 'px';
     }
     function open() { if (!pop) build(); else refresh(); pop.classList.add('on'); place(); more.classList.add('on'); }
