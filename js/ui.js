@@ -768,17 +768,34 @@ class UI {
     this.refreshRoiNote();
   }
   /** Analyze tab: which region the analyses use (the clipping box, or the whole image). */
+  /**
+   * The region card at the top of the Analyze tab: what the analyses look at. A header (the nucleus, the clipping box
+   * or the whole image, with an ⓘ for the details) and one tile per axis: the voxel range, its size in voxels and µm.
+   * (It was one line of text, with "Results stay in whole-image coordinates" in it: that went into the ⓘ, 2026-12-16.)
+   */
   refreshRoiNote() {
     const el = this.roiNote, app = this.app;
     if (!el) return;
     el.innerHTML = '';
     if (!app.dims) return;
-    const part = app.roiPart();
-    if (part === false) { el.append('Region: the clipping box is empty.'); return; }
-    if (!part) { el.append('Region: the whole image. Set a clipping box (Render tab) to analyse only part of it.'); return; }
+    const part = app.roiPart(), [W, H, D] = app.dims, sp = app.spacing;
     const nuc = app.nucActive && app.nucActive();
-    el.append(h('b', null, nuc ? nuc.name + ' — clipping box ' : 'Region: clipping box '), app.roiText(part) + ` (${part.w}×${part.h}×${part.d} of ${part.W}×${part.H}×${part.D}). Results stay in whole-image coordinates. `,
-      h('button', { onclick: () => { if (app.nucActive && app.nucActive()) return app.nucSelect(null); app.rs.box = [0, 0, 0, 1, 1, 1]; this.refreshRender(); app.boxChanged(); }, title: 'Reset the clipping box, so analyses use the whole image' }, 'Use whole image'));
+    const toWhole = () => { if (app.nucActive && app.nucActive()) return app.nucSelect(null); app.rs.box = [0, 0, 0, 1, 1, 1]; this.refreshRender(); app.boxChanged(); };
+    const where = 'Tracing, spot detection, object measurements and the pattern spectrum look only inside it. Their results are in whole-image coordinates: positions and voxel indices are those of the full image, so results from different regions line up.\n\n' +
+      'It is the clipping box (Render tab › Clipping box); selecting a nucleus (Analyze › Nuclei) sets it to the nucleus\'s region. Use whole image lets go of both.';
+    // the name shortens with … when long; its ⓘ (explain) stays whole beside it
+    const title = h('span', { class: 'roi-title' }, h('span', { class: 'roi-name' }, part === false ? 'Clipping box is empty' : !part ? 'Whole image' : nuc ? nuc.name : 'Clipping box'));
+    explain(title, part === false ? 'The clipping box has no voxels left in it, so there is nothing to analyse. Use whole image resets it.\n\n' + where
+      : !part ? `The analyses look at the whole image (${W} × ${H} × ${D} voxels). To analyse part of it, set a clipping box (Render tab › Clipping box) or select a nucleus (Analyze › Nuclei).`
+        : `The analyses look at this box of ${part.w} × ${part.h} × ${part.d} voxels, out of ${W} × ${H} × ${D}.\n\n` + where);
+    el.append(h('div', { class: 'roi-head' }, h('span', { class: 'roi-label' }, 'Region'), title,
+      part !== null ? h('button', { onclick: toWhole, title: nuc ? 'Let go of the nucleus and reset the clipping box, so analyses use the whole image' : 'Reset the clipping box, so analyses use the whole image' }, 'Use whole image') : null));
+    if (part === false) return;
+    const r = part || { x0: 0, y0: 0, z0: 0, w: W, h: H, d: D };
+    // each tile: the voxel range, and its size in µm (the count of voxels or slices in its tooltip)
+    const tile = (axis, lo, n, um, unit) => h('div', { class: 'roi-tile', title: `${axis} ${n > 1 ? lo + '–' + (lo + n - 1) : lo}: ${n} ${unit}, ${fmtNum(n * um)} µm` },
+      h('span', { class: 'k' }, axis), h('b', null, n > 1 ? `${lo}–${lo + n - 1}` : String(lo)), h('span', { class: 's' }, `${fmtNum(n * um)} µm`));
+    el.append(h('div', { class: 'roi-tiles' }, tile('X', r.x0, r.w, sp[0], 'voxels'), tile('Y', r.y0, r.h, sp[1], 'voxels'), tile('Z', r.z0, r.d, sp[2], r.d === 1 ? 'slice' : 'slices')));
   }
   refreshRenderInfo() {
     if (!this.gpuInfo) return;
@@ -847,7 +864,7 @@ class UI {
     // profile
     this.lineBtn = h('button', { class: 'wide', onclick: () => { app.tool = app.tool === 'line' ? null : 'line'; if (app.traceEditOff) app.traceEditOff(); if (app.tool && app.view === '3d') app.setView('xy'); this.syncTool(); } }, 'Draw line on XY slice');
     this.profRes = h('div', { class: 'result' });
-    this.roiNote = h('p', { class: 'small roi-note' });
+    this.roiNote = h('div', { class: 'roi-card' });
     host.append(
       this.roiNote,
       this.buildNucleiSection ? this.buildNucleiSection() : '',   // several nuclei, one region and trace each (nuclei.js)

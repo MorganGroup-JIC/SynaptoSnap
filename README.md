@@ -68,7 +68,7 @@ Long operations show a progress bar; **Esc** or **Cancel** stops them.
 
 ## Analysis (Analyze tab)
 
-**Region:** analyses look only inside the clipping box, and their results stay in whole-image coordinates. The top of the Analyze tab shows which region is in use; **Use whole image** resets the box. (Process › **Crop to clipping box** is different: it cuts every layer down to the box for good.)
+**Region:** analyses look only inside the clipping box, and their results stay in whole-image coordinates. A card at the top of the Analyze tab shows which region is in use (the nucleus, the clipping box or the whole image) with its X, Y and Z range and size; its ⓘ has the details, and **Use whole image** resets the box. (Process › **Crop to clipping box** is different: it cuts every layer down to the box for good.)
 
 - **Several nuclei in one image:** see [Several nuclei in one image](#several-nuclei-in-one-image).
 - **Chromosome tracing:** see [Tracing chromosomes](#tracing-chromosomes).
