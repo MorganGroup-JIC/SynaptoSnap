@@ -176,13 +176,14 @@ While a new trace is being drawn, clicking a row (or ＋) gives that trace the r
 
 | Click action | What it does |
 |---|---|
-| **Trace** (default) | Click points along a chromosome; the stretch between clicks follows the image. See below. |
-| **Erase** | Drag to erase the part of a trace under the brush, or click to erase a whole trace. A dashed circle shows the brush. Set its size with *Eraser radius* or `Shift`+scroll; it is remembered. The `Delete` key picks Erase. |
-| **Paint** | Gives a whole automatic piece to the current chromosome (`Alt`+click: one segment only). |
-| **Select** | Selects a segment or gap: `1`–`9` assigns it, `0` unassigns it, `Delete` removes it, `B` turns a gap link on or off. |
-| **Route** (More tools) | Click along a chromosome every few µm; the straightest path through crossings between clicks is assigned. |
-| **Link** (More tools) | Joins any two pieces with a straight link: click near the end of one, then near the end of the other. |
-| **Guide** (More tools) | Drag along the true course of the current chromosome in an XY view; it is re-traced from the image within the shaded band. |
+| **Trace** (default) | Click points along a chromosome; the stretch between clicks follows the image. `Shift`+click goes in a straight line, for example to join two ends across a gap. See below. |
+| **Erase** | Drag to erase the part of a trace under the brush, or click to erase a whole trace. A dashed circle shows the brush. Set its size with *Eraser radius* or `Shift`+scroll; it is remembered. With nothing highlighted, the `Delete` key picks Erase. |
+| **Select** | Selects a segment or gap: **Assign to** or `1`–`9` assigns it, `0` unassigns it, *Synapsed / Axis a / Axis b* says what it is, `Delete` removes it, `B` turns a gap link on or off. |
+| **Guide** (More tools) | Drag along the true course of the current chromosome in an XY view; it is re-traced from the image within the shaded band. For dense patches where clicks jump between tracks. |
+| **Paint** (More tools, with pieces) | Gives a whole piece to the current chromosome: an automatic confident track, or an unassigned piece (`Alt`+click: one segment only). |
+| **Route** (More tools, with pieces) | Click along a chromosome every few µm; the straightest path through the existing pieces between clicks is assigned, across the gaps the automatic tracer found. |
+
+Paint and Route, and the **Gap on/off** and **Unassign all** buttons, appear only when the trace has pieces to work with: an automatic trace, unassigned segments, or automatic gap bridges. A trace drawn by hand has none of these, so its panel shows just Trace, Erase, Select and Guide. (*Link* and *Clear chromosome* were removed: Trace's `Shift`+click draws the same straight join, and deleting a chromosome's row clears it.)
 
 `Esc` first drops what you are in the middle of; the next `Esc` leaves Edit mode. `Ctrl+Z` undoes in every mode.
 
@@ -250,7 +251,7 @@ While a new trace is being drawn, clicking a row (or ＋) gives that trace the r
 - Click a chromosome's eye in the table to hide it, use **Show only chromosome N** / **Show all**, or **Hide unassigned**. The eye at the top of the table (or `T`) hides or shows all trace lines at once.
 - The *Chromosomes* labels layer (each chromosome's voxels in its colour) starts hidden; tick it in the Layers panel to see it. The trace lines show the result either way.
 - **Going through a chromosome's segments:** click its row, then `]` goes to its first segment and on to the next, `[` to the previous (starting from its last). The line under the table says which one is shown, its length and depth range. Click the *none* row to do the same with the unassigned pieces, longest first.
-- **Clear chromosome** and **Unassign all** start a chromosome over; **Renumber by length** orders chromosomes from longest to shortest.
+- **Unassign all** (with pieces) takes every segment off its chromosome, as pieces to give out again; **Renumber by length** orders chromosomes from longest to shortest, each keeping its colour (Ctrl+Z puts the old numbers back).
 
 ### The automatic trace (experimental)
 

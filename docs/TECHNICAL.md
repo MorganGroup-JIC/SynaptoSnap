@@ -801,6 +801,22 @@ The side panels (`aside`) are CSS size containers (`container-type: inline-size`
 - **Notes** (nuclei.js) sit in a fold, `details.moretools.notes-fold`, under the region list: the notes box, *Place notes in the image*, *Show notes (M)* and the list of placed notes. It starts closed. Its summary reads *Notes (✎ · 3 in the image)* when there is text or placed notes, with the not-saved marker after it. Open or closed, it stays so when the panel is rebuilt (`ui.notesOpen`).
 - **Spot detection, Object measurements, Pattern spectrum and Line profile** start closed. Nuclei and Chromosome tracing start open, as before.
 
+## Editing tools, trimmed (2026-12-16, requested)
+
+A review of the tracing tools found a core used for tracing by hand, and a layer built for the automatic tracer, which is now the experimental, folded-away path.
+
+- **Click actions:** Trace, Erase and Select, in that order. *More tools* holds Guide, plus Paint and Route when the trace has pieces for them.
+- **Pieces** (`tracePieces`): an automatic trace (mode other than `manual` / `imported`), any unassigned segment, or an automatic gap bridge. Paint gives out whole pieces, and Route goes through the pieces and across the gaps the automatic tracer found (`gapCands`, which a hand trace does not have). A tool in use stays shown.
+  - **Gap on/off** shows with pieces or any bridge; **Unassign all** with pieces.
+- **Removed:**
+  - **Link mode** (`traceLinkClick`, and the `pickEnd` / `hitArc` helpers only it used). It made a straight hand link between two ends. Trace's Shift+click draws the same straight stretch, and a link was written to `.traces` as a plain straight segment anyway. Route still makes direct links where it finds no path.
+  - **Clear chromosome:** deleting the chromosome's row (Edit on) does it cleanly, renumbering included.
+- **Renumber by length keeps colours** (`traceRenumber`). Each chromosome keeps its colour, hidden state and open row, and being active, as when a delete renumbers (`traceCompact`). Empty rows added with ＋ go, and one undo step restores it all. Before, colours stayed with the numbers, so every chromosome changed colour.
+- **Tested** (demo):
+  - **A hand trace** (`inv_test.traces`) showed Trace · Erase · Select, only Guide under More tools, and Undo and Renumber by length.
+  - **The automatic trace** added Paint and Route, Gap on/off and Unassign all.
+  - **Renumbering:** with chromosomes 1 and 5 swapped and the short one hidden, Renumber by length made the 8.92 µm one 1 (still orange) and the 4.51 µm one 5 (still blue, still hidden). A recoloured 3 stayed red, and Ctrl+Z restored the lot.
+
 ## The chromosome table, slimmed (2026-12-11, requested)
 
 The tracing results took most of the panel: four stat tiles, a warning box repeating the Status column, the tracer version, ten columns, and a second Axes table listing every chromosome twice. The user picked parts of three mock-ups, then trimmed further.

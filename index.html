@@ -111,6 +111,7 @@
   .seg button { border: none; border-radius: 0; background: transparent; padding: 5px 11px; }
   .seg button + button { border-left: 1px solid var(--line); }
   .seg button.on { background: var(--accent-fill); color: var(--accent-ink); font-weight: 600; }
+  .seg.even button { flex: 1 1 0; }   /* buttons sharing the width evenly (More tools with Guide alone) */
   .seg.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); }
   .seg.grid3 button { border-left: none; border-bottom: 1px solid var(--line); padding: 6px 2px; }
   .seg.grid3 button:nth-child(3n+2), .seg.grid3 button:nth-child(3n+3) { border-left: 1px solid var(--line); }
