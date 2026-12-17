@@ -149,7 +149,7 @@ In the Analyze tab, **Chromosome tracing** starts with a toolbar of icons; hover
 SynaptoSnap assumes 5 chromosomes unless told otherwise (N in the automatic tracing form; an opened `.traces` file with more sets more). Each chromosome gets a colour and a number. One line above the table sums up the trace: chromosomes traced, SC length, unassigned length, and how many need checking (hover it for more). Each row of the table has:
 - an **eye** to show or hide the chromosome;
 - its number, with **▸** to open its axes: one indented row per axis (1a, 1b…) with its colour and name, which you can click to highlight it (hover for its lengths and partners);
-- a **bar** in its colour, to scale, drawn along the chromosome in order: synapsed stretches solid, and where its axes are apart, a and b as thin lines along the top and bottom edges. An unpaired stretch in the middle sits between the synapsed stretches on either side, with both lines running the whole way across it (as long as the longer axis; the lengths are in the Unsyn. columns and the tooltip). A fork at an end sits at that end, each line as long as its axis, so an inversion loop reads synapsed · apart · synapsed · apart · synapsed. A chromosome in pieces shows them with a small gap; one not traced yet shows as a small outline in its colour;
+- a **bar** to scale, drawn along the chromosome in order: a synapsed stretch as its two rails, a over b, each in the shade of the homologue on it (the lighter and darker shade of its colour, or another chromosome's after a partner switch), and where its axes are apart, a and b as thin lines going on along the top and bottom edges. An unpaired stretch in the middle sits between the synapsed stretches on either side, with both lines running the whole way across it (as long as the longer axis; the lengths are in the Unsyn. columns and the tooltip). A fork at an end sits at that end, each line as long as its axis, so an inversion loop reads synapsed · apart · synapsed · apart · synapsed. A chromosome in pieces shows them with a small gap; one not traced yet shows as a small outline in its colour;
 - three lengths: **Syn. µm**, **Unsyn. a** and **Unsyn. b**;
 - a status: ✓ one path with two ends, ⚠ to check (hover for why: `branched`, `loop`, `2 pieces`…), ○ not traced yet.
 
@@ -174,13 +174,16 @@ Hovering a row also gives its segments, gaps, ends and share of the total. The t
 **The active chromosome** is where new traces and Paint go. It is marked in the table with an accent edge and ✎, and named in the editing panel (*New traces go to: chromosome 3*). To change it:
 - **click a row** (the *none* row: new traces get no chromosome, muted);
 - **＋ New chromosome** at the foot of the table adds the lowest free number and makes it active, ready to trace;
-- **or press `1`–`9`** (`0`: none).
+- **or press `1`–`9`** (`0`: none);
+- **or click a chromosome in a view.** The chromosome you last clicked becomes the active one, until you click another row in the table. That means a Trace-mode click near its end or a junction (to select, extend or join it, or start an axis there), a `Shift`+click anywhere along it, or a Select-mode click.
+  - A plain click on the middle of a line in Trace mode places a point, as in SNT, so the active chromosome stays as it is.
+  - Paint and Erase leave it as it is too.
 
 While a new trace is being drawn, clicking a row (or ＋) gives that trace the row's number. In Select mode, **Assign to** (or `1`–`9`, `0`) moves the selected segment to a chromosome, to *none*, or to a new one. Then choose a click action from the toolbar. Picking one with editing off switches editing on with it; with editing off, the outlined icon is the one ✎ goes back to.
 
 | Click action | What it does |
 |---|---|
-| **Trace** (default) | Click points along a chromosome; the stretch between clicks follows the image. `Shift`+click goes in a straight line, for example to join two ends across a gap. See below. |
+| **Trace** (default) | Click points along a chromosome; the stretch between clicks follows the image. `Shift`+click goes in a straight line, for example to join two ends across a gap. A `Shift`+click near a junction or another trace's end still joins it there, just in a straight line. See below. |
 | **Erase** | Drag to erase the part of a trace under the brush, or click to erase a whole trace. A dashed circle shows the brush. Set its size with *Eraser radius* or `Shift`+scroll; it is remembered. With nothing highlighted, the `Delete` key picks Erase. |
 | **Select** | Selects a segment or gap: **Assign to** or `1`–`9` assigns it, `0` unassigns it, *Synapsed / Axis a / Axis b* says what it is, `Delete` removes it, `B` turns a gap link on or off. |
 | **Guide** | Drag along the true course of the current chromosome in an XY view; it is re-traced from the image within the shaded band. For dense patches where clicks jump between tracks. |
@@ -189,7 +192,7 @@ While a new trace is being drawn, clicking a row (or ＋) gives that trace the r
 
 Paint and Route, and the **Gap on/off** and **Unassign all** buttons, appear only when the trace has pieces to work with: an automatic trace, unassigned segments, or automatic gap bridges. A trace drawn by hand has none of these, so its toolbar shows just Trace, Erase, Select and Guide. (*Link* and *Clear chromosome* were removed: Trace's `Shift`+click draws the same straight join, and deleting a chromosome's row clears it.)
 
-`Esc` first drops what you are in the middle of; the next `Esc` leaves Edit mode. `Ctrl+Z` undoes in every mode.
+`Esc` drops what you are in the middle of (the trace being drawn, a selection, a highlight). It never leaves Edit mode: click ✎ to stop editing. Switching editing on or off never changes the view (3D, Slice, Ortho, Max projection, zoom). `Ctrl+Z` undoes in every mode.
 
 **Tracing by clicking (Trace).** This works like Fiji's SNT.
 
@@ -213,6 +216,14 @@ Paint and Route, and the **Gap on/off** and **Unassign all** buttons, appear onl
 
 - **Split:** trace up to where the axes part and press `F` (or **⑂ Split into axes**). Clicks now trace one axis as a single thin line. It takes the letter (a or b) of the rail it leaves from, so the ladder keeps its colours. `Tab` switches to the other axis. Unpaired axes follow the channel chosen under **Axes on** (the axis marker, e.g. ASY1). SynaptoSnap remembers it by channel name for the next file. Suggestions are off along axes.
 - **Colours:** each chromosome's two homologues are drawn in two shades of its colour: axis a and rail a lighter, axis b and rail b darker. The rungs keep the chromosome's own colour. You can follow each homologue through the ladder and see which rail an axis joins.
+  - **Colours follow a homologue through a partner switch.** Where axis 3a goes on as rail b of chromosome 5, that rail of chromosome 5 takes 3a's shade, and chromosome 5's other rail keeps 5a's. The rungs keep chromosome 5's own colour; in the table bar that rail is 3a's shade too.
+  - **No two homologues share a colour** when the trace allows it, whichever way you drew the axes and however many chromosomes swap partners. When two chromosomes swap partners both ways (1a goes on along chromosome 2 and 2a along chromosome 1), the result is four homologues: 1a, 1b, 2a, 2b.
+  - Where there is a choice, an axis keeps the shade of the rail you traced it from, and a switch passes that shade on to the rail it joins. Otherwise the part traced first keeps its colour.
+  - While a chromosome is still in loose pieces, a piece can share a shade, shown in the axis rows as 3a (2).
+- **Loops:** a linear chromosome's axis runs from one end to the other, even in a multivalent, so an axis that closes into a loop (no ends) is almost always a wrong join.
+  - An edit that closes one asks first: **Keep it** or **Undo**. That covers one axis running back into itself, or both homologues of a bivalent looping together.
+  - A kept loop, or one in a file you open, is marked ⚠ on the chromosome's row, as *⚠ loop* on the axis row (▸), and in the warnings above the table.
+- **Joining a loose axis that is already traced:** click near its end to select it, then click (or `Shift`+click, for a straight stretch) a junction or ladder end with a rail free, or its partner's loose end. It joins there as if you were still tracing it.
   - Each rail stays on one side all along a synapsed stretch, however many clicks it took and whichever end you extended it from.
   - Adding an axis never recolours the ladder. If both axes of a split head the same way, the second one crosses over to its own rail.
 - **Junctions are points you can click, like ends.** A junction is a split, a place where the axes pair up again, or a rejoin point where an axis joined another ladder's end. Each is marked by a bar closing the ladder. The axes leave from its two corners, one from each rail, and ease onto their own course. (With ladders off it is a ring.)
@@ -240,7 +251,21 @@ Paint and Route, and the **Gap on/off** and **Unassign all** buttons, appear onl
 - **Two pieces of one chromosome** traced separately, each split: join a loose axis of one to a loose axis of the other by clicking its end, then the other end. Which axis is called a and which b was up to each piece, so the piece joined on swaps its letters to match where needed. The message says so.
 - An axis can also just stop (`Esc`): the stretch stays unpaired to its end.
 - In Select mode, **Synapsed / Axis a / Axis b** change what a selected segment is.
-- **Lengths:** the table gives each chromosome's synapsed length and its unpaired axis a and b. ▸ on a row (or on the # heading, for all of them) opens its axes: each homologue followed through splits and joins (3a = chromosome 3, axis a), with its synapsed length, its unpaired length in its own column, and what it pairs with (↔). An axis that goes on into another trace is listed under the chromosome it starts in. **Axis lengths CSV…** saves them all. The status says *one axis not traced* where a split has only one axis so far.
+- **Lengths:** the table gives each chromosome's synapsed length and its unpaired axis a and b. The status says *one axis not traced* where a split has only one axis so far. **Axis lengths CSV…** saves the homologues' lengths.
+- **Homologues (▸):** ▸ on a row (or on the # heading, for all of them) opens a row for each homologue, followed through splits and joins (3a = chromosome 3, axis a).
+  - **Its bar** is the homologue end to end, read from its own chromosome's end: its own shade on top, and where it is synapsed the shade of the homologue it pairs with there underneath. Where it is unpaired it is a thin line. So 1a reading *with 1b, unpaired, with 2b* has switched partners.
+  - **Its numbers:** its synapsed and unpaired lengths. ⚠ means it closes into a loop, pairs with itself, or is in pieces (a gap along it isn't joined).
+  - **Click it** to highlight that homologue. Click its bar to change the colour of the chromosome it's named after (its two homologues are that colour's two shades).
+- **Multivalents are one row.** Chromosomes joined by a partner switch share one row, e.g. **1+2**:
+  - **Its cartoon** puts its chromosomes side by side, one lane each, top to bottom in the order the # column lists them. Two chromosomes make four rails, three make six, and so on.
+    - Each lane is that chromosome along its length: synapsed stretches as two rails (a over b, each in the shade of the homologue on it), and unpaired axes as thin lines.
+    - An axis that switches partners crosses from the rail it leaves to the rail it joins in the other chromosome's lane. The lanes are lined up so those crossings are about as long as their axes, so a reciprocal swap shows as an X between two lanes.
+    - Follow a shade to follow a homologue. In the swap of 1 and 2 above, light blue (1a) leaves chromosome 1's first stretch, where it pairs with 1b, and crosses down into chromosome 2's second stretch, where it pairs with 2b. Light green (2a) crosses up the other way.
+  - **Its numbers:** *Syn.* is their synapsed length together, and one cell gives their unpaired axes together (hover for each one's).
+  - **Its status** treats the multivalent as one trace: ✓ when all its parts are joined and every split has both axes; otherwise it says what's missing, e.g. *2 splits with one axis*.
+  - **Its eye** hides or shows all of them, and a click highlights them all (`Delete` then deletes them). The active chromosome stays the one it was if that's one of them, otherwise becomes the lowest.
+  - **Its numbers** in the # column are stacked, one beside each lane. Click one to highlight that chromosome and make it the active one (the active one is in the accent colour).
+  - **▸** opens its homologues, one row each (above). Inside a multivalent the chromosome numbers say little about what is joined to what, so its chromosomes don't get rows of their own.
 
 **Unassign or delete?**
 
@@ -282,6 +307,16 @@ Everything that opens or saves a file is in the **I/O** tab: traces and regions 
 - Filter on `axis` in the path names to separate unsynapsed from synapsed lengths.
 - If the axes pair up again, the synapsed part after that is `Chromosome N (part 2)`.
 - SNT allows only one parent per path, so an axis's far end is stored by position only: exactly on the end of the path it continues into. A partner switch is also written into the name, e.g. `Chromosome 3 axis a -> Chromosome 5 rail b`. Opening the file here joins them up again.
+- **An axis end that is a little off** (moved in Fiji, or traced there by hand) still joins when it lies within 0.2 µm of an end it can belong to, or 4 voxels if that is more. That end is either the end of a synapsed path of its own chromosome, or the trace its name continues into. The trace panel lists each one joined this way; saving then writes it exactly on that end. An axis end that is loose but within 1 µm of such an end is listed too, to check: a homologue cannot be measured across a loose end.
+
+**Measuring along homologues (e.g. HEI10 foci).** The traces file stays as above, with one `Chromosome N` path per synapsed SC, so SC lengths mean what they always did. To measure along each homologue through its unpaired stretches as well, use one of these:
+
+- **Save homologues…** (I/O tab) saves a second `.traces` file, `{name}_homologues.traces`. It holds one path per homologue, end to end through its synapsed stretches and its unpaired axis alike, so the line doesn't break where the chromosome splits.
+  - Paths are named `Homologue 3a`. After a partner switch the homologue goes on along the other chromosome, and the name says so: `Homologue 3a + 5b`.
+  - Each synapsed stretch appears twice, once in each homologue, on the same points.
+  - A script that measures along each path, as for SC traces, then measures along homologues: a focus's position on its homologue, and the distance between two foci on it, synapsed or not.
+  - It opens in Fiji. It is for measuring only: the trace is still saved to its own file, and opening the homologues file here warns that its paths overlap.
+- **Homologue paths…** (Tables) is the same in CSV. It has every point of each homologue in order, with `distance_um` along it, `x_um y_um z_um`, `synapsed` (1 or 0) and `on_chromosome` (whose trace that stretch is on).
 
 - **Save as…** creates a new file. In Chrome and Edge you choose its name and folder; afterwards **Save** keeps writing to that file. Tick *Save as… includes unassigned pieces* to save the pieces without a chromosome too.
 - **Save** writes your changes back into the file the trace came from. This works for a `.traces` file you opened in Chrome or Edge, with **Open**, **Open .traces…** (I/O tab), or by dropping it on the window. Save always includes the unassigned pieces, so nothing still in the trace is dropped from the file.
@@ -290,7 +325,7 @@ Everything that opens or saves a file is in the **I/O** tab: traces and regions 
 - **Keys:** `Ctrl+S` saves (as the Save button) and `Ctrl+Shift+S` is Save as…; on a Mac, `Cmd+S` and `Cmd+Shift+S`. Without a trace, `Ctrl+S` saves the regions file if there are regions or notes, and otherwise opens the I/O tab.
 - The line above the buttons names the file the trace is saved to and shows **● unsaved changes** when there are edits since the last save. Closing the window with unsaved changes asks first.
 - **Safari and Firefox** don't let web pages write to files. There, Save and Save as… ask for a file name, and the file goes to your downloads.
-- **CSV:** under **Tables** in the I/O tab, **Lengths…**, **Trace coordinates…** (µm) and **Axis lengths…** also ask where to save, in the same way. In the lengths table, `length_um` is the synapsed length; split traces add `unsynapsed_axis_a_um` and `unsynapsed_axis_b_um`.
+- **CSV:** under **Tables** in the I/O tab, **Lengths…**, **Trace coordinates…** (µm), **Axis lengths…** and **Homologue paths…** also ask where to save, in the same way. In the lengths table, `length_um` is the synapsed length; split traces add `unsynapsed_axis_a_um` and `unsynapsed_axis_b_um`.
 - **Labels:** the *Chromosomes* labels layer can be exported as a channel of a new `.czi` (I/O tab).
 - **Opening SNT traces:** path names such as `Chr 2`, `Chromosome 2` or `SC2` set the chromosome number; paths without a chromosome name come in unassigned (muted). If no path is named after a chromosome, each SNT path tree becomes its own chromosome: merge them with Paint (pick a number, click a path), or name the paths `Chr 1`, `Chr 2`… in SNT before opening. The file must come from the same image (same crop); a warning says if the sizes differ.
 - `.traces` files exported before 2026-11-25 don't open in SNT 5. Open them here and save them again.

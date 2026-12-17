@@ -1019,7 +1019,8 @@ class UI {
       h('div', { class: 'btns' },
         btn('Lengths…', traced, 'Chromosome lengths: synapsed, and each unsynapsed axis (asks for a name and folder)', 'Trace chromosomes first (Analyze tab)', () => this.exportTraceLengths()),
         btn('Trace coordinates…', traced, 'Every trace point, in µm (asks for a name and folder)', 'Trace chromosomes first (Analyze tab)', () => this.exportTraceCoords()),
-        btn('Axis lengths…', traced, 'Each axis (homologue) followed through splits and joins: synapsed, unsynapsed and total length, and what it pairs with (asks for a name and folder)', 'Trace chromosomes first (Analyze tab)', () => this.exportAxisLengths())),
+        btn('Axis lengths…', traced, 'Each axis (homologue) followed through splits and joins: synapsed, unsynapsed and total length, and what it pairs with (asks for a name and folder)', 'Trace chromosomes first (Analyze tab)', () => this.exportAxisLengths()),
+        btn('Homologue paths…', traced, 'Every point of each homologue in order, end to end through synapsed stretches and unpaired axes alike: its distance along the homologue (µm), x y z (µm), whether it is synapsed there, and whose trace it is on. For measuring along homologues, e.g. HEI10 foci positions and the distances between them (asks for a name and folder)', 'Trace chromosomes first (Analyze tab)', () => this.exportHomologPaths())),
       h('label', { class: 'sub' }, 'Analyses'),
       h('div', { class: 'btns' },
         btn('Spots', !!app.points, 'Every spot: position (px and µm), LoG response, intensity, nearest-neighbour distance', 'Run Spot detection first (Analyze tab)', () => csv(this._spotsCSV(), '_spots.csv')),
@@ -1128,7 +1129,8 @@ class UI {
     this.ioTables = h('div');
     host.append(explain(h('h2', null, 'Traces & regions'), 'Traces are saved as Fiji SNT .traces files: one path per chromosome, named "Chromosome N", which open in Fiji. Save (Ctrl+S) writes back to the file the trace came from, where the browser can (Chrome and Edge); Save as… (Ctrl+Shift+S) makes a new file.\n\n' +
         'Regions are the nuclei, one box each, with their names, notes and the channel labels. Ctrl+S saves them as {image}.regions next to the image whenever they changed; Export regions… saves a copy anywhere. Drop the image in together with its .regions and .traces files to open them all at once.\n\n' +
-        'Open .traces… takes one file or several. With several nuclei it gives each file to the nucleus that holds it, and Save all traces… writes one file per nucleus.'),
+        'Open .traces… takes one file or several. With several nuclei it gives each file to the nucleus that holds it, and Save all traces… writes one file per nucleus.\n\n' +
+        'Save homologues… writes a second file for measuring along the homologues (e.g. HEI10 foci): one path per homologue, end to end through synapsed and unpaired stretches alike. The trace file stays one path per SC.'),
       this.traceIOHost, this.nucIOHost,
       explain(h('h2', null, 'Tables'), 'CSV tables of the trace and of each analysis in the Analyze tab; a table is ready once its analysis has a result (hover over a button for what it holds). The processing log is saved from the Process tab.'),
       this.ioTables);
@@ -1248,9 +1250,9 @@ class UI {
         k('Esc (✎ Edit regions)', 'Done editing: back to the selected nucleus'),
         sec('Editing traces (✎ Edit traces)'),
         k('Click · click', 'Trace: points along a chromosome; the stretch between follows the image · near a trace\'s end, then a point: extend it · near two traces\' ends: join them'),
-        k('Shift+click', 'Trace: select a trace anywhere along it; while drawing or extending, go straight to the click · Paint, Route, Select: add as a shared stretch'),
+        k('Shift+click', 'Trace: select a trace anywhere along it; while drawing or extending, go straight to the click (near a junction or another trace\'s end: join it there, straight) · Paint, Route, Select: add as a shared stretch'),
         k('Alt+click', 'Trace: always place a point, even at a trace\'s end · Paint: one segment only'),
-        k('Enter · double-click · right-click · Esc', 'Finish the trace being drawn (Esc again leaves Edit mode)'),
+        k('Enter · double-click · right-click · Esc', 'Finish the trace being drawn (Esc also lets go of a selection or highlight; it never leaves Edit mode: click ✎ for that)'),
         k('Backspace', 'Take back the last stretch of the trace being drawn'),
         k('Ctrl+Z', 'Undo'),
         k('1–9 · 0', 'Active chromosome (new traces, Paint) · none; the same as clicking its row in the trace table. Select mode: assign / unassign the selected segment (Shift: as a shared stretch)'),

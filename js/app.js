@@ -708,10 +708,11 @@ class App {
       if (e.key === 'Escape') {
         if (this.tool === 'trace' && this.trace) {
           const t = this.trace;
-          // first Esc drops a half-made route/link/stroke (or the selection in Select mode); the next leaves Edit mode.
-          // It never cancels an automatic trace running in the background while you edit.
+          // Esc drops a half-made route/link/stroke (or the selection in Select mode, or a highlight). It never leaves Edit
+          // mode (2026-12-17, requested: a second Esc used to; ✎ or the toolbar leaves it), and never cancels an automatic
+          // trace running in the background while you edit.
           if (t.anchor != null || t.linkFrom || t.tip || this.traceStroke || (t.sel && t.clickMode === 'select') || t.hl) { t.anchor = null; t.linkFrom = null; t.tip = null; t.sel = null; t.hl = null; this.traceStroke = null; this.traceHoverAt = null; this.ui.refreshTrace(); this.requestRender(); return; }
-          this.ui.closeModal(); this.ui.toggleTraceEdit(); return;
+          this.ui.closeModal(); return;
         }
         if (this.trace && (this.trace.sel || this.trace.hl) && !this.worker.busy) { this.traceUnselect(); return; } // a segment, chromosome or axis picked from the trace tables to look at
         if (this.selectedLabel && !this.worker.busy) { // Esc clears a highlighted label first

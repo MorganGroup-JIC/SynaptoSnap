@@ -315,9 +315,12 @@
   table.data.all-hidden tbody { opacity: .45; }   /* all traces hidden (the heading's eye, key T) */
   table.data .id { text-align: left; }
   table.data td.bar, table.data th.bar { width: 40%; min-width: 36px; padding: 2px 6px; }
-  /* the bar: synapsed solid; unpaired a and b as 2 px lines going on from it, flush with its top and bottom edges */
+  /* the bar: synapsed as two abutting rails (a over b); unpaired a and b as 2 px lines going on from it, flush with its top and bottom edges */
   .lbar { position: relative; display: block; height: 12px; }
   .lbar i { position: absolute; left: 0; top: 3px; height: 6px; border-radius: 1px; }
+  /* a synapsed stretch: its two rails abutting, a over b (each its homologue's shade); unpaired axes go on from their edges */
+  .lbar i.syn.sa { top: 3px; height: 3px; border-radius: 1px 1px 0 0; }
+  .lbar i.syn.sb { top: 6px; height: 3px; border-radius: 0 0 1px 1px; }
   .lbar i.una { top: 3px; height: 2px; border-radius: 0 1px 1px 0; }
   .lbar i.unb { top: 7px; height: 2px; border-radius: 0 1px 1px 0; }
   .lbar i.stub { width: 10px; height: 4px; top: 4px; border: 1px solid; background: none; }
@@ -333,6 +336,18 @@
   table.data td.axname { text-align: left; padding-left: 22px; color: var(--muted); }
   table.data tr.axrow.sel td.axname, table.data tr.axrow:hover td.axname { color: var(--text); }
   .axcol { display: inline-block; width: 14px; height: 4px; border-radius: 1px; margin-right: 6px; vertical-align: middle; }
+  /* a multivalent's chromosomes under its row ("1+2", opened with ▸): indented, smaller */
+  table.data tr.memrow td { border-top-color: transparent; font-size: 11px; }
+  table.data tr.memrow td.id { padding-left: 10px; }
+  table.data tr.grouprow td.id { white-space: nowrap; }
+  /* a multivalent's bar: one lane per chromosome (SVG), its numbers stacked beside them */
+  .lbar.lanes { height: auto; }
+  .lbar.lanes svg { display: block; overflow: visible; }
+  .lanenums { display: inline-flex; flex-direction: column; vertical-align: middle; font-size: 10px; line-height: 10px; padding-top: 1px; }
+  .lanenum { cursor: pointer; padding: 0 2px; border-radius: 2px; }
+  .lanenum:hover { background: #fff2; }
+  .lanenum.act { color: var(--accent); font-weight: 600; }
+  .lanenum.sel { background: #fff3; }
   table.data td.status, table.data th.status { text-align: center; width: 16px; }
   table.data td.status.muted { color: var(--muted); }
   /* the active chromosome (where new traces and Paint go): an accent edge and ✎; the + row adds one */

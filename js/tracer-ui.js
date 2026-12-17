@@ -24,7 +24,8 @@
   const chromRGB = (k, t = window.app && window.app.trace) => { const c = t && t.colors && t.colors[k]; return c ? Colormaps.hexToRgb(c) : Colormaps.labelColor(k); };
   const chromColor = (k, t) => (k ? css(chromRGB(k, t || undefined)) : '#9aa0a6');
   /** The two axes (homologues) of chromosome k in two shades of its colour: rail / axis a lighter, b darker. */
-  const railColor = (k, r, t) => { if (!k) return '#9aa0a6'; const c = chromRGB(k, t || undefined); return css(r === 'b' ? c.map((v) => v * 0.68) : c.map((v) => v + (1 - v) * 0.5)); };
+  const railRGB = (k, r, t) => { const c = chromRGB(k, t || undefined); return r === 'b' ? c.map((v) => v * 0.68) : c.map((v) => v + (1 - v) * 0.5); };
+  const railColor = (k, r, t) => (k ? css(railRGB(k, r, t)) : '#9aa0a6');
   /** A ladder line's rail colours for its +normal and -normal sides ([a, b], or [b, a] where traceAttach flipped it), or null. */
   window.ladderRails = (l) => (l && l.colA ? (l.flip ? [l.colB, l.colA] : [l.colA, l.colB]) : null);
   // unassigned confident tracks: muted, but distinguishable from each other
@@ -105,39 +106,50 @@
    * leaves a stretch to where it ends (another stretch, or a free end); axes joining the same two stretches make one
    * bubble between them, and axes from one stretch to free ends a fork at it. So an inversion loop (arm, loop, arm,
    * the axes crossing over between them) reads synapsed · bubble · synapsed · bubble · synapsed.
+   *
+   * k can also be a Set of chromosomes: a multivalent (2026-12-17), laid out as one. An axis of one chromosome that
+   * goes on as another's rail (a partner switch) then links the two chromosomes' stretches as a bubble does, with one
+   * line. Each synapsed block carries its chromosome (k), and each block of unpaired axes a segment of each line
+   * (ea / eb, of chromosome ka / kb), for its homologue's colour.
    */
   function chromLayout(t, k) {
+    const ks = k instanceof Set ? k : new Set([k]);
     const E = t.edges, axOf = (e) => (e && (e.ax === 'a' || e.ax === 'b') ? e.ax : null);
-    const has = (i) => i >= 0 && (t.edgeChrom[i] === k || t.edgeChrom2[i] === k);
+    const has = (i) => i >= 0 && (ks.has(t.edgeChrom[i]) || ks.has(t.edgeChrom2[i]));
+    const kAt = (i) => (ks.has(t.edgeChrom[i]) ? t.edgeChrom[i] : t.edgeChrom2[i]);
     const es = E.map((_, i) => i).filter(has);
     if (!es.length) return [];
     const touch = new Set();
     for (const i of es) { touch.add(E[i].a); touch.add(E[i].b); }
     // the pieces: segments, and gap links (one between two ends of the same unpaired axis counts for that axis)
-    const items = es.map((i) => ({ a: E[i].a, b: E[i].b, len: E[i].length, x: axOf(E[i]) }));
+    const items = es.map((i) => ({ a: E[i].a, b: E[i].b, len: E[i].length, x: axOf(E[i]), i, k: kAt(i) }));
     const kinds = new Map();
     for (const it of items) for (const n of [it.a, it.b]) { if (!kinds.has(n)) kinds.set(n, { s: 0, a: 0, b: 0 }); kinds.get(n)[it.x || 's']++; }
     const axisAt = (n) => { const c = kinds.get(n); return c && !c.s ? (c.a && !c.b ? 'a' : c.b && !c.a ? 'b' : null) : null; };
     for (const br of t.bridges) {
       if (br.on === false || !(br.user ? touch.has(br.a) && touch.has(br.b) : has(br.ea) && has(br.eb))) continue;
-      items.push({ a: br.a, b: br.b, len: br.length || 0, x: axisAt(br.a) || axisAt(br.b) });
+      items.push({ a: br.a, b: br.b, len: br.length || 0, x: axisAt(br.a) || axisAt(br.b), k: has(br.ea) ? kAt(br.ea) : [...ks][0] });
     }
-    // synapsed stretches: connected runs of synapsed pieces
+    // synapsed stretches: connected runs of synapsed pieces (each in its chromosome's colour)
     const parent = new Map(), find = (n) => { while (parent.get(n) !== n) { parent.set(n, parent.get(parent.get(n))); n = parent.get(n); } return n; };
     const add = (n) => { if (!parent.has(n)) parent.set(n, n); };
     for (const it of items) if (!it.x) { add(it.a); add(it.b); const ra = find(it.a), rb = find(it.b); if (ra !== rb) parent.set(ra, rb); }
-    const stretchOf = (n) => (parent.has(n) ? find(n) : null), synLen = new Map();
-    for (const it of items) if (!it.x) { const s = find(it.a); synLen.set(s, (synLen.get(s) || 0) + it.len); }
+    // (synE: a segment of each stretch, for the colours of its two rails: the homologues paired along it)
+    const stretchOf = (n) => (parent.has(n) ? find(n) : null), synLen = new Map(), synK = new Map(), synE = new Map();
+    for (const it of items) if (!it.x) { const s = find(it.a); synLen.set(s, (synLen.get(s) || 0) + it.len); if (!synK.has(s) && it.i != null) { synK.set(s, it.k); synE.set(s, it.i); } }
     // unpaired axes, followed from a stretch (or a junction of axes, or a free end) to the next such place
     const axAdj = new Map();
     for (const it of items) if (it.x) for (const n of [it.a, it.b]) { if (!axAdj.has(n)) axAdj.set(n, []); axAdj.get(n).push(it); }
     const stop = (n) => stretchOf(n) != null || (axAdj.get(n) || []).length !== 2;
     const used = new Set(), chains = [];
+    // a segment of each line (and its chromosome), for colouring it as its homologue
+    const mark = (to, from) => { for (const x of ['a', 'b']) if (to['e' + x] == null && from['e' + x] != null) { to['e' + x] = from['e' + x]; to['k' + x] = from['k' + x]; } };
     const follow = (from, it0) => {
       const c = { u: from, a: 0, b: 0 };
       let n = from, it = it0;
       for (;;) {
         used.add(it); c[it.x] += it.len;
+        if (it.i != null && c['e' + it.x] == null) { c['e' + it.x] = it.i; c['k' + it.x] = it.k; }
         n = it.a === n ? it.b : it.a;
         if (stop(n)) break;
         const next = axAdj.get(n).find((x) => !used.has(x));
@@ -157,24 +169,24 @@
       if (su != null && sv != null && su !== sv) {
         const fwd = su < sv, key = fwd ? su + '|' + sv : sv + '|' + su;
         if (!links.has(key)) links.set(key, fwd ? { p: su, q: sv, pn: c.u, qn: c.v, a: 0, b: 0 } : { p: sv, q: su, pn: c.v, qn: c.u, a: 0, b: 0 });
-        const L = links.get(key); L.a += c.a; L.b += c.b;
+        const L = links.get(key); L.a += c.a; L.b += c.b; mark(L, c);
       } else if (su != null || sv != null) {
         const s = su != null ? su : sv, node = su != null ? c.u : c.v;
         if (!forks.has(s)) forks.set(s, new Map());
         const at = forks.get(s);
         if (!at.has(node)) at.set(node, { a: 0, b: 0 });
-        const F = at.get(node); F.a += c.a; F.b += c.b;
-      } else { loose.a += c.a; loose.b += c.b; }
+        const F = at.get(node); F.a += c.a; F.b += c.b; mark(F, c);
+      } else { loose.a += c.a; loose.b += c.b; mark(loose, c); }
     }
     // walk the stretches along their links from an end (preferring one without a fork, so a single fork is at the
     // right), depth first, so a branched trace still keeps its parts together
     const adj = new Map([...synLen.keys()].map((s) => [s, []]));
-    for (const L of links.values()) { const blk = { a: L.a, b: L.b, join: true }; adj.get(L.p).push({ to: L.q, here: L.pn, there: L.qn, blk }); adj.get(L.q).push({ to: L.p, here: L.qn, there: L.pn, blk }); }
+    for (const L of links.values()) { const blk = { a: L.a, b: L.b, join: true }; mark(blk, L); adj.get(L.p).push({ to: L.q, here: L.pn, there: L.qn, blk }); adj.get(L.q).push({ to: L.p, here: L.qn, there: L.pn, blk }); }
     const seen = new Set(), done = new Set(), pieces = [];
     const starts = [...adj.keys()].sort((p, q) => (adj.get(p).length <= 1 ? 0 : 2) + (forks.has(p) ? 1 : 0) - ((adj.get(q).length <= 1 ? 0 : 2) + (forks.has(q) ? 1 : 0)));
     for (const s0 of starts) {
       if (seen.has(s0)) continue;
-      const out = [], put = (blk) => { const last = out[out.length - 1]; if (blk.syn != null && last && last.syn != null) last.syn += blk.syn; else out.push(Object.assign({}, blk)); };
+      const out = [], put = (blk) => { const last = out[out.length - 1]; if (blk.syn != null && last && last.syn != null && last.k === blk.k && last.e === blk.e) last.syn += blk.syn; else out.push(Object.assign({}, blk)); };
       // forks go where they are: at the node the walk came in by, before the stretch; at the far end of the stretch the
       // walk starts from, before it; otherwise after it (a lone stretch with one at each end: one each side)
       const visit = (s, entry) => {
@@ -184,7 +196,7 @@
           if (entry != null ? node === entry : linkNodes.size > 0 && !linkNodes.has(node)) before.push(blk); else after.push(blk);
         }
         if (entry == null && !linkNodes.size && after.length > 1) before.push(after.shift());
-        before.forEach(put); put({ syn: synLen.get(s) }); after.forEach(put);
+        before.forEach(put); put({ syn: synLen.get(s), k: synK.has(s) ? synK.get(s) : [...ks][0], e: synE.get(s) }); after.forEach(put);
         for (const l of adj.get(s)) {
           if (done.has(l.blk)) continue;
           done.add(l.blk); put(l.blk);
@@ -194,12 +206,189 @@
       visit(s0, null);
       pieces.push(out);
     }
-    if (loose.a || loose.b) pieces.push([{ a: loose.a, b: loose.b }]);
+    if (loose.a || loose.b) pieces.push([Object.assign({}, loose)]);
     const size = (p) => p.reduce((s, b) => s + (b.syn != null ? b.syn : Math.max(b.a, b.b)), 0);
     pieces.sort((p, q) => size(q) - size(p));
     return pieces.flatMap((p, i) => (i ? [{ gap: true }, ...p] : p));
   }
   window.traceChromLayout = chromLayout; // (also for checking a trace's layout from the console)
+  /**
+   * A multivalent's cartoon (2026-12-17, requested: end on end did not show the geometry of a swap): its chromosomes
+   * g side by side, one lane each (its two rails, a over b), each laid out along its own length as chromLayout does
+   * for one chromosome. An axis that goes on as another chromosome's rail (a partner switch) is not part of its lane:
+   * it crosses from the rail it leaves to the rail it joins in the other lane. The lanes' pieces are then placed
+   * (shifted, and mirrored where that keeps a crossing from doubling back) so the crossings are as short as their axes,
+   * starting from the first chromosome's longest piece; pieces of one lane never overlap. A reciprocal swap of two
+   * chromosomes so draws as an X between their lanes.
+   * Returns { lanes: g, width (µm), rails: [{ lane, r, x0, x1, e, k }] (synapsed stretches, as two rails),
+   * lines: [{ lane, r, x0, x1, e, k }] (unpaired axes within a lane), cross: [{ l0, r0, x0, l1, r1, x1, e, k }] }.
+   * e, k: a segment of it and its chromosome, for its homologue's colour. gap: µm between pieces of one lane.
+   */
+  function laneLayout(t, g, gap = 0) {
+    const ks = new Set(g), E = t.edges, laneOf = new Map(g.map((k, i) => [k, i]));
+    const has = (i) => i >= 0 && (ks.has(t.edgeChrom[i]) || ks.has(t.edgeChrom2[i]));
+    const kAt = (i) => (ks.has(t.edgeChrom[i]) ? t.edgeChrom[i] : t.edgeChrom2[i]);
+    const nk = (n, k) => n + '|' + k;
+    const items = [], touch = new Set();
+    E.forEach((e, i) => { if (has(i)) { items.push({ a: e.a, b: e.b, len: e.length || 0, x: axOf(e), i, k: kAt(i), to: e.to }); touch.add(e.a); touch.add(e.b); } });
+    const kinds = new Map();
+    for (const it of items) for (const n of [it.a, it.b]) { const q = nk(n, it.k); if (!kinds.has(q)) kinds.set(q, { s: 0, a: 0, b: 0 }); kinds.get(q)[it.x || 's']++; }
+    for (const br of t.bridges) {
+      if (br.on === false || !(br.user ? touch.has(br.a) && touch.has(br.b) : has(br.ea) && has(br.eb))) continue;
+      const k = has(br.ea) ? kAt(br.ea) : g[0];
+      const ax = (n) => { const c = kinds.get(nk(n, k)); return c && !c.s ? (c.a && !c.b ? 'a' : c.b && !c.a ? 'b' : null) : null; };
+      items.push({ a: br.a, b: br.b, len: br.length || 0, x: ax(br.a) || ax(br.b), k });
+    }
+    // synapsed stretches, per chromosome: connected runs of its synapsed pieces; their two end nodes
+    const up = new Map(), f = (a) => { if (!up.has(a)) up.set(a, a); while (up.get(a) !== a) { up.set(a, up.get(up.get(a))); a = up.get(a); } return a; };
+    for (const it of items) if (!it.x) { const ra = f(nk(it.a, it.k)), rb = f(nk(it.b, it.k)); if (ra !== rb) up.set(ra, rb); }
+    const St = new Map();
+    for (const it of items) {
+      if (it.x) continue;
+      const r = f(nk(it.a, it.k));
+      if (!St.has(r)) St.set(r, { k: it.k, len: 0, deg: new Map(), e: null });
+      const s = St.get(r);
+      s.len += it.len;
+      for (const n of [it.a, it.b]) s.deg.set(n, (s.deg.get(n) || 0) + 1);
+      if (s.e == null && it.i != null) s.e = it.i;
+    }
+    const stAt = new Map(); // node -> stretches there (of any of the chromosomes)
+    for (const s of St.values()) {
+      const ends = [...s.deg].filter(([, d]) => d === 1).map(([n]) => n), any = [...s.deg.keys()][0];
+      s.ends = ends.length >= 2 ? ends.slice(0, 2) : [ends[0] != null ? ends[0] : any, ends[0] != null ? ends[0] : any];
+      for (const n of s.deg.keys()) { if (!stAt.has(n)) stAt.set(n, []); stAt.get(n).push(s); }
+    }
+    const stretchAt = (n, k) => { const l = stAt.get(n); return l ? l.find((s) => s.k === k) || l[0] : null; };
+    // unpaired axes, per chromosome, followed from a stretch (or a junction of axes, or a free end) to the next such place
+    const axAdj = new Map();
+    for (const it of items) if (it.x) for (const n of [it.a, it.b]) { const q = nk(n, it.k); if (!axAdj.has(q)) axAdj.set(q, []); axAdj.get(q).push(it); }
+    const stop = (n, k) => stAt.has(n) || (axAdj.get(nk(n, k)) || []).length !== 2;
+    const used = new Set(), chains = [];
+    const follow = (from, it0) => {
+      const c = { k: it0.k, x: it0.x, len: 0, e: it0.i, u: from, ru: it0.to && it0.to.n === from ? it0.to.r : null };
+      let n = from, it = it0;
+      for (;;) {
+        used.add(it); c.len += it.len;
+        if (c.e == null && it.i != null) c.e = it.i;
+        n = it.a === n ? it.b : it.a;
+        if (stop(n, it.k)) { c.rv = it.to && it.to.n === n ? it.to.r : null; break; }
+        const next = axAdj.get(nk(n, it.k)).find((y) => !used.has(y));
+        if (!next) break;
+        it = next;
+      }
+      c.v = n;
+      chains.push(c);
+    };
+    const nodeOf = (q, it) => (String(it.a) === q.split('|')[0] ? it.a : it.b); // the node a key stands for
+    for (const [q, list] of axAdj) { const n = nodeOf(q, list[0]); if (stop(n, list[0].k)) for (const it of list) if (!used.has(it)) follow(n, it); }
+    for (const [q, list] of axAdj) for (const it of list) if (!used.has(it)) follow(nodeOf(q, it), it); // rings of axis alone
+    // sort them: a link between two stretches of one lane (as a bubble), a crossing between lanes, a fork, or loose
+    const links = new Map(), forks = new Map(), crosses = [], loose = new Map(g.map((k) => [k, []]));
+    const railAt = (c, s, n) => (s.k === c.k ? c.x : (n === c.u ? c.ru : c.rv) || c.x);
+    for (const c of chains) {
+      const su = stretchAt(c.u, c.k), sv = stretchAt(c.v, c.k), line = { x: c.x, len: c.len, e: c.e, k: c.k };
+      if (su && sv && su !== sv && su.k === sv.k) {
+        const key = [su, sv].map((s) => [...St.values()].indexOf(s)).sort((p, q) => p - q).join('|');
+        if (!links.has(key)) links.set(key, { p: su, q: sv, pn: c.u, qn: c.v, lines: [] });
+        const L = links.get(key);
+        L.lines.push(Object.assign({}, line, { x: railAt(c, su, c.u) }));
+      } else if (su && sv && su !== sv) crosses.push({ s0: su, n0: c.u, r0: railAt(c, su, c.u), s1: sv, n1: c.v, r1: railAt(c, sv, c.v), len: c.len, e: c.e, k: c.k });
+      else if (su || sv) {
+        const s = su || sv, n = su ? c.u : c.v;
+        if (!forks.has(s)) forks.set(s, new Map());
+        const at = forks.get(s);
+        if (!at.has(n)) at.set(n, []);
+        at.get(n).push(Object.assign({}, line, { x: railAt(c, s, n) }));
+      } else loose.get(c.k).push(line);
+    }
+    // each lane: its stretches in pieces (joined by its own links), each piece walked from an end as chromLayout does
+    const pieces = [];
+    for (const k of g) {
+      const Sk = [...St.values()].filter((s) => s.k === k), seen = new Set(), done = new Set();
+      const linksOf = (s) => [...links.values()].filter((L) => L.p === s || L.q === s);
+      const linkNodes = (s) => new Set(linksOf(s).map((L) => (L.p === s ? L.pn : L.qn)));
+      const order = Sk.slice().sort((p, q) => linkNodes(p).size - linkNodes(q).size || q.len - p.len);
+      for (const s0 of order) {
+        if (seen.has(s0)) continue;
+        const P = { lane: laneOf.get(k), rails: [], lines: [], side: new Map(), x: new Map(), width: 0, len: 0 };
+        let cur = 0;
+        const region = (ls, join) => { const w = Math.max(0, ...ls.map((l) => l.len)); for (const l of ls) P.lines.push({ r: l.x, x0: cur, x1: cur + (join ? w : l.len), e: l.e, k: l.k }); cur += w; };
+        const visit = (s, entry) => {
+          seen.add(s);
+          const ln = linkNodes(s);
+          let left = entry != null && s.ends.includes(entry) ? entry : null;
+          if (left == null) left = s.ends.find((n) => !ln.has(n)) != null ? s.ends.find((n) => !ln.has(n)) : s.ends[0];
+          const right = s.ends[0] === left ? s.ends[1] : s.ends[0];
+          const fk = forks.get(s) || new Map();
+          // forks at its left end end at the stretch; the others go on from its right end
+          const fl = fk.get(left) || [], fr = [...fk].filter(([n]) => n !== left).flatMap(([, l]) => l);
+          if (fl.length) { const w = Math.max(...fl.map((l) => l.len)); for (const l of fl) P.lines.push({ r: l.x, x0: cur + w - l.len, x1: cur + w, e: l.e, k: l.k }); cur += w; }
+          for (const r of ['a', 'b']) P.rails.push({ r, x0: cur, x1: cur + s.len, e: s.e, k: s.k });
+          P.x.set(left, cur); P.side.set(left, 'L');
+          cur += s.len; P.len += s.len;
+          P.x.set(right, cur); if (right !== left) P.side.set(right, 'R');
+          const next = linksOf(s).filter((L) => !done.has(L));
+          if (!next.length && fr.length) region(fr, false);
+          next.forEach((L, j) => {
+            done.add(L);
+            const start = cur;
+            region(L.lines, true);
+            if (j === 0 && fr.length) { const end = cur; cur = start; region(fr, false); cur = Math.max(cur, end); }
+            const far = L.p === s ? L.q : L.p, fn = L.p === s ? L.qn : L.pn;
+            if (!seen.has(far)) visit(far, fn);
+          });
+        };
+        visit(s0, null);
+        P.width = cur;
+        pieces.push(P);
+      }
+      if (loose.get(k).length) {
+        const P = { lane: laneOf.get(k), rails: [], lines: [], side: new Map(), x: new Map(), width: 0, len: 0 };
+        for (const l of loose.get(k)) { P.lines.push({ r: l.x, x0: 0, x1: l.len, e: l.e, k: l.k }); P.width = Math.max(P.width, l.len); }
+        pieces.push(P);
+      }
+    }
+    // place the pieces: from the first lane's longest, along the crossings (each as long as its axis, leaving a right
+    // end rightwards and a left end leftwards; the piece it reaches is mirrored if that end would face the wrong way)
+    const pieceOf = (n, lane) => pieces.find((P) => P.lane === lane && P.x.has(n));
+    const X = (P, n) => (P.flip ? P.width - P.x.get(n) : P.x.get(n));
+    const sideOf = (P, n) => { const s = P.side.get(n) || 'R'; return P.flip ? (s === 'L' ? 'R' : 'L') : s; };
+    for (const c of crosses) { c.P0 = pieceOf(c.n0, laneOf.get(c.s0.k)); c.P1 = pieceOf(c.n1, laneOf.get(c.s1.k)); }
+    const ready = crosses.filter((c) => c.P0 && c.P1);
+    const root = pieces.slice().sort((p, q) => p.lane - q.lane || q.len - p.len)[0];
+    if (root) { root.off = 0; root.flip = false; }
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const c of ready) {
+        const placed = c.P0.off != null, other = c.P1.off != null;
+        if (placed === other) continue;
+        const [A, nA, B, nB] = placed ? [c.P0, c.n0, c.P1, c.n1] : [c.P1, c.n1, c.P0, c.n0];
+        const sa = sideOf(A, nA), dir = sa === 'R' ? 1 : -1;
+        B.flip = false;
+        if (sideOf(B, nB) === sa) B.flip = true; // its end must face back towards A
+        B.off = A.off + X(A, nA) + dir * c.len - X(B, nB);
+        grew = true;
+      }
+      if (!grew) { const P = pieces.find((q) => q.off == null); if (P) { P.off = 0; P.flip = false; grew = true; } }
+    }
+    // pieces of one lane side by side, never over each other
+    for (let lane = 0; lane < g.length; lane++) {
+      const L = pieces.filter((P) => P.lane === lane).sort((p, q) => p.off - q.off);
+      for (let j = 1; j < L.length; j++) L[j].off = Math.max(L[j].off, L[j - 1].off + L[j - 1].width + gap);
+    }
+    const min = Math.min(0, ...pieces.map((P) => P.off));
+    for (const P of pieces) P.off -= min;
+    const at = (P, x) => P.off + (P.flip ? P.width - x : x);
+    const out = { lanes: g, width: Math.max(0, ...pieces.map((P) => P.off + P.width)), rails: [], lines: [], cross: [] };
+    for (const P of pieces) {
+      for (const q of P.rails) { const a = at(P, q.x0), b = at(P, q.x1); out.rails.push({ lane: P.lane, r: q.r, x0: Math.min(a, b), x1: Math.max(a, b), e: q.e, k: q.k }); }
+      for (const q of P.lines) { const a = at(P, q.x0), b = at(P, q.x1); out.lines.push({ lane: P.lane, r: q.r, x0: Math.min(a, b), x1: Math.max(a, b), e: q.e, k: q.k }); }
+    }
+    for (const c of ready) out.cross.push({ l0: c.P0.lane, r0: c.r0, x0: c.P0.off + X(c.P0, c.n0), l1: c.P1.lane, r1: c.r1, x1: c.P1.off + X(c.P1, c.n1), e: c.e, k: c.k });
+    out.width = Math.max(out.width, ...out.cross.map((c) => Math.max(c.x0, c.x1)));
+    return out;
+  }
+  window.traceLaneLayout = laneLayout; // (for checking from the console)
   /** The chromosome a segment counts for when picking whole traces (its first one; 0 = unassigned). */
   const kOf = (t, i) => t.edgeChrom[i] || t.edgeChrom2[i] || 0;
   /**
@@ -349,16 +538,112 @@
   };
   /** Is a segment numbered c1 (and c2, where shared) among chromosomes ks? 0 in ks stands for the unassigned pieces. */
   const inChroms = (ks, c1, c2) => (c1 > 0 && ks.has(c1)) || (c2 > 0 && ks.has(c2)) || (ks.has(0) && !c1 && !c2);
+  /** The cheapest assignment for a square cost matrix (rows of numbers): for each row, its column (Hungarian method). */
+  function hungarian(cost) {
+    const n = cost.length, INF = Infinity;
+    const u = new Float64Array(n + 1), v = new Float64Array(n + 1), p = new Int32Array(n + 1), way = new Int32Array(n + 1);
+    for (let i = 1; i <= n; i++) {
+      p[0] = i;
+      let j0 = 0;
+      const minv = new Float64Array(n + 1).fill(INF), used = new Uint8Array(n + 1);
+      do {
+        used[j0] = 1;
+        const i0 = p[j0];
+        let delta = INF, j1 = 0;
+        for (let j = 1; j <= n; j++) {
+          if (used[j]) continue;
+          const cur = cost[i0 - 1][j - 1] - u[i0] - v[j];
+          if (cur < minv[j]) { minv[j] = cur; way[j] = j0; }
+          if (minv[j] < delta) { delta = minv[j]; j1 = j; }
+        }
+        for (let j = 0; j <= n; j++) { if (used[j]) { u[p[j]] += delta; v[j] -= delta; } else minv[j] -= delta; }
+        j0 = j1;
+      } while (p[j0] !== 0);
+      do { const j1 = way[j0]; p[j0] = p[j1]; j0 = j1; } while (j0);
+    }
+    const out = new Int32Array(n).fill(-1);
+    for (let j = 1; j <= n; j++) if (p[j]) out[p[j] - 1] = j - 1;
+    return out;
+  }
+  /**
+   * The label (a chromosome rail: "3a") each homologue goes by, and so its colour (2026-12-17). A homologue can run as
+   * several: as 3a along chromosome 3, then as 5b after a partner switch. Two that swap partners both ways (1a going on
+   * along chromosome 2, 2a along chromosome 1) each run as 1a somewhere and as 2a somewhere, so neither "the lowest
+   * label" nor "where it starts" (it depends on which way an axis was drawn) tells them apart; both rules gave two 1a's.
+   *
+   * Labels are given out as an assignment between homologues and labels (a bipartite matching): as many homologues
+   * as possible get a label of their own, so no two share one wherever the trace allows it, whichever way its axes
+   * were drawn. Among those assignments the one kept prefers, for each homologue, (1) a label it has an unpaired axis
+   * of: the axis keeps the shade of the rail it was traced from, and a partner switch passes it on to the rail it joins;
+   * then (2) the label whose segment came first (lowest segment index: the part traced first keeps its colour).
+   * Costs: 10 − preference for a label it runs as, 1000 for none, so the most labels are given out first.
+   * A homologue left without one (a chromosome traced in pieces has more homologues than labels) takes its best label
+   * anyway: the same shade, named 3a (2).
+   * uses: one per segment or gap link of a homologue: { h, nm, k, r, axis: an unpaired segment, i: segment index }.
+   * Returns Map h -> { nm, k, r, matched }.
+   */
+  function homologLabels(H, uses) {
+    const row = new Map(H.map((h, j) => [h, j])), col = new Map(), opts = H.map(() => new Map());
+    for (const u of uses) {
+      if (!u.h || !row.has(u.h)) continue;
+      if (!col.has(u.nm)) col.set(u.nm, col.size);
+      const m = opts[row.get(u.h)], q = m.get(u.nm) || { nm: u.nm, k: u.k, r: u.r, axis: false, first: Infinity };
+      if (u.axis) q.axis = true;
+      if (u.i != null && u.i < q.first) q.first = u.i;
+      m.set(u.nm, q);
+    }
+    const pref = (q) => (q.axis ? 2 : 0) + 1 / (1 + (isFinite(q.first) ? q.first : 1e6));
+    const names = [...col.keys()], N = Math.max(H.length, names.length), NONE = 1000, cost = [];
+    for (let a = 0; a < N; a++) {
+      const c = new Float64Array(N).fill(NONE);
+      if (a < H.length) for (const [nm, q] of opts[a]) c[col.get(nm)] = 10 - pref(q);
+      cost.push(c);
+    }
+    const as = N ? hungarian(cost) : [], out = new Map();
+    H.forEach((h, a) => {
+      const j = as[a], mine = j >= 0 && j < names.length && cost[a][j] < NONE;
+      const q = mine ? opts[a].get(names[j]) : [...opts[a].values()].sort((p, s) => pref(s) - pref(p))[0];
+      if (q) out.set(h, { nm: q.nm, k: q.k, r: q.r, matched: mine });
+    });
+    return out;
+  }
+  window.traceHungarian = hungarian; // (for checking from the console)
   function homologs(t) {
-    const E = t.edges, parent = new Map(), items = [];
+    const E = t.edges, items = [];
     const key = (n, k, x) => n + '|' + k + '|' + x;
+    const parent = new Map();
     const find = (a) => { if (!parent.has(a)) parent.set(a, a); while (parent.get(a) !== a) { parent.set(a, parent.get(parent.get(a))); a = parent.get(a); } return a; };
     const join = (a, b) => { const ra = find(a), rb = find(b); if (ra !== rb) parent.set(ra, rb); };
+    // the joins at one place between two keys (an axis going on as another chromosome's rail, or meeting its axis),
+    // kept apart for following a homologue point by point (homologPaths)
+    const xjoins = [];
+    const xjoin = (a, b) => { join(a, b); xjoins.push([a, b]); };
     const chromsOf = (i) => [t.edgeChrom[i], t.edgeChrom2[i]].filter((c, j, a) => c > 0 && a.indexOf(c) === j);
+    // Where an axis of chromosome k ends on another chromosome's synapsed end (a partner switch), the chromosome whose
+    // rail it goes on as (the lowest, if more), else null. There each axis end is its own: two axes of k with the same
+    // letter can both end on one section, each going on as one of its rails, and must not meet each other there. Keyed
+    // by (node, chromosome, letter) alone they did (2026-12-17, found by random switch networks with 3–4 chromosomes:
+    // two homologues fused into one).
+    const ontoMemo = new Map();
+    const onto = (n, k) => {
+      const m = n + '|' + k;
+      if (!ontoMemo.has(m)) {
+        let L = null;
+        if (!kindsAt(t, n, k).s) L = [...othersAt(t, n, k)].sort((p, q) => p - q).find((M) => { const c = kindsAt(t, n, M); return c.s === 1 && c.a + c.b <= 1; });
+        ontoMemo.set(m, L == null ? null : L);
+      }
+      return ontoMemo.get(m);
+    };
+    const endKey = (e, i, n, k, r) => (axOf(e) && onto(n, k) != null ? key(n, k, r) + '|e' + i : key(n, k, r));
+    const ek = new Map(); // "edge|chromosome|rail" -> the key at the edge's first end (list.at)
     E.forEach((e, i) => {
       const x = axOf(e);
       for (const k of chromsOf(i)) {
-        for (const r of x ? [x] : ['a', 'b']) { join(key(e.a, k, r), key(e.b, k, r)); items.push({ s: key(e.a, k, r), k, r, len: e.length, syn: !x, i }); }
+        for (const r of x ? [x] : ['a', 'b']) {
+          const ka = endKey(e, i, e.a, k, r);
+          join(ka, endKey(e, i, e.b, k, r)); ek.set(i + '|' + k + '|' + r, ka);
+          items.push({ s: ka, ka, kb: endKey(e, i, e.b, k, r), k, r, len: e.length, syn: !x, i });
+        }
       }
     });
     // links (gap bridges, hand links) within a chromosome carry the rails present at both of their ends
@@ -369,7 +654,7 @@
       if (!k) return;
       const xa = endAx(t, b.a, k), xb = endAx(t, b.b, k);
       for (const r of xa || xb ? [xa || xb] : ['a', 'b']) {
-        if (parent.has(key(b.a, k, r)) && parent.has(key(b.b, k, r))) { join(key(b.a, k, r), key(b.b, k, r)); items.push({ s: key(b.a, k, r), k, r, len: b.length, syn: !(xa || xb) }); }
+        if (parent.has(key(b.a, k, r)) && parent.has(key(b.b, k, r))) { join(key(b.a, k, r), key(b.b, k, r)); items.push({ s: key(b.a, k, r), ka: key(b.a, k, r), kb: key(b.b, k, r), k, r, len: b.length, syn: !(xa || xb), b }); }
       }
     });
     // an axis ending where another chromosome's trace ends
@@ -378,24 +663,29 @@
       if (!x || !(k > 0)) return;
       for (const n of [e.a, e.b]) {
         if (kindsAt(t, n, k).s) continue; // only where this axis ends on another trace (not where it leaves its own split)
-        for (const L of othersAt(t, n, k)) {
-          const y = endAx(t, n, L), c = kindsAt(t, n, L);
-          if (y) join(key(n, k, x), key(n, L, y));
-          // on a synapsed end (or a split of L with one axis untraced, which this axis then is): the rail it was joined as
-          else if (c.s === 1 && c.a + c.b <= 1) join(key(n, k, x), key(n, L, e.to && e.to.n === n ? e.to.r : c.a ? 'b' : 'a'));
-        }
+        // On a synapsed end of another chromosome L (or a split of L with one axis untraced, which this axis then is):
+        // the rail it was joined as, and nothing else there. Other chromosomes' axes arriving at the same end join its
+        // other rail; they do not meet this one (2026-12-17: with axes from chromosomes 1 and 3 both going on as rails of
+        // chromosome 2's section, 1a and 3a were also joined to each other, one "homologue" on both rails). Only where
+        // no synapsed end is, two loose axis ends of different chromosomes meet each other.
+        const L = onto(n, k);
+        if (L != null) { const c = kindsAt(t, n, L); xjoin(endKey(e, i, n, k, x), key(n, L, e.to && e.to.n === n ? e.to.r : c.a ? 'b' : 'a')); continue; }
+        for (const M of othersAt(t, n, k)) { const y = endAx(t, n, M); if (y) xjoin(key(n, k, x), key(n, M, y)); }
       }
     });
     const comp = new Map();
     for (const it of items) {
       const c = find(it.s);
-      if (!comp.has(c)) comp.set(c, { syn: 0, un: 0, ks: new Set(), first: null, partners: new Set(), self: false, edges: new Set(), unEdges: new Set() });
+      if (!comp.has(c)) comp.set(c, { syn: 0, un: 0, ks: new Set(), first: null, partners: new Set(), self: false, edges: new Set(), unEdges: new Set(), links: new Map(), members: new Set(), items: [] });
       const h = comp.get(c);
+      h.items.push(it); // each segment or gap link once per rail it runs on as (twice where it is paired with itself)
       if (it.syn) h.syn += it.len; else h.un += it.len;
       // its segments (to highlight the axis), and those it has alone (unpaired: what deleting the axis removes)
       if (it.i != null) { h.edges.add(E[it.i]); if (!it.syn) h.unEdges.add(E[it.i]); }
+      if (it.b) h.links.set(it.b, it.syn); // its gap links (synapsed or not), for following it end to end (homologPaths)
       h.ks.add(it.k);
       const nm = it.k + it.r;
+      h.members.add(nm); // every chromosome rail it runs as: 3a, and 5b after a partner switch
       if (!h.first || it.k < h.first.k || (it.k === h.first.k && it.r < h.first.r)) h.first = { k: it.k, r: it.r, nm };
     }
     // partners: the other rail of each synapsed segment
@@ -407,16 +697,156 @@
         comp.get(A).partners.add(B); comp.get(B).partners.add(A);
       }
     });
-    const list = [...comp.entries()].map(([c, h]) => ({ c, name: h.first.nm, k: h.first.k, r: h.first.r, syn: h.syn, un: h.un, total: h.syn + h.un, traces: [...h.ks].sort((p, q) => p - q), partnerIds: [...h.partners], self: h.self, edges: h.edges, unEdges: h.unEdges }));
-    // a trace in pieces has one axis per piece and rail: 3a, 3a (2)… (longest first)
+    const byMember = (p, q) => parseInt(p, 10) - parseInt(q, 10) || (p < q ? -1 : p > q ? 1 : 0);
+    const H = [...comp.values()], pick = homologLabels(H, items.map((it) => ({ h: comp.get(find(it.s)), nm: it.k + it.r, k: it.k, r: it.r, axis: !it.syn && it.i != null, i: it.i })));
+    const list = [...comp.entries()].map(([c, h]) => { const q = pick.get(h) || h.first; return { c, name: q.nm, k: q.k, r: q.r, own: !!q.matched, syn: h.syn, un: h.un, total: h.syn + h.un, traces: [...h.ks].sort((p, q) => p - q), partnerIds: [...h.partners], self: h.self, edges: h.edges, unEdges: h.unEdges, links: h.links, items: h.items, members: [...h.members].sort(byMember) }; });
+    // a trace in pieces has one axis per piece and rail: 3a, 3a (2)… (the one the label went to first, then longest first)
     const same = new Map();
     for (const x of list) { if (!same.has(x.name)) same.set(x.name, []); same.get(x.name).push(x); }
-    for (const g of same.values()) if (g.length > 1) g.sort((p, q) => q.total - p.total).forEach((x, i) => { if (i) x.name += ` (${i + 1})`; });
+    for (const g of same.values()) if (g.length > 1) g.sort((p, q) => (q.own ? 1 : 0) - (p.own ? 1 : 0) || q.total - p.total).forEach((x, i) => { if (i) x.name += ` (${i + 1})`; });
     const byC = new Map(list.map((h) => [h.c, h]));
     for (const h of list) h.partners = h.partnerIds.map((c) => byC.get(c).name).sort();
-    return list.sort((p, q) => p.k - q.k || (p.name < q.name ? -1 : 1));
+    // A homologue that closes into a loop (2026-12-17, requested): followed rail by rail (as homologPaths), its pieces
+    // make a graph with a cycle, as many pieces as places or more. A linear chromosome's axis runs from one end to the
+    // other, so this almost always means a wrong join; ring chromosomes are rare aberrations. A branch (three pieces
+    // at one place) is not a loop.
+    const up = new Map(), lf = (a) => { if (!up.has(a)) up.set(a, a); while (up.get(a) !== a) { up.set(a, up.get(up.get(a))); a = up.get(a); } return a; };
+    for (const [p, q] of xjoins) { const rp = lf(p), rq = lf(q); if (rp !== rq) up.set(rp, rq); }
+    for (const x of list) { const at = new Set(); for (const it of x.items) { at.add(lf(it.ka)); at.add(lf(it.kb)); } x.loop = x.items.length >= at.size; }
+    list.sort((p, q) => p.k - q.k || (p.name < q.name ? -1 : 1));
+    /** The homologue running as rail r of chromosome k along segment i, or undefined. */
+    list.at = (i, k, r) => { const s = ek.get(i + '|' + k + '|' + r); return s != null ? byC.get(find(s)) : undefined; };
+    list.xjoins = xjoins;
+    return list;
   }
-  const MODES = [['trace', 'Trace', 'Click points along a chromosome: the stretch between clicks follows the image (as in Fiji SNT), also over existing traces. Click near a trace\'s end (or Shift+click it anywhere) and then a point to extend it; then another trace\'s end to join them. While drawing or extending, Shift+click goes in a straight line to exactly where you click (where a stretch cannot find its way through the image). A click on a junction (the bar across a ladder\'s end) starts the strand it still lacks. Esc, Enter, a double-click, a right-click or a click on the last point finishes. On the max projection the depth of each click follows the track; a single slice (Max projection off) is a little more accurate.'],
+  /**
+   * homologs(t), kept until the trace changes: traceLines asks for it on every frame (homologue colours). Edits
+   * replace edge objects, renumber segments or switch gap links, so those are what is compared.
+   */
+  function homologsNow(t) {
+    const c = t._hom, E = t.edges, B = t.bridges;
+    if (c && c.E.length === E.length && c.B.length === B.length && E.every((e, i) => c.E[i] === e && c.k1[i] === t.edgeChrom[i] && c.k2[i] === (t.edgeChrom2[i] || 0)) &&
+      B.every((b, i) => c.B[i] === b && c.on[i] === (b.on !== false) && c.u[i] === !!b.user)) return c.list;
+    t._hom = { E: E.slice(), k1: E.map((_, i) => t.edgeChrom[i]), k2: E.map((_, i) => t.edgeChrom2[i] || 0), B: B.slice(), on: B.map((b) => b.on !== false), u: B.map((b) => !!b.user), list: homologs(t) };
+    return t._hom.list;
+  }
+  /**
+   * Multivalents (2026-12-17): chromosomes joined by a homologue that runs on more than one of them (a partner switch,
+   * or axes of two chromosomes meeting). Returns Map k -> its multivalent's chromosomes, sorted (only for those in one).
+   */
+  function multivalents(t) {
+    const out = new Map();
+    if (!t || !t.edges.length || !t.edges.some(axOf)) return out;
+    const up = new Map(), f = (a) => { if (!up.has(a)) up.set(a, a); while (up.get(a) !== a) { up.set(a, up.get(up.get(a))); a = up.get(a); } return a; };
+    for (const x of homologsNow(t)) for (const k of x.traces.slice(1)) { const ra = f(x.traces[0]), rb = f(k); if (ra !== rb) up.set(ra, rb); }
+    const groups = new Map();
+    for (const k of up.keys()) { const r = f(k); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(k); }
+    for (const g of groups.values()) if (g.length > 1) { g.sort((p, q) => p - q); for (const k of g) out.set(k, g); }
+    return out;
+  }
+  /**
+   * A multivalent's status as one trace (as summarize does for one chromosome, in tracing.js): 'ok' when it is one
+   * connected piece, unbranched, with ends, and every split has both axes; otherwise what is wrong. A partner switch
+   * is a split like any other there: a synapsed end with up to two axes (of either chromosome) going on from it.
+   */
+  function groupStatus(t, ks) {
+    const E = t.edges, has = (i) => ks.has(t.edgeChrom[i]) || ks.has(t.edgeChrom2[i]);
+    const deg = new Map(), kinds = new Map(), up = new Map(), touch = new Set();
+    const f = (a) => { if (!up.has(a)) up.set(a, a); while (up.get(a) !== a) { up.set(a, up.get(up.get(a))); a = up.get(a); } return a; };
+    const add = (a, b, ax) => {
+      for (const n of [a, b]) { deg.set(n, (deg.get(n) || 0) + 1); if (!kinds.has(n)) kinds.set(n, { s: 0, x: 0 }); kinds.get(n)[ax ? 'x' : 's']++; }
+      const ra = f(a), rb = f(b); if (ra !== rb) up.set(ra, rb);
+    };
+    E.forEach((e, i) => { if (has(i)) { add(e.a, e.b, !!axOf(e)); touch.add(e.a); touch.add(e.b); } });
+    for (const b of t.bridges) {
+      if (b.on === false || !(b.user ? touch.has(b.a) && touch.has(b.b) : has(b.ea) && has(b.eb))) continue;
+      const ka = kinds.get(b.a), kb = kinds.get(b.b);
+      add(b.a, b.b, !!((ka && !ka.s) || (kb && !kb.s)));
+    }
+    let ends = 0, branch = 0, half = 0;
+    const roots = new Set();
+    for (const [n, d] of deg) {
+      const c = kinds.get(n);
+      if (d === 1) ends++;
+      if (d >= 3 && !(c.s <= 1 && c.x <= 2)) branch++;
+      if (c.s === 1 && c.x === 1 && d === 2) half++;
+      roots.add(f(n));
+    }
+    return roots.size > 1 ? roots.size + ' pieces' : branch ? 'branched' : !ends ? 'loop' : half ? (half > 1 ? half + ' splits with one axis' : 'one axis not traced') : 'ok';
+  }
+  /**
+   * The colour of rail r of chromosome k's segment i: the shade of the homologue it is part of. Each homologue keeps
+   * the shade of the first chromosome rail it runs as (3a lighter, 3b darker), so after a partner switch the rail of
+   * the other chromosome it goes on as is drawn in its colour: axis 3a going on as rail b of chromosome 5 makes that
+   * rail 3a's shade, and chromosome 5's other rail keeps 5a's. A homologue paired with itself somewhere (⚠ in the
+   * table) keeps the plain shades, so the two rails stay told apart.
+   */
+  function homologColor(t, H, i, k, r) {
+    const x = H && H.at(i, k, r);
+    return x && !x.self ? railColor(x.k, x.r, t) : railColor(k, r, t);
+  }
+  /**
+   * Each homologue end to end, for measuring along it (Save homologues…, the Homologue paths table): its segments and
+   * gap links put in order (SNTTraces.trails), synapsed stretches included, so a homologue that splits from its
+   * partner and pairs up again (or goes on with another chromosome) is one line. Returns [{ name, k, r, members,
+   * color: [r, g, b], parts: [{ pts, syn: per point true on a synapsed stretch, on: per point the chromosome whose
+   * trace it is }] }]. A homologue traced in pieces (a gap nobody joined) has several parts.
+   *
+   * It is followed rail by rail, not segment by segment: each piece is one segment (or gap link) as one rail of one
+   * chromosome, its ends the places homologs() keyed it by there, and the joins at one place (an axis going on as a
+   * rail) make those the same end. So two axes ending on one section stay apart, and a homologue paired with itself
+   * (both rails of one stretch, ⚠ in the table) runs along that stretch twice, once as each rail. (Until 2026-12-17
+   * it was followed through the segments' own nodes, which broke such a homologue into parts; found by random
+   * switch networks.)
+   */
+  function homologPaths(t) {
+    const H = homologs(t), up = new Map();
+    const lf = (a) => { if (!up.has(a)) up.set(a, a); while (up.get(a) !== a) { up.set(a, up.get(up.get(a))); a = up.get(a); } return a; };
+    for (const [p, q] of H.xjoins) { const rp = lf(p), rq = lf(q); if (rp !== rq) up.set(rp, rq); }
+    return H.map((x) => {
+      const items = x.items.map((it) => ({ a: lf(it.ka), b: lf(it.kb), pts: it.b ? [it.b.pa, it.b.pb] : t.edges[it.i].pts, syn: it.syn, on: it.k }));
+      const parts = SNTTraces.trails(items, true).map((tr) => {
+        const syn = [], on = [];
+        tr.seq.forEach(({ it, n }, j) => {
+          // the first point of each piece after the first is the node it shares with the one before: a synapsed piece claims it
+          for (let m = j ? 1 : 0; m < n; m++) { syn.push(it.syn); on.push(it.on); }
+          if (j && it.syn) syn[syn.length - n] = true;
+        });
+        // gap links take the chromosome of the stretch before them
+        for (let m = 0; m < on.length; m++) if (on[m] == null) on[m] = m ? on[m - 1] : x.k;
+        return { pts: tr.pts, syn, on };
+      });
+      return { name: x.name, k: x.k, r: x.r, members: x.members, self: x.self, color: railRGB(x.k, x.r, t), parts };
+    }).filter((x) => x.parts.length);
+  }
+  window.traceHomologPaths = homologPaths;
+  /**
+   * Homologue x (from homologs list H) end to end, for its row in the table (2026-12-17, requested): its pieces in order
+   * (as homologPaths walks them), merged into blocks: { len, syn, e, k, r } with e, k, r a segment it runs on as rail r
+   * of chromosome k where synapsed (its partner there is the other rail of that segment). One list per part; a
+   * homologue traced in pieces has several.
+   */
+  function homologStrip(t, x, H) {
+    const up = new Map(), lf = (a) => { if (!up.has(a)) up.set(a, a); while (up.get(a) !== a) { up.set(a, up.get(up.get(a))); a = up.get(a); } return a; };
+    for (const [p, q] of H.xjoins) { const rp = lf(p), rq = lf(q); if (rp !== rq) up.set(rp, rq); }
+    const items = x.items.map((it) => ({ a: lf(it.ka), b: lf(it.kb), pts: it.b ? [it.b.pa, it.b.pb] : t.edges[it.i].pts, src: it }));
+    return SNTTraces.trails(items, true).map((tr) => {
+      const blocks = [];
+      for (const { it: w } of tr.seq) {
+        const it = w.src, last = blocks[blocks.length - 1];
+        // who it pairs with along a synapsed piece: the other rail of that segment (a gap link goes with the piece before)
+        const partner = it.syn && it.i != null ? H.at(it.i, it.k, otherAx(it.r)) : null;
+        const key = it.syn ? 'S' + (partner ? partner.c : last && last.syn ? last.key.slice(1) : '?') : 'U';
+        if (last && last.key === key) last.len += it.len || 0;
+        else blocks.push({ key, len: it.len || 0, syn: it.syn, e: it.syn && it.i != null ? it.i : null, k: it.k, r: it.r, partner: partner ? partner.name : null });
+      }
+      // read from its own chromosome's end (3a starts on chromosome 3), so the rows of a multivalent compare
+      if (blocks.length > 1 && blocks[0].k !== x.k && blocks[blocks.length - 1].k === x.k) blocks.reverse();
+      return blocks;
+    });
+  }
+  window.traceHomologs = homologs; // (for checking from the console)
+  const MODES = [['trace', 'Trace', 'Click points along a chromosome: the stretch between clicks follows the image (as in Fiji SNT), also over existing traces. Click near a trace\'s end (or Shift+click it anywhere) and then a point to extend it; then another trace\'s end to join them. While drawing or extending, Shift+click goes in a straight line to exactly where you click (where a stretch cannot find its way through the image); near a junction or another trace\'s end it still joins there, in a straight line. A click on a junction (the bar across a ladder\'s end) starts the strand it still lacks. Esc, Enter, a double-click, a right-click or a click on the last point finishes. On the max projection the depth of each click follows the track; a single slice (Max projection off) is a little more accurate.'],
     ['erase', 'Erase', 'Drag over traces to erase the part under the brush; a trace erased in the middle becomes two. Click a trace to erase all of it. The eraser reaches as far as the dashed circle (Eraser radius, or Shift+scroll over a view); on a single slice only traces near the slice are erased. Shift+drag pans; Ctrl+Z restores.'],
     ['select', 'Select', 'Click a segment or gap, then assign it (Assign to, or a number key), mark it synapsed or an axis, or delete it (keys 1–9 assign, 0 unassigns, Delete removes)']];
   // After a separator in the toolbar: Guide always. Paint and Route work on pieces (an automatic trace's confident tracks and the gaps
@@ -1424,6 +1854,8 @@
     },
     traceSnapshot() {
       const t = this.trace;
+      // the homologues closed into loops before this edit (traceChanged asks about any it closes)
+      if (!t._loopBase) t._loopBase = new Set(homologsNow(t).filter((x) => x.loop).map((x) => x.name));
       // shallow copies: hand edits replace edge/bridge objects rather than changing them (except bridge.on)
       t.undo.push({ c: t.edgeChrom.slice(), c2: t.edgeChrom2.slice(), ch: t.edgeChain ? t.edgeChain.slice() : null, edges: t.edges.slice(),
         bridges: t.bridges.slice(), on: t.bridges.map((b) => b.on), gaps: (t.gapCands || []).slice(),
@@ -1544,8 +1976,11 @@
       const sp = this.spacing, um = (q) => q.map((v, i) => v * sp[i]);
       return TracePath.findPath(C, A, B) || { pts: [um(A[0]), um(B[0])] };
     },
-    /** Path through the image between two points (µm). img: the channel to follow (default: the trace's). */
-    tracePathBetween(pa, pb, img) { return this.tracePathVox([this.traceVox(pa)], [this.traceVox(pb)], img); },
+    /**
+     * Path through the image between two points (µm). img: the channel to follow (default: the trace's). While a
+     * Shift+click connects an axis to a junction (traceTraceClick sets _traceStraight), a straight stretch instead.
+     */
+    tracePathBetween(pa, pb, img) { return this._traceStraight ? this.traceStraightPath(pa, pb) : this.tracePathVox([this.traceVox(pa)], [this.traceVox(pb)], img); },
     /**
      * A straight stretch from pa to pb (µm), as a path like the image search gives: a point about every voxel, the
      * voxels it passes through and their intensity (traceImage), so erasing, splitting and stats treat it like any other.
@@ -1576,7 +2011,14 @@
       const t = this.trace;
       if (hit && hit.type === 'bridge') { const b = t.bridges[hit.id]; hit = b && t.edges[b.ea] && edgeShown(t, b.ea) ? { type: 'edge', id: b.ea } : null; }
       if (hit && ev.altKey && at) hit = null; // Alt: a point, even on top of another trace
-      const tip = t.tip;
+      let tip = t.tip;
+      // A loose axis end selected (clicked near it): a click on a junction or ladder end with a rail free, its partner's
+      // loose end or another loose axis end joins it there, as while tracing that axis (2026-12-17, reported: with the
+      // axis selected rather than being traced, a click on a junction of its own trace only kept it selected).
+      if (tip && tip.kind === 'trace' && tip.near != null && tip.k > 0 && at && !ev.altKey) {
+        const es = kEdgesAt(t, tip.near, tip.k), x = es.length === 1 ? axOf(t.edges[es[0]]) : null;
+        if (x && !othersAt(t, tip.near, tip.k).size) tip = { kind: 'node', node: tip.near, k: tip.k, chain: tip.chain, own: es, fresh: false, ax: x, sid: tip.sid, fromSel: t.tip };
+      }
       // a click on the last point (within 7 px) finishes
       const nearPx = (p) => { if (!at || !p) return false; const s = this.traceScreenOf(at.view, p); return Math.hypot(s[0] - at.x, s[1] - at.y) <= 7; };
       // Shift+click while a trace is being drawn or extended: the next stretch goes in a straight line to exactly where
@@ -1584,8 +2026,11 @@
       // suggestions under the click are passed over. A click on the last point still finishes.
       const straight = !!(tip && at && ev.shiftKey);
       if (straight) {
-        if (nearPx(tip.kind === 'node' ? t.nodes[tip.node] : tip.kind === 'point' ? tip.p : null)) return this.traceFinish();
-        hit = null;
+        // (from a node, after the joins below: a junction meant can lie next to the last point, as without Shift)
+        if (tip.kind === 'point' && nearPx(tip.p)) return this.traceFinish();
+        // Another trace's end still joins (in a straight line, below), as a plain click near it does; the trace being
+        // drawn or extended, and the middle of any trace, are passed over (2026-12-17: Shift used to pass over all).
+        if (hit && ((tip.kind === 'node' && tip.own.length && traceOf(t, tip.own[tip.own.length - 1]).edges.has(hit.id)) || (tip.kind === 'trace' && tip.edges.includes(hit.id)))) hit = null;
       }
       // A junction (a split, where axes pair up again, or where an axis joined a ladder) with a strand still to trace:
       // a click on it starts that strand, whatever trace lies nearest the click.
@@ -1601,7 +2046,11 @@
         if (o && hit && hit.type === 'edge') for (const n of traceOf(t, hit.id).ends) { if (n === best.n) continue; const s = this.traceScreenOf(at.view, t.nodes[n]); if (Math.hypot(s[0] - at.x, s[1] - at.y) < best.d) { closer = true; break; } }
         if (o && !closer) return this.traceStartAxis(best.n, o.k, o.x);
       }
-      if (tip && tip.kind === 'node' && !straight) {
+      // The joins below (an axis onto a junction or ladder end, its partner's loose end, another loose axis end; a ladder
+      // onto a loose axis end) are made with Shift too: Shift then only makes the stretch there straight (2026-12-17,
+      // requested: a Shift+click on a junction left the axis loose beside it).
+      const joinStraight = (f) => { this._traceStraight = straight; try { return f(); } finally { this._traceStraight = false; } };
+      if (tip && tip.kind === 'node' && at) {
         const pxTo = (p) => { const s = this.traceScreenOf(at.view, p); return Math.hypot(s[0] - at.x, s[1] - at.y); };
         // Tracing an unpaired axis: a click on its partner's loose end pairs the two up again there (as F does); a click
         // on a ladder end with this rail free (this chromosome's synapsed part after the axes pair up again, or another
@@ -1632,7 +2081,8 @@
           }
           if (best && best.d < pxTo(t.nodes[tip.node])) {
             const from = { n: tip.node, k: tip.k, x: tip.ax, own: tip.own, chain: tip.chain, sid: tip.sid };
-            return best.partner ? this.traceSplit() : best.meet ? this.traceAxisMeet(from, best.n) : this.traceAxisTo(from, best.n);
+            if (tip.fromSel) t.tip = Object.assign({}, tip, { fromSel: undefined }); // the selected axis end is now the axis being traced
+            return joinStraight(() => (best.partner ? this.traceSplit() : best.meet ? this.traceAxisMeet(from, best.n) : this.traceAxisTo(from, best.n)));
           }
         }
         // Tracing a synapsed stretch: a click on the loose end of an unpaired axis of the same trace (an inversion loop
@@ -1645,8 +2095,12 @@
             const d = pxTo(t.nodes[n]);
             if (d <= 9 && (!best || d < best.d)) best = { n, d };
           }
-          if (best && best.d < pxTo(t.nodes[tip.node])) return this.traceLadderTo(tip, best.n);
+          if (best && best.d < pxTo(t.nodes[tip.node])) return joinStraight(() => this.traceLadderTo(tip, best.n));
         }
+        if (straight && !tip.fromSel && nearPx(t.nodes[tip.node])) return this.traceFinish();
+      }
+      if (tip && tip.fromSel) tip = tip.fromSel; // no join: the selected trace stays what it was
+      if (tip && tip.kind === 'node' && !straight) {
         // a click on the last point finishes; on the junction an axis is about to start from, it just says so
         if (nearPx(t.nodes[tip.node])) {
           if (tip.ax && isFork(t, tip.node, tip.k)) return this.toast(`Click along axis ${tip.ax} of chromosome ${tip.k} to trace it from here (Esc: not now)`);
@@ -1660,8 +2114,8 @@
       // extended or joined anyway); elsewhere it places a point, as in SNT. Otherwise clicking along a
       // chromosome that the automatic trace already covers joined whole automatic pieces, wrong stretches
       // included (1805: 43–86% of the result on the hand trace, against 93–100% now). Shift+click selects a
-      // trace anywhere along it.
-      if (hit && at && !ev.shiftKey) {
+      // trace anywhere along it (with nothing in progress; while drawing, Shift+click is a straight stretch).
+      if (hit && at && (!ev.shiftKey || straight)) {
         const T0 = traceOf(t, hit.id);
         if (!T0.ends.some((n) => { const s = this.traceScreenOf(at.view, t.nodes[n]); return Math.hypot(s[0] - at.x, s[1] - at.y) <= 8; })) hit = null;
       }
@@ -1707,7 +2161,7 @@
         // the end clicked near: an unpaired axis joins that end (other joins take the closest ends)
         let near = null;
         if (at) { let bd = Infinity; for (const n of T.ends) { const s = this.traceScreenOf(at.view, t.nodes[n]), d = Math.hypot(s[0] - at.x, s[1] - at.y); if (d < bd) { bd = d; near = n; } } }
-        this.traceJoin(T, hit.id, near);
+        joinStraight(() => this.traceJoin(T, hit.id, near));
         return;
       }
       if (!at) {
@@ -1826,7 +2280,8 @@
       const swapT = kA > 0 && T.k === kA && xA && yB && xA !== yB;
       // from a start point clicked on a max projection, any of its candidate layers may start the join
       const img = this.traceImageFor(cx);
-      const G = best.na == null && tip.src ? this.tracePathVox(tip.src, [this.traceVox(t.nodes[best.nb])], img) : this.tracePathBetween(best.pa, t.nodes[best.nb], img);
+      const G = this._traceStraight ? this.traceStraightPath(best.pa, t.nodes[best.nb])
+        : best.na == null && tip.src ? this.tracePathVox(tip.src, [this.traceVox(t.nodes[best.nb])], img) : this.tracePathBetween(best.pa, t.nodes[best.nb], img);
       if (!G) return;
       this.traceSnapshot();
       if (swapT) swapRails(t, T);
@@ -1922,7 +2377,8 @@
         r = taken.has('a') ? 'b' : 'a';
         free = !taken.size;
       }
-      const G = this.tracePathVox([this.traceVox(t.nodes[from.n])], to.n != null ? [this.traceVox(t.nodes[to.n])] : to.src, this.traceImageFor(from.x));
+      const G = this._traceStraight && to.n != null ? this.traceStraightPath(t.nodes[from.n], t.nodes[to.n])
+        : this.tracePathVox([this.traceVox(t.nodes[from.n])], to.n != null ? [this.traceVox(t.nodes[to.n])] : to.src, this.traceImageFor(from.x));
       if (!G) return null;
       this.traceSnapshot();
       const nb = to.n != null ? to.n : newNode(t, G.pts[G.pts.length - 1]);
@@ -2613,8 +3069,8 @@
         const same = t.hl && t.hl.axis === axis;
         const x = same ? null : homologs(t).find((y) => y.name === axis);
         t.hl = x ? { axis, k: x.k, edges: x.edges, unEdges: x.unEdges } : null;
-        // its chromosome's row opens once, now; ▸ can still fold it while the axis stays highlighted
-        if (x) (this.ui.traceOpen || (this.ui.traceOpen = new Set())).add(x.k);
+        // its chromosome's row (or its multivalent's) opens once, now; ▸ can still fold it while the axis stays highlighted
+        if (x) { const g = multivalents(t).get(x.k); (this.ui.traceOpen || (this.ui.traceOpen = new Set())).add(g ? g[0] : x.k); }
       } else if (how === 'add' && cur) {
         const ks = new Set(cur);
         if (ks.has(k)) ks.delete(k); else ks.add(k);
@@ -2633,6 +3089,24 @@
         t.sel = null; t.active = t.hl.k; this.ui.segChrom = t.hl.k;
         this.selectedLabel = t.hl.ks && t.hl.ks.size > 1 ? 0 : t.hl.k; // the labels layer lights one chromosome; lines show them all
       }
+      this.ui.refreshTrace(); this.requestRender();
+    },
+    /**
+     * A multivalent's row clicked (2026-12-17): highlight all its chromosomes g (again: let go; how 'add': add them to,
+     * or take them out of, the highlighted rows). The active chromosome stays the one it was if that is one of them,
+     * else becomes its lowest.
+     */
+    traceHighlightGroup(g, how = null) {
+      const t = this.trace;
+      if (!t) return;
+      const cur = t.hl && !t.hl.axis ? t.hl.ks || new Set([t.hl.k]) : null;
+      let ks;
+      if (how === 'add' && cur) { ks = new Set(cur); const all = g.every((k) => ks.has(k)); for (const k of g) if (all) ks.delete(k); else ks.add(k); }
+      else ks = cur && cur.size === g.length && g.every((k) => cur.has(k)) ? new Set() : new Set(g);
+      const keep = g.includes(t.active) ? t.active : g[0];
+      t.hl = ks.size ? { k: ks.has(keep) ? keep : [...ks][0], ks } : null;
+      t.hlAnchor = g[0];
+      if (t.hl) { t.sel = null; t.active = t.hl.k; this.ui.segChrom = t.hl.k; this.selectedLabel = ks.size > 1 ? 0 : t.hl.k; }
       this.ui.refreshTrace(); this.requestRender();
     },
     /**
@@ -2733,10 +3207,16 @@
     traceClick(hit, ev = {}, at = null) {
       const t = this.trace;
       if (!t) return;
-      if (t.clickMode === 'trace') { this.traceTraceClick(hit, ev, at); return; }
+      // The chromosome last clicked on becomes the active one (the ✎ row; new traces go to it), until a row of the table
+      // is clicked (2026-12-17, requested). In Trace mode: the trace being drawn or extended after the click (or, when
+      // the click finished it, the one it was), else the trace clicked; in Select mode the segment's chromosome. Not in
+      // Paint (it gives pieces the active number) or Erase.
+      const k0 = t.tip ? t.tip.k : null, edgeK = () => (hit && hit.type === 'edge' && hit.id < t.edges.length ? kOf(t, hit.id) : 0);
+      const follow = (k) => { if (k > 0 && k !== t.active && this.trace === t) { t.active = k; this.ui.refreshTrace(); } };
+      if (t.clickMode === 'trace') { this.traceTraceClick(hit, ev, at); follow(t.tip ? t.tip.k : k0 != null ? k0 : edgeK()); return; }
       if (t.clickMode === 'erase') { this.traceEraseClick(hit); return; }
       if (!hit) { this.traceSelect(null); return; }
-      if (t.clickMode === 'select' || t.clickMode === 'guide' || (hit.type === 'bridge' && t.active !== DEL)) { this.traceSelect(hit); return; }
+      if (t.clickMode === 'select' || t.clickMode === 'guide' || (hit.type === 'bridge' && t.active !== DEL)) { this.traceSelect(hit); if (t.clickMode !== 'paint' && t.clickMode !== 'route') follow(edgeK()); return; }
       const k = t.active, shared = !!(ev.shiftKey || t.shared) && k > 0;
       if (k === DEL) { this.traceDeleteClick(hit, ev); return; }
       let edges;
@@ -3054,6 +3534,34 @@
       this.displayChanged(L && this.layers.includes(L) ? L : null);
       this.ui.refreshTrace();
       this.traceSuggestSoon();
+      // an edit that closed a homologue into a loop: keep it, or undo it
+      const base = t._loopBase;
+      t._loopBase = null;
+      if (base) {
+        const fresh = homologsNow(t).filter((x) => x.loop && !base.has(x.name));
+        if (fresh.length) this.traceLoopAsk(fresh);
+      }
+    },
+    /**
+     * Ask whether to keep an edit that closed homologues into loops (fresh, from homologs: x.loop). A linear chromosome's
+     * axis runs from one end to the other, even in a multivalent, so a loop is almost always a wrong join; but it is
+     * the user's call (ring chromosomes exist). Two partners looping together are a looping bivalent. Undo takes back
+     * just that edit, as Ctrl+Z would, if nothing was done since.
+     */
+    async traceLoopAsk(fresh) {
+      const t = this.trace, step = t.undo.length, done = new Set(), what = [];
+      for (const x of fresh) {
+        if (done.has(x)) continue;
+        done.add(x);
+        const y = fresh.find((z) => !done.has(z) && x.partners.includes(z.name));
+        if (y) { done.add(y); what.push(`Chromosome ${x.k}'s trace now closes into a loop: both its homologues, ${x.name} and ${y.name}, run round it with no ends (a looping bivalent).`); }
+        else what.push(`Axis ${x.name} now closes into a loop: it runs back into itself, with no ends.`);
+      }
+      const title = fresh.length === 1 ? `Axis ${fresh[0].name} closes into a loop` : what.length === 1 ? 'A bivalent closes into a loop' : 'This closes loops';
+      const keep = await this.ui.confirmDialog(title, what.join('\n\n') + '\n\nA linear chromosome\'s axis runs from one end (telomere) to the other, also in a multivalent, so a loop almost always means a wrong join: an axis taken to the wrong ladder end or rail, or a trace joined to itself. Ring chromosomes do exist, but rarely.\n\nKeep it anyway, or undo this edit?', 'Keep it', 'Undo');
+      if (keep) { this.ui.refreshTrace(); return; }
+      if (this.trace === t && t.undo.length === step) { this.traceUndo(); this.toast('Undone: the loop is open again'); }
+      else this.toast('Not undone: there were edits after it. Ctrl+Z steps back through them', 'warn');
     },
     /**
      * Bring the Chromosomes labels layer (the tube mask filled from the trace) up to date after an edit. Only where
@@ -3183,6 +3691,8 @@
       const tipSet = editing && t.clickMode === 'trace' && t.tip && t.tip.kind === 'trace' ? new Set(t.tip.edges) : null;
       // drawing order: unassigned pieces underneath, chromosomes over them, the selection on top
       const low = [], high = [], top = [], lineOf = new Map();
+      // homologues followed through splits and partner switches, for their colours (only when the trace has unpaired axes)
+      const HL = t.edges.some(axOf) ? homologsNow(t) : null;
       t.edges.forEach((e, i) => {
         const k = t.edgeChrom[i], k2 = t.edgeChrom2[i];
         const s1 = isShown(t, k), s2 = k2 > 0 && isShown(t, k2);
@@ -3193,9 +3703,10 @@
         const x = axOf(e), out = isSel ? top : k || k2 ? high : low, w = k || !s1 ? (x ? W_AXIS : W_CHROM) : W_MUTED;
         if (isSel || (editing && (i === t.anchor || (t.linkFrom && t.linkFrom.id === i)))) out.push({ pts: e.pts, color: t.active === DEL && !isSel ? '#ec585b' : '#ffffff', width: x ? W_CHROM : w, geo: true, halo: true });
         if (s1) {
-          // an unpaired axis in its homologue's shade of the chromosome colour; a ladder's rails in both shades
-          const L = { pts: e.pts, color: k ? (x ? railColor(k, x, t) : chromColor(k, t)) : t.edgeChain ? chainColor(t.edgeChain[i]) : '#9aa0a6', width: isSel ? w + 0.5 : w, geo: true, ladder: !!(k && !x && this.traceLadders !== false) };
-          if (L.ladder) { L.colA = railColor(k, 'a', t); L.colB = railColor(k, 'b', t); }
+          // an unpaired axis in its homologue's shade; a ladder's rails each in its homologue's (homologColor: the
+          // chromosome's two shades, or, past a partner switch, the shade of the homologue that came in)
+          const L = { pts: e.pts, color: k ? (x ? homologColor(t, HL, i, k, x) : chromColor(k, t)) : t.edgeChain ? chainColor(t.edgeChain[i]) : '#9aa0a6', width: isSel ? w + 0.5 : w, geo: true, ladder: !!(k && !x && this.traceLadders !== false) };
+          if (L.ladder) { L.colA = homologColor(t, HL, i, k, 'a'); L.colB = homologColor(t, HL, i, k, 'b'); }
           out.push(L); lineOf.set(i, L);
         }
         if (s2) out.push({ pts: e.pts, color: chromColor(k2, t), width: W_CHROM, geo: true, dash: [3, 4] });
@@ -3618,7 +4129,7 @@
         bar.append(h('span', { class: 'tool-sep' }), btn(TOOL_ICON.guide, 'Guide', 'Guide: ' + MORE_MODES[0][2] + ' (Nothing traced yet.)', false, null, true));
         return bar;
       }
-      bar.append(btn(TOOL_ICON.edit, editing ? 'Stop editing' : 'Edit traces', editing ? 'Editing: click tracks in any view. Click here, or press Esc, to stop.' : 'Edit traces: switch editing on, with the click action picked on the right.', editing, () => this.toggleTraceEdit()));
+      bar.append(btn(TOOL_ICON.edit, editing ? 'Stop editing' : 'Edit traces', editing ? 'Editing: click tracks in any view. Click here to stop (Esc only lets go of what you are in the middle of).' : 'Edit traces: switch editing on, with the click action picked on the right.', editing, () => this.toggleTraceEdit()));
       bar.append(h('span', { class: 'tool-sep' }));
       const pick = (m) => {
         if (app.tool === 'trace') return this.tracePickMode(m);
@@ -3642,7 +4153,7 @@
       const app = this.app, t = app.trace;
       t.clickMode = m; t.anchor = null; t.linkFrom = null; t.tip = null; app.traceHoverAt = null;
       if (m !== 'select') t.sel = null;
-      if ((m === 'guide' || m === 'trace' || m === 'erase') && app.view === '3d' && app.tool === 'trace') app.setView('xy');
+      // (the view stays as it is: until 2026-12-17 picking Guide, Trace or Erase in 3D switched to Slice)
       this.refreshTrace(); app.requestRender();
     },
     refreshTrace() {
@@ -3690,6 +4201,9 @@
       }
       // warnings that are not about one row (those show in its Status)
       const warn = [...(t.warnings || [])];
+      // homologues closed into loops (homologs: x.loop): a linear chromosome cannot, so most likely a wrong join
+      const loops = t.edges.length ? homologsNow(t).filter((x) => x.loop) : [];
+      if (loops.length) warn.push(`${loops.length === 1 ? 'Axis ' + loops[0].name + ' closes' : 'Axes ' + loops.map((x) => x.name).join(', ') + ' close'} into a loop, with no ends. A linear chromosome cannot, so check ${loops.length === 1 ? 'its' : 'their'} joins (▸ on the row shows the axes; ⚠ marks it).`);
       if (forced) warn.push(`${forced} long or sharply bent gap bridge${forced > 1 ? 's were' : ' was'} needed (dotted) — worth checking`);
       if (warn.length) host.append(h('div', { class: 'warnbox' }, warn.map((w) => h('div', null, w))));
       if (t.version !== app.tracer.VERSION) host.append(h('div', { class: 'warnbox' }, 'The tracing engine is out of date: close and reopen the app (or press Ctrl+R), then trace again.'));
@@ -3703,13 +4217,32 @@
         b.innerHTML = on ? EYE_SVG : EYE_OFF_SVG;
         return h('td', { class: 'eye' }, b);
       };
+      // Multivalents (2026-12-17, requested): chromosomes joined by a partner switch are one row, "1 + 2", with one
+      // cartoon of the whole multivalent; ▸ opens its chromosomes (each its own row as before: colour, eye, number) and
+      // its homologues. Each top-level entry is a chromosome ({ r }) or a multivalent ({ g: its chromosomes, rs: their rows }),
+      // at its lowest chromosome's place. The open state of a multivalent is kept under its lowest number.
+      const multi = multivalents(t), entries = [];
+      for (const r of rows) {
+        const g = multi.get(r.id);
+        if (!g) entries.push({ r, key: r.id });
+        else if (g[0] === r.id) entries.push({ g, rs: g.map((k) => rows.find((q) => q.id === k)).filter(Boolean), key: r.id });
+      }
       // rows open into their axes (homologues, followed through splits and joins); computed only when one is open
       if (!this.traceOpen) this.traceOpen = new Set();
-      const anyOpen = rows.some((r) => this.traceOpen.has(r.id));
-      const axesOf = new Map();
-      if (anyOpen) for (const x of homologs(t)) { if (!axesOf.has(x.k)) axesOf.set(x.k, []); axesOf.get(x.k).push(x); }
+      const anyOpen = entries.some((en) => this.traceOpen.has(en.key));
+      // the homologues each open row lists (a multivalent's: all that run on any of its chromosomes), and their strips
+      const homologsOpen = new Map(), strips = new Map();
+      if (anyOpen) {
+        const H = homologsNow(t);
+        for (const en of entries) {
+          if (!this.traceOpen.has(en.key)) continue;
+          const g = en.g || [en.r.id], list = H.filter((x) => x.traces.some((k) => g.includes(k)));
+          homologsOpen.set(en.key, list);
+          for (const x of list) if (!strips.has(x)) strips.set(x, homologStrip(t, x, H));
+        }
+      }
       // The length bar: the chromosome along its length (chromLayout), to one scale (the longest chromosome). Synapsed
-      // stretches are solid in its colour; where its axes are apart (a bubble in the middle, or a fork at an end) they
+      // stretches are two abutting rails, a over b, each in its homologue's shade; where its axes are apart (a bubble in the middle, or a fork at an end) they
       // are two thin lines, flush with the bar's top (a, lighter shade) and bottom (b, darker), each as long as it is;
       // pieces of a chromosome in several follow with a small gap. It is also the chromosome's colour control: a click
       // opens the colour picker, a right-click goes back to the palette's colour; neither selects the row.
@@ -3717,13 +4250,71 @@
       const span = (blk) => (blk.gap ? 0 : blk.syn != null ? blk.syn : Math.max(blk.a, blk.b));
       const rawMax = Math.max(1e-6, ...[...layouts.values()].map((L) => L.reduce((s, b) => s + span(b), 0)));
       const GAP = 0.025 * rawMax; // between pieces
-      const maxLen = Math.max(1e-6, ...[...layouts.values()].map((L) => L.reduce((s, b) => s + (b.gap ? GAP : span(b)), 0)));
+      // a multivalent's lanes (laneLayout), to the same scale
+      const lanesOf = new Map();
+      for (const en of entries) if (en.g) lanesOf.set(en.key, laneLayout(t, en.g, GAP));
+      const maxLen = Math.max(1e-6, ...[...layouts.values()].map((L) => L.reduce((s, b) => s + (b.gap ? GAP : span(b)), 0)), ...[...lanesOf.values()].map((M) => M.width),
+        ...[...strips.values()].map((S) => S.reduce((s, blocks, j) => s + (j ? GAP : 0) + blocks.reduce((q, b) => q + b.len, 0), 0)));
       const pc = (v) => (100 * Math.min(1, v / maxLen)).toFixed(2) + '%';
+      // colours from each piece's own data: a synapsed stretch in its chromosome's colour, an unpaired line in its
+      // homologue's shade (so after a partner switch it is the homologue's, as in the views); k: the row's chromosome
       const paint = (el, k) => {
-        for (const s of el.querySelectorAll('.syn')) s.style.background = chromColor(k, t);
+        const HC = t.edges.some(axOf) ? homologsNow(t) : null;
+        const lineCol = (s, x) => (s.dataset.e != null ? homologColor(t, HC, +s.dataset.e, +s.dataset.ek, x) : railColor(+s.dataset.ek || k, x, t));
+        // a synapsed stretch as two abutting halves, rail a over rail b, each its homologue's shade (2026-12-17,
+        // requested: a solid block in the chromosome's colour hid which homologues pair there after a partner switch)
+        for (const s of el.querySelectorAll('.syn')) s.style.background = s.dataset.x ? lineCol(s, s.dataset.x) : chromColor(+s.dataset.k || k, t);
         for (const s of el.querySelectorAll('.stub')) s.style.borderColor = chromColor(k, t);
-        for (const s of el.querySelectorAll('.una')) s.style.background = railColor(k, 'a', t);
-        for (const s of el.querySelectorAll('.unb')) s.style.background = railColor(k, 'b', t);
+        for (const s of el.querySelectorAll('.una')) s.style.background = lineCol(s, 'a');
+        for (const s of el.querySelectorAll('.unb')) s.style.background = lineCol(s, 'b');
+      };
+      // the blocks of a layout into a bar element
+      const drawBar = (el, L, k) => {
+        let x = 0;
+        const line = (cls, b, xx, w) => { const s = h('i', { class: cls, style: { left: pc(xx), width: pc(w) } }); if (b['e' + cls.slice(-1)] != null) s.dataset.e = b['e' + cls.slice(-1)]; s.dataset.ek = b['k' + cls.slice(-1)] || k; return s; };
+        for (const b of L) {
+          if (b.gap) { x += GAP; continue; }
+          if (b.syn != null) {
+            if (b.syn > 0) for (const r of ['a', 'b']) {
+              const s = h('i', { class: 'syn s' + r, style: { left: pc(x), width: pc(b.syn) } });
+              s.dataset.k = b.k || k; s.dataset.x = r; s.dataset.ek = b.k || k;
+              if (b.e != null) s.dataset.e = b.e;
+              el.append(s);
+            }
+            x += b.syn; continue;
+          }
+          // a bubble: both axes join the two synapsed stretches, so both lines run the whole way between them (as
+          // long as the longer one); a fork: each line as long as its axis, from the stretch to its free end
+          const w = Math.max(b.a, b.b);
+          if (b.a > 0) el.append(line('una', b, x, b.join ? w : b.a));
+          if (b.b > 0) el.append(line('unb', b, x, b.join ? w : b.b));
+          x += w;
+        }
+        paint(el, k);
+      };
+      // a multivalent's cartoon: its chromosomes' synapsed stretches (two rails each, in their homologues' shades), joined by the axes that switch
+      // partners (in their homologues' shades). Colours are changed on its chromosomes' own rows (▸).
+      // (2026-12-17: one lane per chromosome, side by side, the switching axes crossing between lanes; end on end did not
+      // show the geometry of a swap.) Drawn in SVG to the table's scale: x in µm, y in px (LANE px per chromosome).
+      const LANE = 10, PAD = 2;
+      const groupBarCell = (g, rs) => {
+        const M = lanesOf.get(g[0]), HC = t.edges.some(axOf) ? homologsNow(t) : null, NS = 'http://www.w3.org/2000/svg';
+        const W = Math.max(1e-6, M.width), Hh = PAD * 2 + g.length * LANE - 4;
+        const svg = document.createElementNS(NS, 'svg');
+        svg.setAttribute('viewBox', `0 0 ${W} ${Hh}`); svg.setAttribute('preserveAspectRatio', 'none');
+        svg.setAttribute('width', pc(W)); svg.setAttribute('height', Hh); svg.classList.add('lanes');
+        const el = (tag, a) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(a)) n.setAttribute(k, v); svg.append(n); return n; };
+        const col = (e, k, r) => (e != null ? homologColor(t, HC, e, k, r) : railColor(k, r, t));
+        const top = (lane) => PAD + lane * LANE;
+        // a lane's synapsed stretches: rail a over rail b (3 px each); its unpaired axes: 2 px lines on the outer edges
+        for (const q of M.rails) el('rect', { x: q.x0, width: Math.max(0, q.x1 - q.x0), y: top(q.lane) + (q.r === 'a' ? 0 : 3), height: 3, fill: col(q.e, q.k, q.r) });
+        for (const q of M.lines) el('rect', { x: q.x0, width: Math.max(0, q.x1 - q.x0), y: top(q.lane) + (q.r === 'a' ? 0 : 4), height: 2, fill: col(q.e, q.k, q.r) });
+        // the switching axes: from the rail they leave to the rail they join
+        for (const c of M.cross) el('line', { x1: c.x0, y1: top(c.l0) + (c.r0 === 'a' ? 1 : 5), x2: c.x1, y2: top(c.l1) + (c.r1 === 'a' ? 1 : 5), stroke: col(c.e, c.k, c.r0 === c.r1 ? c.r0 : c.r0), 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' });
+        const box = h('span', { class: 'lbar lanes', style: { height: Hh + 'px' }, title: `Multivalent of chromosomes ${g.join(', ')}, one lane each (top to bottom: ${g.join(', ')}): synapsed ${fmtNum(rs.reduce((s, r) => s + r.length, 0))} µm in all; ` +
+          rs.map((r) => `${r.id}: synapsed ${fmtNum(r.length)}, unpaired a ${fmtNum(r.unA || 0)}, b ${fmtNum(r.unB || 0)} µm`).join('; ') +
+          `\nEach lane is one chromosome along its length: its synapsed stretches as two rails, a over b, in the shades of the homologues paired there, and its unpaired axes as thin lines. An axis that switches partners crosses to the rail it joins in the other lane, so a reciprocal swap shows as an X. Follow a shade to follow a homologue. ▸ shows each homologue end to end, with whom it pairs along it. Click a chromosome number on the left to make it the active one; click a homologue's bar to change its chromosome's colour.` }, svg);
+        return h('td', { class: 'bar' }, box);
       };
       const barCell = (k, r) => {
         const custom = !!(t.colors && t.colors[k]), L = layouts.get(k) || [];
@@ -3735,18 +4326,7 @@
           onclick: (ev) => ev.stopPropagation(),
           oncontextmenu: (ev) => { ev.preventDefault(); ev.stopPropagation(); if (custom) app.traceSetColor(k, null); } });
         if (!L.length) el.append(h('i', { class: 'stub' })); // not traced yet: an outline in its colour
-        let x = 0;
-        for (const b of L) {
-          if (b.gap) { x += GAP; continue; }
-          if (b.syn != null) { if (b.syn > 0) el.append(h('i', { class: 'syn', style: { left: pc(x), width: pc(b.syn) } })); x += b.syn; continue; }
-          // a bubble: both axes join the two synapsed stretches, so both lines run the whole way between them (as
-          // long as the longer one); a fork: each line as long as its axis, from the stretch to its free end
-          const w = Math.max(b.a, b.b);
-          if (b.a > 0) el.append(h('i', { class: 'una', style: { left: pc(x), width: pc(b.join ? w : b.a) } }));
-          if (b.b > 0) el.append(h('i', { class: 'unb', style: { left: pc(x), width: pc(b.join ? w : b.b) } }));
-          x += w;
-        }
-        paint(el, k);
+        drawBar(el, L, k);
         let from;
         el.append(h('input', { type: 'color', value: Colormaps.rgbToHex(...chromRGB(k, t)), 'aria-label': `Colour of chromosome ${k}`,
           onclick: (ev) => { ev.stopPropagation(); from = (t.colors && t.colors[k]) || null; },
@@ -3756,11 +4336,13 @@
       };
       const num = (v, cls) => h('td', cls ? { class: cls } : null, v ? fmtNum(v) : '');
       // status: ✓ when it is one path with two ends, ⚠ with what is wrong, ○ not traced yet
-      const statusCell = (r) => r.status === 'ok' ? h('td', { class: 'status ok', title: 'One path, two ends' }, '✓')
+      const loopKs = new Set(loops.flatMap((x) => x.traces));
+      const statusCell = (r) => loopKs.has(r.id) ? h('td', { class: 'status bad', title: 'One of its axes closes into a loop, with no ends (' + loops.filter((x) => x.traces.includes(r.id)).map((x) => x.name).join(', ') + '): check its joins' }, '⚠')
+        : r.status === 'ok' ? h('td', { class: 'status ok', title: 'One path, two ends' }, '✓')
         : r.status === 'empty' ? h('td', { class: 'status muted', title: 'Not traced yet' }, '○')
           : h('td', { class: 'status bad', title: r.status + (r.nEnds !== 2 ? ' (' + r.nEnds + ' ends)' : '') }, '⚠');
-      const twist = (k, has) => (has ? h('span', { class: 'twist' + (this.traceOpen.has(k) ? ' open' : ''), role: 'button', 'aria-expanded': String(this.traceOpen.has(k)),
-        title: this.traceOpen.has(k) ? 'Fold its axes away' : 'Show its axes (homologues a and b)',
+      const twist = (k, has, what = 'its axes (homologues a and b)') => (has ? h('span', { class: 'twist' + (this.traceOpen.has(k) ? ' open' : ''), role: 'button', 'aria-expanded': String(this.traceOpen.has(k)),
+        title: this.traceOpen.has(k) ? 'Fold ' + what + ' away' : 'Show ' + what,
         onclick: (ev) => { ev.stopPropagation(); if (this.traceOpen.has(k)) this.traceOpen.delete(k); else this.traceOpen.add(k); this.refreshTrace(); } }, '▸') : h('span', { class: 'twist none' }));
       const NCOL = 7; // eye, #, bar, Syn., Unsyn. a, Unsyn. b, status
       const hlKs = t.hl && !t.hl.axis ? t.hl.ks || new Set([t.hl.k]) : null, nHl = hlKs ? hlKs.size : 0;
@@ -3776,35 +4358,104 @@
       // changes (it used to widen when "none" took it, and every bar shifted: 2026-12-16, reported)
       const actMark = (k) => (k === activeK ? h('span', { class: 'actmark', title: (app.traceDrawingNew() ? 'The trace being drawn is ' : 'New traces go to ') + (k ? 'chromosome ' + k : 'no chromosome (unassigned)') }, '✎') : h('span', { class: 'actmark off', 'aria-hidden': 'true' }, '✎'));
       const activeTip = (k) => (k === activeK ? `\n✎ Active: ${app.traceDrawingNew() ? 'the trace being drawn is' : 'new traces' + (t.clickMode === 'paint' ? ' and Paint' : '') + ' go to'} ${k ? 'this chromosome' : 'no chromosome'}` : `\nClick to make it the active one: new traces${t.clickMode === 'paint' ? ' and Paint' : ''} go to ${k ? 'it' : 'no chromosome'}`);
-      rows.forEach((r) => {
+      // a chromosome's row (member: one of a multivalent's, shown indented when it is open, without its own ▸)
+      const chromRow = (r, member = false) => {
         const hlOn = !!(hlKs && hlKs.has(r.id));
         const facts = r.nSeg ? `\n${r.nSeg} segment${r.nSeg === 1 ? '' : 's'}, ${r.nGap ? r.nGap + ' gap' + (r.nGap === 1 ? '' : 's') + ' (' + fmtNum(r.gapLen) + ' µm)' : 'no gaps'}, ${r.nEnds} ends; ${(r.rel * 100).toFixed(1)}% of the SC length. [ and ] step through its segments` : '\nNot traced yet';
         const tip = (hlOn
           ? `Highlighted: with ✎ Edit traces on, Delete deletes ${nHl > 1 ? 'the ' + nHl + ' highlighted rows' : 'chromosome ' + r.id}; click again (or Esc) to let go. Ctrl+click adds or removes rows, Shift+click selects a range`
-          : `Click to highlight chromosome ${r.id} (with ✎ Edit traces on, Delete then deletes it). Ctrl+click adds it to the highlighted rows, Shift+click selects a range`) + activeTip(r.id) + facts;
-        const tr = h('tr', { 'data-label': r.id, class: [hlOn ? 'sel' : '', isShown(t, r.id) ? '' : 'hid', r.id === activeK ? 'act' : ''].filter(Boolean).join(' ') || null, title: tip },
+          : `Click to highlight chromosome ${r.id} (with ✎ Edit traces on, Delete then deletes it). Ctrl+click adds it to the highlighted rows, Shift+click selects a range`) + activeTip(r.id) + facts +
+          (member ? `\nPart of the multivalent ${multi.get(r.id).join(' + ')}: its own status here counts only its own segments` : '');
+        const tr = h('tr', { 'data-label': r.id, class: [member ? 'memrow' : '', hlOn ? 'sel' : '', isShown(t, r.id) ? '' : 'hid', r.id === activeK ? 'act' : ''].filter(Boolean).join(' ') || null, title: tip },
           eye(r.id, 'chromosome ' + r.id),
-          h('td', { class: 'id' }, twist(r.id, r.nSeg > 0), String(r.id), actMark(r.id)),
+          h('td', { class: 'id' }, member ? h('span', { class: 'twist none' }) : twist(r.id, r.nSeg > 0), String(r.id), actMark(r.id)),
           barCell(r.id, r),
           num(r.length), num(r.unA, 'un'), num(r.unB, 'un'),
           statusCell(r));
         tr.addEventListener('mousedown', (ev) => { if (ev.shiftKey || ev.ctrlKey || ev.metaKey) ev.preventDefault(); }); // no text selection
         tr.addEventListener('click', rowClick(r.id));
         tbody.append(tr);
-        // its axes, indented under it: each one's colour (its shade) and name; a click highlights it. Lengths and
-        // partners are in the tooltip.
-        if (!this.traceOpen.has(r.id)) return;
-        for (const x of axesOf.get(r.id) || []) {
-          const on = !!(t.hl && t.hl.axis === x.name), partners = x.partners || [];
-          const atr = h('tr', { class: 'axrow' + (on ? ' sel' : '') + (isShown(t, r.id) ? '' : ' hid'),
-            title: `Axis ${x.name}: ${fmtNum(x.syn)} µm synapsed, ${fmtNum(x.un)} µm unpaired, ${fmtNum(x.total)} µm in all` + (partners.length ? '; paired with ' + partners.join(', ') : '') + (x.self ? '. It is paired with itself somewhere: check the rails at its joins' : '') +
-              '\n' + (on ? 'Highlighted: with ✎ Edit traces on, Delete deletes its unpaired stretches; click again (or Esc) to let go' : 'Click to highlight axis ' + x.name + ' (with ✎ Edit traces on, Delete then deletes its unpaired stretches)') },
-            h('td', { class: 'eye' }),
-            h('td', { class: 'axname', colspan: NCOL - 1 }, h('i', { class: 'axcol', style: { background: railColor(x.k, x.r, t) } }), x.name, x.self ? h('span', { class: 'bad' }, ' ⚠') : null));
-          atr.addEventListener('click', () => app.traceHighlight(x.k, x.name));
-          tbody.append(atr);
-        }
-      });
+      };
+      // a multivalent's row: "1 + 2", one eye for all of them, one cartoon, its lengths summed, its status as one trace
+      const groupRow = (g, rs) => {
+        const gk = g[0], shown = g.every((k) => isShown(t, k)), hlOn = !!(hlKs && g.every((k) => hlKs.has(k))), act = g.includes(activeK) ? activeK : null;
+        const syn = rs.reduce((s, r) => s + r.length, 0), un = rs.reduce((s, r) => s + (r.unA || 0) + (r.unB || 0), 0);
+        const st = groupStatus(t, new Set(g)), gl = loops.filter((x) => x.traces.some((k) => g.includes(k)));
+        const eb = h('button', { type: 'button', class: 'eyebtn' + (shown ? '' : ' off'), 'aria-pressed': String(shown), 'aria-label': (shown ? 'Hide' : 'Show') + ' chromosomes ' + g.join(', '),
+          title: (shown ? 'Shown: click to hide' : 'Hidden (all or some): click to show') + ` chromosomes ${g.join(', ')} in all views`,
+          onclick: (ev) => { ev.stopPropagation(); for (const k of g) app.traceSetShown(k, !shown); } });
+        eb.innerHTML = shown ? EYE_SVG : EYE_OFF_SVG;
+        const status = gl.length ? h('td', { class: 'status bad', title: 'An axis closes into a loop, with no ends (' + gl.map((x) => x.name).join(', ') + '): check its joins' }, '⚠')
+          : st === 'ok' ? h('td', { class: 'status ok', title: 'One multivalent: all its parts joined, every split with both axes' }, '✓')
+            : h('td', { class: 'status bad', title: 'As one multivalent: ' + st }, '⚠');
+        const tr = h('tr', { 'data-group': g.join(' '), class: ['grouprow', hlOn ? 'sel' : '', shown ? '' : 'hid', act != null ? 'act' : ''].filter(Boolean).join(' '),
+          title: `Multivalent: chromosomes ${g.join(', ')}, joined where their homologues switch partners.\n` +
+            (hlOn ? 'Highlighted: with ✎ Edit traces on, Delete deletes all of them; click again (or Esc) to let go' : 'Click to highlight them all (with ✎ Edit traces on, Delete then deletes them); Ctrl+click adds them to the highlighted rows') +
+            (act != null ? `\n✎ Active: chromosome ${act}` : `\nClick to make chromosome ${gk} the active one`) + '\n▸ shows its homologues; click a number to highlight that chromosome and make it the active one' },
+          h('td', { class: 'eye' }, eb),
+          h('td', { class: 'id' }, twist(gk, true, 'its homologues'), h('span', { class: 'lanenums' }, ...g.map((k) => h('span', { class: 'lanenum' + (k === activeK ? ' act' : '') + (hlKs && hlKs.has(k) && !hlOn ? ' sel' : ''), role: 'button',
+            title: `Chromosome ${k}: the ${['first', 'second', 'third', 'fourth', 'fifth', 'sixth'][g.indexOf(k)] || 'next'} lane in the bar. Click to highlight it and make it the active one (new traces go to it); Ctrl+click adds it to the highlighted rows` + (k === activeK ? '\n✎ Active' : ''),
+            onclick: (ev) => { ev.stopPropagation(); rowClick(k)(ev); } }, String(k)))), act != null ? h('span', { class: 'actmark', title: (app.traceDrawingNew() ? 'The trace being drawn is ' : 'New traces go to ') + 'chromosome ' + act }, '✎') : h('span', { class: 'actmark off', 'aria-hidden': 'true' }, '✎')),
+          groupBarCell(g, rs),
+          num(syn), h('td', { class: 'un', colspan: 2, title: 'Unpaired axes in all: ' + rs.map((r) => `${r.id}a ${fmtNum(r.unA || 0)}, ${r.id}b ${fmtNum(r.unB || 0)}`).join('; ') + ' µm' }, un ? fmtNum(un) : ''),
+          status);
+        tr.addEventListener('mousedown', (ev) => { if (ev.shiftKey || ev.ctrlKey || ev.metaKey) ev.preventDefault(); });
+        tr.addEventListener('click', (ev) => {
+          t.anchor = null;
+          const how = ev.ctrlKey || ev.metaKey ? 'add' : null, keep = g.includes(t.active) ? t.active : gk;
+          if (!how && app.traceDrawingNew()) app.traceDigit(keep, false, true);
+          app.traceHighlightGroup(g, how);
+        });
+        tbody.append(tr);
+      };
+      // A homologue's row under ▸ (2026-12-17, requested: in a multivalent the chromosome numbers say little; the
+      // homologues are what is clear): its name, a bar of it end to end (its own shade on top; where synapsed, the
+      // shade of what it pairs with there underneath; where unpaired, a thin line), its synapsed and unpaired
+      // lengths, and ⚠ if it closes into a loop, pairs with itself, or is in pieces. The bar is the colour control
+      // of the chromosome it is named after (its two homologues are that colour's two shades).
+      const homologRow = (x, hiddenRow) => {
+        const on = !!(t.hl && t.hl.axis === x.name), partners = x.partners || [], S = strips.get(x) || [], own = railColor(x.k, x.r, t);
+        const HC = homologsNow(t), custom = !!(t.colors && t.colors[x.k]);
+        const bar = h('label', { class: 'lbar pick', onclick: (ev) => ev.stopPropagation(),
+          oncontextmenu: (ev) => { ev.preventDefault(); ev.stopPropagation(); if (custom) app.traceSetColor(x.k, null); },
+          title: `Homologue ${x.name} end to end: its own shade on top; where it is synapsed, the shade of the homologue it pairs with there underneath; where unpaired, a thin line.` +
+            (partners.length ? ` It pairs with ${partners.join(', ')}.` : '') + `\nClick to change the colour of chromosome ${x.k} (its two homologues are that colour's two shades)` + (custom ? '. Right-click: back to its usual colour' : '') });
+        let pos = 0;
+        S.forEach((blocks, j) => {
+          if (j) pos += GAP;
+          for (const b of blocks) {
+            if (b.len <= 0) continue;
+            if (b.syn) {
+              bar.append(h('i', { class: 'syn sa', style: { left: pc(pos), width: pc(b.len), background: own } }));
+              bar.append(h('i', { class: 'syn sb', style: { left: pc(pos), width: pc(b.len), background: b.e != null ? homologColor(t, HC, b.e, b.k, otherAx(b.r)) : own }, title: b.partner ? 'paired with ' + b.partner : '' }));
+            } else bar.append(h('i', { class: 'una', style: { left: pc(pos), width: pc(b.len), background: own } }));
+            pos += b.len;
+          }
+        });
+        let from;
+        bar.append(h('input', { type: 'color', value: Colormaps.rgbToHex(...chromRGB(x.k, t)), 'aria-label': `Colour of chromosome ${x.k}`,
+          onclick: (ev) => { ev.stopPropagation(); from = (t.colors && t.colors[x.k]) || null; },
+          oninput: (ev) => app.traceSetColor(x.k, ev.target.value, { live: true }),
+          onchange: (ev) => app.traceSetColor(x.k, ev.target.value, { from }) }));
+        const bad = x.loop ? 'It closes into a loop, with no ends: a linear chromosome cannot, so check its joins' : x.self ? 'It is paired with itself somewhere: check the rails at its joins' : S.length > 1 ? `It is in ${S.length} pieces: a gap along it is not joined` : null;
+        const atr = h('tr', { class: 'axrow' + (on ? ' sel' : '') + (hiddenRow ? ' hid' : ''),
+          title: `Homologue ${x.name}: ${fmtNum(x.syn)} µm synapsed, ${fmtNum(x.un)} µm unpaired, ${fmtNum(x.total)} µm in all` + (x.members.length > 1 ? `; it runs as ${x.members.join(', ')}` : '') + (partners.length ? '; paired with ' + partners.join(', ') : '') + (bad ? '. ⚠ ' + bad : '') +
+            '\n' + (on ? 'Highlighted: with ✎ Edit traces on, Delete deletes its unpaired stretches; click again (or Esc) to let go' : 'Click to highlight homologue ' + x.name + ' (with ✎ Edit traces on, Delete then deletes its unpaired stretches)') },
+          h('td', { class: 'eye' }),
+          h('td', { class: 'axname' }, h('i', { class: 'axcol', style: { background: own } }), x.name),
+          h('td', { class: 'bar' }, bar),
+          num(x.syn), h('td', { class: 'un', colspan: 2 }, x.un ? fmtNum(x.un) : ''),
+          bad ? h('td', { class: 'status bad', title: bad }, x.loop ? '⚠' : '⚠') : h('td', { class: 'status ok', title: 'One line, end to end' }, '✓'));
+        atr.addEventListener('click', () => app.traceHighlight(x.k, x.name));
+        tbody.append(atr);
+      };
+      for (const en of entries) {
+        if (en.g) groupRow(en.g, en.rs); else chromRow(en.r);
+        // open: the homologues of the multivalent or of the chromosome, indented under it
+        if (!this.traceOpen.has(en.key)) continue;
+        const hiddenRow = en.g ? en.g.every((k) => !isShown(t, k)) : !isShown(t, en.r.id);
+        for (const x of homologsOpen.get(en.key) || []) homologRow(x, hiddenRow);
+      }
       // the unassigned pieces ("none"): always there. A row like the others: a
       // click highlights them and makes "no chromosome" the active one (new traces are then unassigned); [ and ]
       // step through them, longest first
@@ -3829,7 +4480,7 @@
         h('td', { class: 'add', colspan: NCOL }, '＋ New chromosome', h('span', { class: 'muted' }, ' ' + nextK)));
       addRow.addEventListener('click', () => app.traceNewChromosome());
       tbody.append(addRow);
-      const allOpen = rows.filter((r) => r.nSeg).every((r) => this.traceOpen.has(r.id));
+      const allOpen = entries.filter((en) => en.g || en.r.nSeg).every((en) => this.traceOpen.has(en.key));
       // the eye in the heading shows or hides all the trace lines at once (key T), as the "Show traces" tick did
       const allEye = h('button', { type: 'button', class: 'eyebtn' + (t.visible ? '' : ' off'), 'aria-pressed': String(t.visible), 'aria-label': (t.visible ? 'Hide' : 'Show') + ' all traces',
         title: (t.visible ? 'All traces shown: click to hide them all' : 'All traces hidden: click to show them') + ' (key T), e.g. to look at the image underneath. The eyes below hide single chromosomes, or the unassigned pieces.',
@@ -3837,8 +4488,8 @@
       allEye.innerHTML = t.visible ? EYE_SVG : EYE_OFF_SVG;
       const heads = [
         h('th', { class: 'eye' }, allEye),
-        h('th', { class: 'id', title: allOpen ? 'Fold every chromosome\'s axes away' : 'Show every chromosome\'s axes', onclick: () => { if (allOpen) this.traceOpen.clear(); else for (const r of rows) if (r.nSeg) this.traceOpen.add(r.id); this.refreshTrace(); } }, h('span', { class: 'twist' + (allOpen ? ' open' : '') }, '▸'), '#'),
-        h('th', { class: 'bar', title: 'Length to one scale: synapsed solid, unpaired axes a (top edge, lighter) and b (bottom edge, darker) as thin lines going on from it. Click a bar to change that chromosome\'s colour' }),
+        h('th', { class: 'id', title: allOpen ? 'Fold every chromosome\'s axes away' : 'Show every chromosome\'s axes', onclick: () => { if (allOpen) this.traceOpen.clear(); else for (const en of entries) if (en.g || en.r.nSeg) this.traceOpen.add(en.key); this.refreshTrace(); } }, h('span', { class: 'twist' + (allOpen ? ' open' : '') }, '▸'), '#'),
+        h('th', { class: 'bar', title: 'Length to one scale: a synapsed stretch as its two rails, a over b, each in the shade of the homologue on it; unpaired axes a (top edge) and b (bottom edge) as thin lines going on from them. Follow a shade to follow a homologue, also across partner switches. Click a bar to change that chromosome\'s colour' }),
         h('th', { title: 'Length of the synapsed part (the SC), gap links included, µm' }, 'Syn. µm'),
         h('th', { class: 'un', title: 'Length of unpaired axis a (where the trace splits), µm' }, 'Unsyn. a'),
         h('th', { class: 'un', title: 'Length of unpaired axis b, µm' }, 'Unsyn. b'),
@@ -3985,6 +4636,10 @@
           this.traceSaveBtn = h('button', { onclick: () => app.saveTraces() }, 'Save'),
           h('button', { onclick: () => app.saveTracesAs({ unassigned: !!this.sntUnassigned }), title: 'Save the traces as a new SNT (Fiji) .traces file: choose its name and folder. One path per chromosome, named "Chromosome N". Save then keeps writing to that file. (Ctrl+Shift+S)' }, 'Save as…'),
           open),
+        h('div', { class: 'btns' },
+          h('button', { onclick: () => app.saveHomologsAs(),
+            title: 'For measuring along each homologue, e.g. where HEI10 foci lie on it and how far apart they are: a second .traces file with one path per homologue ("Homologue 3a"), end to end through its synapsed stretches and unpaired axis alike, so it does not break where the chromosome splits. After a partner switch it goes on along the other chromosome ("Homologue 3a + 5b"). Each synapsed stretch is in it twice, once per homologue, on the same points.\n\nThe traces themselves are saved as before (Save); SynaptoSnap does not open this file as traces. The Homologue paths table (Tables, below) has the same lines with the distance along each and whether each point is synapsed.' },
+          'Save homologues…')),
         check('Save as… includes unassigned pieces', !!this.sntUnassigned, (v) => { this.sntUnassigned = v; }, 'Also save the pieces not assigned to a chromosome, as paths named "Unassigned piece N". Save to the file the trace came from always includes them, so nothing is dropped from it.'));
       this.refreshTraceFile();
     },
@@ -4090,16 +4745,9 @@
       const app = this.app;
       app.tool = app.tool === 'trace' ? null : 'trace';
       app.traceEditOff();
-      const box = $('#projXY');
-      if (app.tool === 'trace' && app.view === '3d') {
-        // edit from 3D: show all traces on an XY max projection, and remember to undo that on leaving
-        if (!app.projectXY) this.traceProjAuto = true;
-        app.projectXY = true; box.checked = true; app.displayVersion++; app.setView('xy');
-      } else if (app.tool !== 'trace' && this.traceProjAuto) {
-        // leaving Edit mode: back to single slices, unless max projection was switched off and on again by hand meanwhile
-        this.traceProjAuto = false;
-        if (app.projectXY) { app.projectXY = false; if (app.view !== 'ortho') box.checked = false; app.displayVersion++; app.requestRender('2d'); }
-      }
+      // Switching editing on or off leaves the view as it is: the view (3D, Slice, Ortho), Max projection, zoom and pan
+      // (2026-12-17, requested). Until then, editing from 3D switched to Slice with Max projection on, and leaving
+      // switched the projection off again. In 3D a click selects and joins traces; points are placed in Slice or Ortho.
       this.syncTool();
       this.refreshTrace();
       app.requestRender();
@@ -4146,6 +4794,29 @@
       if (!rows.length) return app.toast('No chromosomes assigned yet');
       const cols = [['name', 'axis'], [(r) => r.traces.join(' '), 'traces'], ['syn', 'synapsed_um'], ['un', 'unsynapsed_um'], ['total', 'total_um'], [(r) => r.partners.join(' '), 'paired_with']];
       this.saveCSV(toCSV(rows, cols), (app.vol ? app.vol.name : 'volume') + '_axis_lengths.csv');
+    },
+    /**
+     * Homologue paths (2026-12-17): every point of each homologue end to end (homologPaths), with the distance along
+     * it from its first point, so a focus found next to a point is at that distance along its homologue, and two foci
+     * on one homologue are the difference apart, across synapsed stretches and unpaired axes alike.
+     */
+    exportHomologPaths() {
+      const app = this.app, t = app.trace;
+      if (!t) return;
+      const H = homologPaths(t), rows = [];
+      if (!H.length) return app.toast('No chromosomes assigned yet');
+      for (const x of H) {
+        const also = x.members.filter((m) => m !== String(x.k) + x.r).join(' ');
+        x.parts.forEach((q, j) => {
+          let s = 0;
+          q.pts.forEach((p, m) => {
+            if (m) s += Math.hypot(p[0] - q.pts[m - 1][0], p[1] - q.pts[m - 1][1], p[2] - q.pts[m - 1][2]);
+            rows.push({ h: x.name, also, part: j + 1, m, s, x: p[0], y: p[1], z: p[2], syn: q.syn[m] ? 1 : 0, on: q.on[m] || '' });
+          });
+        });
+      }
+      this.saveCSV(toCSV(rows, [['h', 'homologue'], ['also', 'continues_as'], ['part', 'part'], ['m', 'point'], ['s', 'distance_um'], ['x', 'x_um'], ['y', 'y_um'], ['z', 'z_um'], ['syn', 'synapsed'], ['on', 'on_chromosome']]),
+        (app.vol ? app.vol.name : 'volume') + '_homologue_paths.csv');
     },
     exportTraceCoords() {
       const app = this.app, t = app.trace;
