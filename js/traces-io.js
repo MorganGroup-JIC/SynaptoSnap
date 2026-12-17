@@ -29,11 +29,15 @@
     }
     return { text: new TextDecoder().decode(buf), gzip: false };
   }
-  /** Import button: the browser's file dialog with a handle on the file where there is one (Chrome / Edge). */
-  async function pickTraces(app, o = {}) {
-    // with nuclei defined (Analyze › Nuclei), several files at once: each goes to the nucleus its paths lie in
-    const multi = o.multi != null ? o.multi : !!(app.nucOpenTraces && app._nuc && app._nuc.list.length);
-    const many = (items) => (multi && app.nucOpenTraces ? app.nucOpenTraces(items) : app.openTracesFile(items[0].file, items[0].handle || null));
+  /**
+   * Open .traces… (I/O tab): the browser's file dialog, one file or several, with a handle on each where there is one
+   * (Chrome / Edge). The same as dropping them on the window: several files, or any file once there are nuclei regions,
+   * go each to the nucleus whose region holds it (nuclei.js nucOpenTraces); one file with no regions becomes the image's
+   * trace (openTracesFile). Until 2026-12-17 the I/O tab also had "Open trace files…", which always went to nuclei.
+   */
+  async function pickTraces(app) {
+    const multi = true;
+    const many = (items) => (items.length > 1 && app.nucOpenTraces ? app.nucOpenTraces(items) : app.openTracesFile(items[0].file, items[0].handle || null));
     if (window.showOpenFilePicker) {
       try {
         const hs = await window.showOpenFilePicker({ multiple: multi, types: [{ description: 'SNT traces (Fiji)', accept: { 'application/octet-stream': ['.traces', '.xml'] } }] });

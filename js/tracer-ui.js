@@ -3,6 +3,17 @@
   /** Show / hide icons for the eye column (static markup). */
   const EYE_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
   const EYE_OFF_SVG = EYE_SVG.replace('</svg>', '<path d="M3 3l18 18"/></svg>');
+  /** Icons for the tracing toolbar (static markup; outline, in the text colour). */
+  const svgIcon = (body) => '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + body + '</svg>';
+  const TOOL_ICON = {
+    edit: svgIcon('<path d="M4 20l1.2-4.6L15.6 5a2 2 0 0 1 2.8 0l.6.6a2 2 0 0 1 0 2.8L8.6 18.8z"/><path d="M13.8 6.8l3.4 3.4"/>'),
+    trace: svgIcon('<path d="M4.5 18.5c2.5-5 5-1 7.5-5.5s4-6.5 7.5-7"/><circle cx="4.5" cy="18.5" r="1.6" fill="currentColor"/><circle cx="12" cy="13" r="1.6" fill="currentColor"/><circle cx="19.5" cy="6" r="1.6" fill="currentColor"/>'),
+    erase: svgIcon('<path d="M10 20h10"/><path d="M4.6 14.6l8.8-8.8a2 2 0 0 1 2.8 0l2 2a2 2 0 0 1 0 2.8L10 19H7.4z"/><path d="M8.4 10.8l4.8 4.8"/>'),
+    select: svgIcon('<path d="M6 4l12 7.2-5.3 1.4L10 18z"/><path d="M12.7 12.6l4.3 5.4"/>'),
+    guide: svgIcon('<path d="M4 17c4-7 9 1 16-9" stroke-width="6" opacity=".28"/><path d="M4 17c4-7 9 1 16-9"/>'),
+    paint: svgIcon('<path d="M5.5 11.5l6-6 7 7-6 6a2 2 0 0 1-2.8 0l-4.2-4.2a2 2 0 0 1 0-2.8z"/><path d="M5.5 11.5h13"/><path d="M20 15.5c.9 1.3 1.2 2.2.6 3-.5.7-1.6.6-2-.2-.4-.8 0-1.6 1.4-2.8z" fill="currentColor"/>'),
+    route: svgIcon('<circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M7 18h5.5a3 3 0 0 0 0-6h-1a3 3 0 0 1 0-6H17"/>'),
+  };
   /** "chromosome 3", "chromosomes 3 and 5", "chromosomes 2, 3 and 5"; 0 is "the unassigned pieces". */
   const chromList = (ks) => { const all = [...ks], l = all.filter((k) => k > 0).sort((a, b) => a - b), parts = []; if (l.length) parts.push(l.length === 1 ? 'chromosome ' + l[0] : 'chromosomes ' + l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1]); if (all.includes(0)) parts.push('the unassigned pieces'); return parts.join(' and '); };
   const css = (rgb) => `rgb(${Math.round(rgb[0] * 255)},${Math.round(rgb[1] * 255)},${Math.round(rgb[2] * 255)})`;
@@ -405,19 +416,18 @@
     for (const h of list) h.partners = h.partnerIds.map((c) => byC.get(c).name).sort();
     return list.sort((p, q) => p.k - q.k || (p.name < q.name ? -1 : 1));
   }
-  const MODES = [['trace', 'Trace', 'Click points along a chromosome: the stretch between clicks follows the image (as in Fiji SNT), also over existing traces. Click near a trace\'s end (or Shift+click it anywhere) and then a point to extend it; then another trace\'s end to join them. While drawing or extending, Shift+click goes in a straight line to exactly where you click (where a stretch cannot find its way through the image). Esc, Enter, a double-click, a right-click or a click on the last point finishes.'],
-    ['erase', 'Erase', 'Drag over traces to erase the part under the brush; a trace erased in the middle becomes two. Click a trace to erase all of it. Ctrl+Z restores.'],
-    ['select', 'Select', 'Click a segment or gap, then assign it (Assign to, or a number key), mark it synapsed or an axis, or delete it']];
-  // Under "More tools": Guide always. Paint and Route work on pieces (an automatic trace's confident tracks and the gaps
+  const MODES = [['trace', 'Trace', 'Click points along a chromosome: the stretch between clicks follows the image (as in Fiji SNT), also over existing traces. Click near a trace\'s end (or Shift+click it anywhere) and then a point to extend it; then another trace\'s end to join them. While drawing or extending, Shift+click goes in a straight line to exactly where you click (where a stretch cannot find its way through the image). A click on a junction (the bar across a ladder\'s end) starts the strand it still lacks. Esc, Enter, a double-click, a right-click or a click on the last point finishes. On the max projection the depth of each click follows the track; a single slice (Max projection off) is a little more accurate.'],
+    ['erase', 'Erase', 'Drag over traces to erase the part under the brush; a trace erased in the middle becomes two. Click a trace to erase all of it. The eraser reaches as far as the dashed circle (Eraser radius, or Shift+scroll over a view); on a single slice only traces near the slice are erased. Shift+drag pans; Ctrl+Z restores.'],
+    ['select', 'Select', 'Click a segment or gap, then assign it (Assign to, or a number key), mark it synapsed or an axis, or delete it (keys 1–9 assign, 0 unassigns, Delete removes)']];
+  // After a separator in the toolbar: Guide always. Paint and Route work on pieces (an automatic trace's confident tracks and the gaps
   // it found, or unassigned pieces), so they show only when the trace has such pieces (or one of them is in use):
   // tracePieces. Link (a straight join between two ends) was dropped on 2026-12-16: Trace's Shift+click draws the same
   // straight stretch, and a link became a plain segment once saved anyway.
-  const MORE_MODES = [['guide', 'Guide', 'Drag along the true course of a chromosome in an XY view: it is re-traced from the image inside the band you paint, replaces the active chromosome\'s segments in that band, and joins the pieces at both ends. With Unassign (0) it unassigns everything in the band. Shift+drag (or middle/right drag) pans.'],
+  const MORE_MODES = [['guide', 'Guide', 'Drag along the true course of a chromosome in an XY view: it is re-traced from the image inside the band you paint, replaces the active chromosome\'s segments in that band, and joins the pieces at both ends. Start and end on its pieces. On a single slice the new trace stays near the slice (draw a track that dives away on the slice where it continues); on the max projection the depth comes from the image. With Unassign (0) it unassigns everything in the band. Shift+drag (or middle/right drag) pans.'],
     ['paint', 'Paint', 'Click a piece to give the whole of it (an automatic confident track, or an unassigned piece) to the active chromosome (Alt+click = one segment only)'],
     ['route', 'Route', 'Click along a chromosome: the smoothest path through the existing pieces between consecutive clicks is assigned to the active chromosome, across the gaps the automatic tracer found. Where no path exists, the two pieces are linked directly.']];
   /** Has the trace pieces for Paint, Route, Gap on/off and Unassign all: it is automatic, or has unassigned segments or automatic gap bridges? */
   const tracePieces = (t) => (t.mode !== 'manual' && t.mode !== 'imported') || t.edges.some((_, i) => !t.edgeChrom[i] && !t.edgeChrom2[i]) || t.bridges.some((b) => !b.user);
-  const MODE_NAME = Object.fromEntries([...MODES, ...MORE_MODES].map(([m, l]) => [m, l]));
 
   // ------------------------------------------------------------------ hand-edit geometry
   const d3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -1373,13 +1383,44 @@
       this.traceSummary();
       this.ui.showTab && this.ui.showTab('analyze');
       if (this.tool !== 'trace') this.ui.toggleTraceEdit(); else { this.ui.refreshTrace(); this.requestRender(); }
-      this.toast(`Tracing by hand on "${img.name}"${this.nucRole && img === this.nucRole('ZYP1') ? " (the ZYP1 channel under Channels, Analyze › Nuclei)" : img === this.traceSCChannel() ? " (the most line-like channel, so most likely the SC / ZYP1 channel)" : ""} — if that is not the SC (ZYP1) channel, pick it under "Trace on" in the Edit panel. Click points along a chromosome with Trace. You can start the automatic trace at any time; your drawn segments are kept.`, 'warn');
+      this.toast(`Tracing by hand on "${img.name}"${this.nucRole && img === this.nucRole('ZYP1') ? " (labelled ZYP1 in Layers)" : img === this.traceSCChannel() ? " (the most line-like channel, so most likely the SC / ZYP1 channel)" : ""} — if that is not the SC (ZYP1) channel, pick it under "Trace on" in the Edit panel. Click points along a chromosome with Trace. You can start the automatic trace at any time; your drawn segments are kept.`, 'warn');
     },
     traceSummary() {
       const t = this.trace;
       if (!t) return null;
       t.summary = this.tracer.summarize(t);
       return t.summary;
+    },
+    /**
+     * A new voxel size (f: new / old voxel size along x, y, z; App.rescaleUm): trace t's points are kept in µm, so they
+     * are scaled to stay on the same voxels, and its lengths are measured again. Its undo steps too (they share, or
+     * keep, edges, bridges and gap candidates; each object is scaled once, and point arrays are replaced, never changed
+     * in place, as several objects can share one), and a click waiting for the next. In place; t need not be the trace
+     * being edited. It then counts as changed: its .traces file has the old µm and voxel size.
+     */
+    traceRescale(t, f) {
+      if (!t) return;
+      const S = (p) => (Array.isArray(p) && p.length === 3 ? [p[0] * f[0], p[1] * f[1], p[2] * f[2]] : p);
+      // a length along a path, scaled as its ends' distance (exact for a straight bridge; close for a gently bent one)
+      const relen = (len, a0, b0, a1, b1) => { const d0 = a0 && b0 ? d3(a0, b0) : 0; return len != null && d0 > 0 ? len * d3(a1, b1) / d0 : len; };
+      if (t.nodes instanceof Map) for (const [k, p] of t.nodes) t.nodes.set(k, S(p));
+      else for (const k of Object.keys(t.nodes || {})) t.nodes[k] = S(t.nodes[k]);
+      const edges = new Set(t.edges || []), bridges = new Set(t.bridges || []), gaps = new Set(t.gapCands || []), tips = new Set([t.tip]);
+      for (const s of t.undo || []) {
+        (s.edges || []).forEach((e) => edges.add(e)); (s.bridges || []).forEach((b) => bridges.add(b)); (s.gaps || []).forEach((g) => gaps.add(g)); tips.add(s.tip);
+      }
+      for (const e of edges) if (e && e.pts) { e.pts = e.pts.map(S); e.length = polyLen(e.pts); }
+      for (const b of bridges) if (b && b.pa && b.pb) { const pa = S(b.pa), pb = S(b.pb); b.length = relen(b.length, b.pa, b.pb, pa, pb); b.pa = pa; b.pb = pb; }
+      for (const g of gaps) if (g && g.pa && g.pb) { const pa = S(g.pa), pb = S(g.pb); g.d = relen(g.d, g.pa, g.pb, pa, pb); g.pa = pa; g.pb = pb; }
+      for (const x of tips) if (x && x.p) x.p = S(x.p);
+      t.sugg = null;
+      t.edits = (t.edits || 0) + 1;   // unsaved: Save writes the new voxel size and µm
+      t.summary = this.tracer.summarize(t);
+    },
+    /** Drop a suggestions reference made with the old voxel size (stopping it if it is still running): it is made again when needed. */
+    traceDropRef(R) {
+      if (R && R.worker) { try { R.worker.w.terminate(); } catch (e) { /* gone */ } }
+      return null;
     },
     traceSnapshot() {
       const t = this.trace;
@@ -3545,30 +3586,71 @@
       const app = this.app;
       this.anaForms.trace = new OpForm(this, ANALYSIS_DEFS.trace, { noDesc: true, applyLabel: 'Trace chromosomes', onApply: (inp, p) => app.runTrace(inp, p) });
       this.traceRes = h('div', { class: 'result' });
-      // Tracing by hand comes first; the automatic pipeline (experimental) is folded away at the bottom, like More tools
+      // Tracing by hand comes first (the toolbar); the automatic pipeline (experimental) is folded away at the bottom
       const auto = h('details', { class: 'moretools trace-auto' },
-        explain(h('summary', null, 'Automatic tracing (experimental)'), 'Separates N tangled tracks such as synaptonemal complexes (ZYP1, SYCP1) at pachytene. Give it the raw image: it builds a ridge mask, skeletonises it and joins the pieces through crossings and gaps.\n\n' +
+        explain(h('summary', null, 'Automatic tracing'), 'Experimental. Separates N tangled tracks such as synaptonemal complexes (ZYP1, SYCP1) at pachytene. Give it the raw image: it builds a ridge mask, skeletonises it and joins the pieces through crossings and gaps.\n\n' +
           'Sparse nuclei are separated automatically; for dense ones it finds the confident track pieces and you assemble them with Trace or Paint. Experimental: check everything it gives. Traces drawn by hand are kept, and its pieces are added unassigned.'),
         this.anaForms.trace.el);
+      // (Its ⓘ also holds what was under the "Assemble & correct" heading, which went on 2026-12-16; opening and saving
+      // traces moved to the I/O tab.)
       return h('details', { class: 'section', open: true },
-        explain(h('summary', null, 'Chromosome tracing (SC / filaments)'), 'Trace chromosomes by hand: ✎ Trace by hand, pick a chromosome number, and click points along it; the stretch between clicks follows the image. Click near a trace\'s end to extend it, or two ends to join them.\n\n' +
-          'Open .traces loads paths traced in Fiji SNT (or saved from here). Click a row of the tables to highlight that chromosome or axis; Delete then deletes it.\n\n' +
+        explain(h('summary', null, 'Chromosome tracing'), 'Synaptonemal complexes, or any filaments. The toolbar at the top: ✎ switches editing on and off (with no trace yet, it starts one by hand); then the click actions, Trace, Erase and Select, and Guide (plus Paint and Route when the trace has automatic or unassigned pieces). Hover over each for what it does. Opening and saving .traces files (Fiji SNT) is in the I/O tab.\n\n' +
+          'Trace follows the image between clicks. Where chromosomes are crowded, click every 2–3 µm and at sharp turns: clicks further apart may cut across to a neighbouring track (Ctrl+Z and click a point in between). Click near a trace\'s end to extend it, or two ends to join them.\n\n' +
+          'On a single slice a click snaps to the track within ±0.2 µm of the slice; on the max projection it takes the brightest depth. Editing from 3D shows an XY max projection; switch to Ortho or 3D to check crossings in depth.\n\n' +
+          'Click a row of the table to highlight that chromosome (Ctrl / Shift+click: several), or an axis under ▸; with editing on, Delete deletes it. Unassign (0) takes segments off their chromosome but keeps them in the trace, muted; Erase removes them from the trace altogether.\n\n' +
           'Automatic tracing, at the bottom of this section, is experimental.'),
-        h('div', { class: 'btns' }, this.traceHandBtn = h('button', {
-          class: 'primary',
-          title: 'Start tracing by hand on the SC channel: pick a chromosome number and click points along it; the stretch between clicks follows the image.',
-          onclick: () => app.traceStartManual(),
-        }, '✎ Trace by hand'), h('button', {
-          title: 'Load paths traced in Fiji SNT (or saved from here) on this image — e.g. a ground truth. Paths named "Chr 1", "Chr 2"… become those chromosomes. In Chrome and Edge, Save then writes your changes back to this file.',
-          onclick: () => SNTTraces.pickTraces(app),
-        }, 'Open .traces (SNT)…')),
         this.traceRes, auto);
+    },
+    /**
+     * The tracing toolbar, at the top of the section (2026-12-16): ✎ switches editing on and off (with no trace yet it
+     * starts one by hand), then the click actions as icons, what each does in its hover text. Picking a click action
+     * with editing off switches editing on with it. Paint and Route only when the trace has pieces (tracePieces).
+     */
+    traceToolBar() {
+      const app = this.app, t = app.trace, editing = app.tool === 'trace';
+      const bar = h('div', { class: 'tool-bar', role: 'toolbar', 'aria-label': 'Tracing tools' });
+      const btn = (icon, label, tip, on, onclick, off) => { const b = h('button', { type: 'button', class: 'tool-ic' + (on ? ' on' : ''), title: tip, 'aria-label': label, 'aria-pressed': String(!!on), disabled: off || null, onclick }); b.innerHTML = icon; return b; };
+      if (!t) {
+        // no trace yet: ✎ and Trace start one by hand; the rest wait for something to work on
+        const start = 'starts a trace by hand on the SC channel (ZYP1): click points along a chromosome, and the stretch between clicks follows the image. To work on traces made in Fiji SNT, open their .traces file in the I/O tab.';
+        bar.append(btn(TOOL_ICON.edit, 'Trace by hand', 'Trace by hand: ' + start, false, () => app.traceStartManual()), h('span', { class: 'tool-sep' }));
+        MODES.forEach(([m, l, tip]) => bar.append(m === 'trace' ? btn(TOOL_ICON[m], l, l + ': ' + start, false, () => app.traceStartManual()) : btn(TOOL_ICON[m], l, l + ': ' + tip + ' (Nothing traced yet.)', false, null, true)));
+        bar.append(h('span', { class: 'tool-sep' }), btn(TOOL_ICON.guide, 'Guide', 'Guide: ' + MORE_MODES[0][2] + ' (Nothing traced yet.)', false, null, true));
+        return bar;
+      }
+      bar.append(btn(TOOL_ICON.edit, editing ? 'Stop editing' : 'Edit traces', editing ? 'Editing: click tracks in any view. Click here, or press Esc, to stop.' : 'Edit traces: switch editing on, with the click action picked on the right.', editing, () => this.toggleTraceEdit()));
+      bar.append(h('span', { class: 'tool-sep' }));
+      const pick = (m) => {
+        if (app.tool === 'trace') return this.tracePickMode(m);
+        t.clickMode = m; t.anchor = null; t.linkFrom = null; t.tip = null; if (m !== 'select') t.sel = null;
+        this.toggleTraceEdit();
+      };
+      // with editing off, the click action ✎ goes back to is outlined (.cur)
+      const tool = ([m, l, tip]) => {
+        const b = btn(TOOL_ICON[m], l, l + ': ' + tip + (editing ? '' : ' (Switches editing on.)'), editing && t.clickMode === m, () => pick(m));
+        if (!editing && t.clickMode === m) b.classList.add('cur');
+        return b;
+      };
+      MODES.forEach((d) => bar.append(tool(d)));
+      const more = MORE_MODES.filter(([m]) => m === 'guide' || tracePieces(t) || t.clickMode === m);
+      bar.append(h('span', { class: 'tool-sep' }));
+      more.forEach((d) => bar.append(tool(d)));
+      return bar;
+    },
+    /** Switch the click action while editing. */
+    tracePickMode(m) {
+      const app = this.app, t = app.trace;
+      t.clickMode = m; t.anchor = null; t.linkFrom = null; t.tip = null; app.traceHoverAt = null;
+      if (m !== 'select') t.sel = null;
+      if ((m === 'guide' || m === 'trace' || m === 'erase') && app.view === '3d' && app.tool === 'trace') app.setView('xy');
+      this.refreshTrace(); app.requestRender();
     },
     refreshTrace() {
       const app = this.app, t = app.trace, host = this.traceRes;
       if (!host) return;
       host.innerHTML = '';
-      if (this.traceHandBtn) this.traceHandBtn.style.display = t ? 'none' : '';
+      host.append(this.traceToolBar());
+      this.refreshTraceIO();
       if (!t) return;
       const S = t.summary || app.traceSummary();
       // the active chromosome: what new traces and Paint go to (the number of a new trace being drawn, while it is)
@@ -3744,7 +3826,7 @@
       // + New chromosome: the lowest free number becomes the active one, ready to trace
       const nextK = app.traceFreeNumber();
       const addRow = h('tr', { class: 'addrow', title: `Add chromosome ${nextK} and make it the active one: new traces${t.clickMode === 'paint' ? ' and Paint' : ''} go to it` + (app.traceDrawingNew() ? ', and so does the trace being drawn' : '') },
-        h('td', { class: 'add', colspan: NCOL }, '＋ New chromosome', h('span', { class: 'muted' }, ' (' + nextK + ')')));
+        h('td', { class: 'add', colspan: NCOL }, '＋ New chromosome', h('span', { class: 'muted' }, ' ' + nextK)));
       addRow.addEventListener('click', () => app.traceNewChromosome());
       tbody.append(addRow);
       const allOpen = rows.filter((r) => r.nSeg).every((r) => this.traceOpen.has(r.id));
@@ -3766,7 +3848,7 @@
       host.append(this.segInfo);
       const nHid = t.hidden ? t.hidden.size : 0, solo = t.active > 0 ? t.active : 0;
       host.append(
-        check('Draw chromosomes as ladders (two axes)', app.traceLadders !== false, (v) => { app.traceLadders = v; app.requestRender(); }, 'A chromosome\'s synapsed stretches are drawn as two rails with rungs (its two axes, the SC); where a trace splits, the unpaired axes are drawn as single thin lines. Untick for plain lines.'),
+        check('Draw chromosomes as ladders', app.traceLadders !== false, (v) => { app.traceLadders = v; app.requestRender(); }, 'A chromosome\'s synapsed stretches are drawn as two rails with rungs (its two axes, the SC); where a trace splits, the unpaired axes are drawn as single thin lines. Untick for plain lines.'),
         h('div', { class: 'btns' },
           h('button', { disabled: (!nHid && t.visible) || null, title: 'Show every chromosome and the unassigned pieces', onclick: () => app.traceShowOnly(null) }, 'Show all'),
           h('button', { disabled: !solo || null, title: 'Hide everything except the active chromosome (pick it with its number key or by clicking its row)', onclick: () => app.traceShowOnly(solo) }, 'Show only ' + (solo ? 'chromosome ' + solo : 'the active chromosome')),
@@ -3777,22 +3859,9 @@
         if (t.hidden.has(0)) parts.push('the unassigned pieces');
         host.append(h('p', { class: 'muted small' }, 'Hidden: ' + parts.join(', and ') + '. Hidden parts cannot be clicked or changed by strokes; editing a chromosome shows it again.'));
       }
-      // editing
-      const editBtn = h('button', { class: 'wide' + (app.tool === 'trace' ? ' on' : ''), onclick: () => this.toggleTraceEdit() }, app.tool === 'trace' ? 'Editing — click tracks in any view (Esc to stop)' : '✎ Edit traces');
-      const pickMode = (m) => {
-        t.clickMode = m; t.anchor = null; t.linkFrom = null; t.tip = null; app.traceHoverAt = null;
-        if (m !== 'select') t.sel = null;
-        if ((m === 'guide' || m === 'trace' || m === 'erase') && app.view === '3d' && app.tool === 'trace') app.setView('xy');
-        this.refreshTrace(); app.requestRender();
-      };
-      const modeBtn = ([m, l, tip]) => h('button', { class: t.clickMode === m ? 'on' : null, title: tip, onclick: () => pickMode(m) }, l);
-      const modeSeg = h('div', { class: 'seg grid3' }, MODES.map(modeBtn));
-      const pieces = tracePieces(t), more = MORE_MODES.filter(([m]) => m === 'guide' || pieces || t.clickMode === m);
-      const older = more.some(([m]) => m === t.clickMode);
-      const moreModes = h('details', { class: 'moretools', open: older || null },
-        h('summary', null, 'More tools' + (older ? ' — ' + MODE_NAME[t.clickMode] + ' in use' : '')),
-        h('div', { class: more.length === 3 ? 'seg grid3' : 'seg even' }, more.map(modeBtn)));
-      const tp = t.clickMode === 'trace' ? t.tip : null;
+      // editing: ✎ and the click actions are the toolbar at the top (traceToolBar); below the table, the chosen
+      // tool's options
+      const pieces = tracePieces(t);
       // Which chromosome clicks go to. The table's rows set it (a click makes a row the active one; + New chromosome
       // adds one), as do keys 1–9 and 0, so the panel only says which it is. Select mode: an Assign to menu for the
       // selected segment, and Delete.
@@ -3804,9 +3873,9 @@
         const menu = h('select', { 'aria-label': 'Assign the selected segment to', title: 'Assign the selected segment to a chromosome (keys 1–9; 0 unassigns; Shift, or the tick below: as a shared segment)',
           onchange: (ev) => { const v = ev.target.value; ev.target.value = ''; ev.target.blur(); if (v !== '') app.traceDigit(v === 'new' ? nk : +v, false, true); } },
         h('option', { value: '' }, 'Assign to…'),
-        ...ids.map((k) => h('option', { value: k }, 'chromosome ' + k + (k <= 9 ? '   (key ' + k + ')' : ''))),
-        h('option', { value: 0 }, 'none: unassign   (key 0)'),
-        h('option', { value: 'new' }, 'a new chromosome (' + nk + ')'));
+        ...ids.map((k) => h('option', { value: k }, 'chromosome ' + k + (k <= 9 ? '  · key ' + k : ''))),
+        h('option', { value: 0 }, 'none: unassign  · key 0'),
+        h('option', { value: 'new' }, 'new chromosome ' + nk));
         keyLabel = 'Selected segment';
         keys = h('div', { class: 'btns assign-row' }, menu,
           h('button', { class: 'danger', title: 'Delete the selected segment or link from the trace (key Delete). Ctrl+Z restores it.', onclick: () => { if (!app.traceDeleteLit()) app.traceDigit(DEL); } }, 'Delete'));
@@ -3818,7 +3887,7 @@
           chip(k), h('b', null, t.clickMode === 'paint' && !k ? 'none: Paint takes segments off their chromosome' : who(k)),
           h('span', { class: 'muted small' }, '  · click a row, or ＋ New chromosome'));
       }
-      const shared = t.clickMode === 'paint' || t.clickMode === 'route' || t.clickMode === 'select' ? check('Add as shared segment (two chromosomes lie together)', t.shared, (v) => { t.shared = v; }, 'Same as Shift+click / Shift+digit') : null;
+      const shared = t.clickMode === 'paint' || t.clickMode === 'route' || t.clickMode === 'select' ? check('Add as shared segment', t.shared, (v) => { t.shared = v; }, 'Where two chromosomes lie together: the segment goes to both. Same as Shift+click / Shift+digit.') : null;
       this.traceSelInfo = h('p', { class: 'muted small' });
       // the channel Trace and Guide follow (the ZYP1 channel): shown, and changeable, so a wrong default is visible
       let traceOn = null;
@@ -3828,7 +3897,7 @@
         if (chans.length > 1 || !cur) {
           const sel = h('select', { title: 'The channel the path between clicks follows: pick the SC channel (ZYP1). It defaults to the ZYP1 channel (the channel traced automatically, if that was run).',
             onchange: (ev) => { t.traceOn = chans[+ev.target.value] || null; app._pathCache = null; this.refreshTrace(); } },
-          chans.map((L, i) => h('option', { value: i, selected: L === cur || null }, L.name)));
+          chans.map((L, i) => h('option', { value: i, selected: L === cur || null }, layerOptName(app, L))));
           traceOn = h('div', { class: 'row2' }, h('label', null, 'Trace on'), sel);
         }
       }
@@ -3845,7 +3914,7 @@
             ev.target.blur(); this.refreshTrace(); app.requestRender();
           } },
         h('option', { value: '', selected: !cur || null }, 'Same as Trace on'),
-        chans.map((L, i) => h('option', { value: i, selected: L === cur || null }, L.name)));
+        chans.map((L, i) => h('option', { value: i, selected: L === cur || null }, layerOptName(app, L))));
         axesOn = h('div', { class: 'row2' }, h('label', null, 'Axes on'), sel);
       }
       // Trace: suggested ways on from the end of the trace being drawn (number keys take them)
@@ -3861,19 +3930,18 @@
       let eraseRow = null;
       this.eraseSlider = null;
       if (t.clickMode === 'erase') {
-        this.eraseSlider = sliderRow({ label: 'Eraser radius (px)', min: 2, max: 80, step: 1, value: app.traceEraseR(), hint: 'How far from the mouse the eraser reaches, in screen pixels (the dashed circle). Shift+scroll over a view changes it too. Zoom in to erase finely.', onInput: (v) => app.traceSetEraseR(v) });
+        this.eraseSlider = sliderRow({ label: 'Eraser radius', min: 2, max: 80, step: 1, value: app.traceEraseR(), hint: 'How far from the mouse the eraser reaches, in screen pixels (the dashed circle). Shift+scroll over a view changes it too. Zoom in to erase finely.', onInput: (v) => app.traceSetEraseR(v) });
         eraseRow = this.eraseSlider.el;
       }
       // finishing the trace in progress, so that the next click (or number) starts a new one
-      this.traceDoneBtn = h('button', { class: 'wide', style: { display: 'none' }, title: 'Finish the trace in progress (Esc, Enter, a double-click or a right-click do the same). Then the number keys pick a chromosome again and the next click starts a new trace.', onclick: () => app.traceFinish() }, '✓ Done with this trace (Esc)');
+      this.traceDoneBtn = h('button', { class: 'wide', style: { display: 'none' }, title: 'Finish the trace in progress (Esc, Enter, a double-click or a right-click do the same). Then the number keys pick a chromosome again and the next click starts a new trace.', onclick: () => app.traceFinish() }, '✓ Done with this trace');
       // splitting the trace in progress into its two axes, and switching between them (filled in by refreshTraceSelection)
       this.traceSplitRow = h('div', { class: 'btns', style: { display: 'none' } });
       // Select mode: what the selected segment is (synapsed, axis a / b) and which rail an axis joined
       this.traceAxisRow = h('div', { class: 'btns', style: { display: 'none' } });
-      host.append(explain(h('h2', null, 'Assemble & correct'), 'Trace follows the image between clicks. Where chromosomes are crowded, click every 2–3 µm and at sharp turns: clicks further apart may cut across to a neighbouring track (Ctrl+Z and click a point in between).\n\n' +
-          'On a single slice a click snaps to the track within ±0.2 µm of the slice; on the max projection it takes the brightest depth. Edit mode from 3D shows an XY max projection; switch to Ortho or 3D to check crossings in depth.\n\n' +
-          'Unassign (0) takes segments off their chromosome but keeps them in the trace (muted); Erase removes them from the trace altogether.'), editBtn,
-        h('label', { class: 'sub' }, 'Click action'), modeSeg, moreModes, ...(traceOn ? [traceOn] : []), ...(axesOn ? [axesOn] : []), ...(suggestRow ? [suggestRow] : []), ...(eraseRow ? [eraseRow] : []),
+      // (The "Assemble & correct" heading went on 2026-12-16: its explanation is in the section's ⓘ, and ✎ and the click
+      // actions are the toolbar at the top.)
+      host.append(...(traceOn ? [traceOn] : []), ...(axesOn ? [axesOn] : []), ...(suggestRow ? [suggestRow] : []), ...(eraseRow ? [eraseRow] : []),
         h('label', { class: 'sub' }, keyLabel), keys, this.traceSelInfo, this.traceSplitRow, this.traceAxisRow, this.traceDoneBtn, ...(shared ? [shared] : []),
         // Gap on/off and Unassign all only with pieces (tracePieces); Clear chromosome was dropped on 2026-12-16 (deleting
         // the chromosome's row does it, renumbering included)
@@ -3883,19 +3951,41 @@
           h('button', { onclick: () => app.traceRenumber(), title: 'Number chromosomes 1…N from longest to shortest, each keeping its colour' }, 'Renumber by length'),
           pieces ? h('button', { title: 'Take every segment off its chromosome (they stay in the trace, muted, as pieces to give out again)', onclick: () => { if (confirm('Unassign all segments from all chromosomes?')) app.traceClear(null); } }, 'Unassign all') : null),
         sliderRow({ label: 'Solid within ± µm', min: 0.05, max: 1.5, log: true, step: 0.01, value: traceDepth(app), hint: 'On slice views (Slice without max projection, and Ortho), trace parts within this distance of the plane are drawn solid; parts further away fade out.', onInput: (v) => { app.traceDepth = v; app.requestRender('2d'); } }).el,
-        h('label', { class: 'sub' }, 'Save traces (SNT .traces file, opens in Fiji)'),
-        this.traceFileInfo = h('div', { class: 'small trace-file' }),
+        // saving and the CSV tables are in the I/O tab (refreshTraceIO)
+        ...(t.mode === 'imported' || t.mode === 'manual' ? [] : [h('p', { class: 'muted small', title: t.deconv && t.deconv.sigma ? `Sharpened along Z first: axial σ ${fmtNum(t.deconv.sigma)} µm, ${t.deconv.how}` : t.deconv && t.deconv.skipped ? 'Z sharpening skipped: ' + t.deconv.skipped : '' },
+          `Automatic trace settings: max bend ${Math.round(t.params.maxBend * 180 / Math.PI)}°, max gap ${fmtNum(t.params.maxGap)} µm, pieces under ${fmtNum(t.params.minLen)} µm ignored` +
+            (t.deconv && t.deconv.sigma ? '; sharpened along Z first.' : t.deconv && t.deconv.skipped ? '; Z sharpening skipped.' : '; no Z sharpening.'))]));
+      this.refreshTraceSelection();
+      this.refreshTraceFile();
+    },
+    /**
+     * The trace's part of the I/O tab (2026-12-16; it was under the tracing panel): open .traces files (one, or several for several nuclei), the file the
+     * trace saves to, Save, Save as…. The CSV tables are in the I/O tab's Tables (ui.refreshIOTables).
+     */
+    refreshTraceIO() {
+      const app = this.app, t = app.trace, host = this.traceIOHost;
+      if (this.refreshIOTables) this.refreshIOTables();
+      if (!host) return;
+      host.innerHTML = '';
+      this.traceFileInfo = this.traceSaveBtn = null;
+      if (!app.dims) { host.append(h('p', { class: 'muted small' }, 'Open an image first.')); return; }
+      const nuc = app.nucActive ? app.nucActive() : null;
+      // one button for one file or several (2026-12-17; "Open trace files…" under Regions did the same for several)
+      const open = h('button', {
+        title: 'Open paths traced in Fiji SNT (or saved from here) on this image, e.g. a ground truth: one file, or several at once for several nuclei. ' +
+          'With no regions, one file becomes the image\'s trace. Several files, or any once there are regions, go each to the nucleus whose region holds it, whichever is selected (a region is made around it where there is none; a nucleus with another trace asks first). ' +
+          'Paths named "Chr 1", "Chr 2"… become those chromosomes. In Chrome and Edge, Save then writes your changes back to the file.',
+        onclick: () => SNTTraces.pickTraces(app),
+      }, 'Open .traces…');
+      host.append(h('label', { class: 'sub' }, 'Trace' + (nuc ? ' · ' + nuc.name : '')));
+      if (!t) { host.append(h('div', { class: 'btns' }, open)); return; }
+      this.traceFileInfo = h('div', { class: 'small trace-file' });
+      host.append(this.traceFileInfo,
         h('div', { class: 'btns' },
           this.traceSaveBtn = h('button', { onclick: () => app.saveTraces() }, 'Save'),
-          h('button', { onclick: () => app.saveTracesAs({ unassigned: !!this.sntUnassigned }), title: 'Save the traces as a new SNT (Fiji) .traces file: choose its name and folder. One path per chromosome, named "Chromosome N". Save then keeps writing to that file. (Ctrl+Shift+S)' }, 'Save as…')),
-        check('Save as… includes unassigned pieces', !!this.sntUnassigned, (v) => { this.sntUnassigned = v; }, 'Also save the pieces not assigned to a chromosome, as paths named "Unassigned piece N". (Save to the file the trace came from always includes them, so nothing is dropped from it.)'),
-        h('div', { class: 'btns' },
-          h('button', { onclick: () => this.exportTraceLengths(), title: 'Chromosome lengths as a CSV table (asks for a name and folder)' }, 'Lengths CSV…'),
-          h('button', { onclick: () => this.exportTraceCoords(), title: 'Every trace point (µm) as a CSV table (asks for a name and folder)' }, 'Trace coordinates CSV…'),
-          h('button', { onclick: () => this.exportAxisLengths(), title: 'Each axis (homologue) followed through splits and joins: synapsed, unsynapsed and total length, and what it pairs with (asks for a name and folder)' }, 'Axis lengths CSV…')),
-        ...(t.mode === 'imported' || t.mode === 'manual' ? [] : [h('p', { class: 'muted small' }, `Automatic trace settings: max bend ${Math.round(t.params.maxBend * 180 / Math.PI)}°, max gap ${fmtNum(t.params.maxGap)} µm, pieces under ${fmtNum(t.params.minLen)} µm ignored` +
-            (t.deconv && t.deconv.sigma ? `; sharpened along Z first (axial σ ${fmtNum(t.deconv.sigma)} µm, ${t.deconv.how}).` : t.deconv && t.deconv.skipped ? `; Z sharpening skipped (${t.deconv.skipped}).` : '; no Z sharpening.'))]));
-      this.refreshTraceSelection();
+          h('button', { onclick: () => app.saveTracesAs({ unassigned: !!this.sntUnassigned }), title: 'Save the traces as a new SNT (Fiji) .traces file: choose its name and folder. One path per chromosome, named "Chromosome N". Save then keeps writing to that file. (Ctrl+Shift+S)' }, 'Save as…'),
+          open),
+        check('Save as… includes unassigned pieces', !!this.sntUnassigned, (v) => { this.sntUnassigned = v; }, 'Also save the pieces not assigned to a chromosome, as paths named "Unassigned piece N". Save to the file the trace came from always includes them, so nothing is dropped from it.'));
       this.refreshTraceFile();
     },
     /** Segment ids of the chromosome that [ and ] step along (the row last clicked, or the shown segment's), in order. */
@@ -3964,8 +4054,8 @@
       if (app.tool !== 'trace') { this.traceSelInfo.textContent = ''; return; }
       if (t.clickMode === 'trace') {
         const tp = t.tip, name = (k) => (k ? 'chromosome ' + k : 'unassigned');
-        if (!tp) this.traceSelInfo.textContent = `Click along a chromosome to trace it (${name(Math.max(0, t.active))}); each click adds a stretch that follows the image (${(app.traceImage() || { name: '?' }).name}, see Trace on), also over existing traces. To extend or join a trace, click near one of its ends (the dots; Shift+click selects it anywhere along it), then a point to extend it, or another trace's end to join the two. A click on a junction (the bar across a ladder's end: a split, or where an axis joined a ladder) starts the strand it still lacks.` +
-          (isProjected(app, 'xy') && app.view === 'xy' ? ' On the max projection the depth of each click is chosen by where the track continues; on a single slice clicks are a little more accurate (untick Max projection).' : '');
+        // Idle, nothing is said here: how to trace is in the Trace tool's hover text and the section's ⓘ (2026-12-16)
+        if (!tp) this.traceSelInfo.textContent = '';
         else if (tp.kind === 'point') this.traceSelInfo.textContent = 'Start point set. Click the next point along the chromosome (Shift+click: straight there), or a trace to join it (Esc cancels).';
         else if (tp.kind === 'trace') this.traceSelInfo.textContent = `Trace selected (${name(tp.k)}, ends marked white). Click a point to extend it from its nearest end (Shift+click: straight there), or near another trace's end to join it on at the closest ends; it stays selected, so you can keep going. Esc, Enter or a right-click lets go.`;
         else if (tp.ax) {
@@ -3978,7 +4068,8 @@
         if (tp) this.traceSelInfo.textContent += ' ' + app.traceSuggestInfo();
         return;
       }
-      if (t.clickMode === 'erase') { this.traceSelInfo.textContent = `Drag over a trace to erase that part (a trace erased in the middle becomes two); click a trace to erase all of it. The eraser reaches ${app.traceEraseR()} screen pixels from the mouse (the dashed circle; Eraser radius above, or Shift+scroll). On a single slice only traces near the slice are erased. Shift+drag pans; Ctrl+Z restores.`; return; }
+      // the idle instructions for each tool are in its hover text; only what is going on is said here
+      if (t.clickMode === 'erase') { this.traceSelInfo.textContent = ''; return; }
       if (t.active === DEL && t.clickMode !== 'select' && !s) {
         this.traceSelInfo.textContent = t.clickMode === 'paint' ? 'Delete: click a track to remove the whole piece from the trace (Alt+click = one segment), or click a gap/link to remove it. Ctrl+Z restores.'
           : t.clickMode === 'route' ? (t.anchor != null ? 'Delete: now click the other end of the stretch to remove.' : 'Delete: click the start, then the end of a stretch to remove it from the trace.')
@@ -3986,12 +4077,10 @@
         return;
       }
       if (t.clickMode === 'route' && t.anchor != null) { this.traceSelInfo.textContent = `Routing for chromosome ${t.active}: click the next point along it (Esc ends the route).`; return; }
-      if (t.clickMode === 'guide' && !s) { this.traceSelInfo.textContent = t.active ? `Drag along the true course of chromosome ${t.active} in an XY view, starting and ending on its pieces. The shaded band is where it re-traces. ` +
-        (isProjected(app, 'xy') && app.view === 'xy' ? 'On the max projection the depth comes from the image; untick Max projection to keep the trace on the slice you see. ' : `On a single slice the trace stays within about ±${fmtNum(Math.max(0.3, 3 * traceDepth(app)))} µm of it; draw a track that dives away on the slice where it continues. `) + 'Shift+drag (or middle/right drag) pans.' : 'Unassign: drag over segments to take them off their chromosomes (they stay in the trace, muted). Shift+drag (or middle/right drag) pans.'; return; }
-      if (!s) { this.traceSelInfo.textContent = t.clickMode === 'select' ? 'Click a coloured segment or a dashed gap; then 1–9 assigns, 0 unassigns, Delete removes it.' : `Clicks go to ${t.active ? 'chromosome ' + t.active : 'Unassign (segments stay, muted)'}.`; return; }
+      if (!s) { this.traceSelInfo.textContent = ''; return; }
       if (s.type === 'edge') {
         const e = t.edges[s.id], k = t.edgeChrom[s.id], k2 = t.edgeChrom2[s.id];
-        this.traceSelInfo.textContent = `Segment ${s.id + 1}: ${fmtNum(e.length)} µm → ${k ? 'chromosome ' + k : 'unassigned'}${k2 ? ' + shared with ' + k2 : ''}${axOf(e) ? ', unpaired axis ' + e.ax : ''}.` + (t.clickMode === 'select' ? ' Press 1–9 to reassign, 0 to unassign, Delete to remove it from the trace.' : ' To change it with the number keys, switch Click action to Select.');
+        this.traceSelInfo.textContent = `Segment ${s.id + 1}: ${fmtNum(e.length)} µm → ${k ? 'chromosome ' + k : 'unassigned'}${k2 ? ' + shared with ' + k2 : ''}${axOf(e) ? ', unpaired axis ' + e.ax : ''}.` + (t.clickMode === 'select' ? ' Press 1–9 to reassign, 0 to unassign, Delete to remove it from the trace.' : ' To change it with the number keys, switch to Select.');
       } else {
         const b = t.bridges[s.id];
         this.traceSelInfo.textContent = `${b.user ? 'Hand-drawn link' : 'Gap bridge'}: ${fmtNum(b.length)} µm, ${b.on === false ? 'OFF' : 'on'}${b.forced ? ' (long/sharp)' : b.linked ? ' (longer gap, linked along a faint ridge)' : b.bright ? ' (linked: the image stays bright across the gap)' : ''}. Press B to toggle${t.clickMode === 'select' ? ', Delete to remove it' : ''}.`;

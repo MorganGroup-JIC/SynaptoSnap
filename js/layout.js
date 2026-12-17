@@ -276,7 +276,7 @@
     if (views && vxy) makeOrthoSplitters(views, vxy);
     window.addEventListener('resize', applyPanels);
   }
-  // for the app: show a hidden panel when something needs it (e.g. Ctrl+S opens the Export tab)
+  // for the app: show a hidden panel when something needs it (e.g. Ctrl+S opens the I/O tab)
   window.AppLayout = { show(side) { if (state[side] && state[side].collapsed && toggles[side]) toggles[side](); } };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();

@@ -458,7 +458,7 @@
       const want = [['auto', 'Auto (ZYP1 channel)']].concat(app.layers.filter((l) => l.kind === 'intensity').map((l) => [String(l.id), l.name]));
       layerSel.innerHTML = ''; want.forEach(([v, l]) => layerSel.append(h('option', { value: v }, l)));
       layerSel.value = d.layerId == null || !want.some(([v]) => v === String(d.layerId)) ? 'auto' : String(d.layerId);
-      resolved.textContent = !app.dims ? 'Load an image first.' : L ? (d.layerId == null ? 'Using ' + L.name + (app.nucRole && app.nucRole('ZYP1') === L ? ' (the ZYP1 channel)' : ' (the selected layer; set a ZYP1 channel in Analyze › Nuclei)') : '') + (L.disp.visible ? '' : ' — hidden') : 'No intensity layer.';
+      resolved.textContent = !app.dims ? 'Load an image first.' : L ? (d.layerId == null ? 'Using ' + L.name + (app.nucRole && app.nucRole('ZYP1') === L ? ' (the ZYP1 channel)' : ' (the selected layer; label a channel ZYP1 in Layers)') : '') + (L.disp.visible ? '' : ' — hidden') : 'No intensity layer.';
       curve.draw();
     }
     // Moved by dragging its title bar; it then opens where it was left (for this session), kept inside the window.

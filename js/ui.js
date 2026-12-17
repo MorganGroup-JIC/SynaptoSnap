@@ -53,6 +53,11 @@ function check(label, value, onChange, hint) {
   c.addEventListener('change', () => onChange(c.checked));
   return h('label', { class: 'check', title: hint || null }, c, label);
 }
+/** A layer's name in a layer menu: with its channel label, if it has one (Layers' label chips; nuclei.js). */
+function layerOptName(app, L) {
+  const lab = app && app.nucLabelOf ? app.nucLabelOf(L) : '';
+  return L.name + (lab && lab !== L.name ? ' · ' + lab : '');
+}
 /**
  * Section explanations. explain(header, text) gives a section header (an h2, or a section's summary) a small ⓘ after
  * its text; the explanation opens in a callout when the pointer rests on the ⓘ (not on the rest of the header), when
@@ -345,7 +350,7 @@ class OpForm {
     this.inputSel = def.inputs.map((inp, i) => {
       const s = h('select');
       s.addEventListener('change', () => this.inputChanged(i));
-      const r = row2(inp.label, s);
+      const r = row2(inp.label, s, inp.hint);
       r.dataset.input = i;
       el.append(r);
       return s;
@@ -354,15 +359,17 @@ class OpForm {
     def.params.forEach((p) => {
       this.params[p.k] = this.evalDef(p);
       let ctl;
+      // a unit goes after the box, muted (p.unit), not in the label (2026-12-16)
+      const withUnit = (c) => (p.unit ? h('div', { class: 'with-unit' }, c, h('span', { class: 'unit' }, p.unit)) : c);
       if (p.type === 'select') {
         ctl = selectEl(p.options, this.params[p.k], (v) => { this.params[p.k] = v; this.changed(p.k); });
         ctl = row2(p.label, ctl, p.hint);
       } else if (p.type === 'check') {
         ctl = check(p.label, !!this.params[p.k], (v) => { this.params[p.k] = v; this.changed(p.k); }, p.hint);
       } else if (p.type === 'text') {
-        const t = h('input', { type: 'text', value: this.params[p.k] });
+        const t = h('input', { type: 'text', value: this.params[p.k], placeholder: p.placeholder || null });
         t.addEventListener('change', () => { this.params[p.k] = t.value; this.changed(p.k); });
-        ctl = row2(p.label, t, p.hint);
+        ctl = row2(p.label, withUnit(t), p.hint);
       } else if (p.slider) {
         const L = this.firstInput();
         const r = L ? L.range : [0, 1];
@@ -373,7 +380,7 @@ class OpForm {
       } else {
         const n = h('input', { type: 'number', step: p.step || 'any', min: p.min, max: p.max, value: this.params[p.k] });
         n.addEventListener('change', () => { this.params[p.k] = n.value === '' ? '' : +n.value; this.changed(p.k); });
-        ctl = row2(p.label, n, p.hint);
+        ctl = row2(p.label, withUnit(n), p.hint);
       }
       ctl.dataset.param = p.k;
       this.controls[p.k] = ctl;
@@ -395,7 +402,7 @@ class OpForm {
       s.innerHTML = '';
       if (inp.optional) s.append(h('option', { value: '' }, '— none —'));
       const ok = layers.filter((L) => inp.kinds.includes(L.kind));
-      ok.forEach((L) => s.append(h('option', { value: L.id }, L.name + (L.kind !== 'intensity' ? ' [' + L.kind + ']' : ''))));
+      ok.forEach((L) => s.append(h('option', { value: L.id }, layerOptName(this.app, L) + (L.kind !== 'intensity' ? ' [' + L.kind + ']' : ''))));
       if (prev && ok.some((L) => String(L.id) === prev)) s.value = prev;
       else {
         const sel = this.app.selected;
@@ -524,6 +531,13 @@ class UI {
     $('#btnSnap').addEventListener('click', () => app.snapshot(1));
     $('#btnHelp').addEventListener('click', () => this.toggleHelp());
     $('#btnCancel').addEventListener('click', () => app.cancelTask());
+    // the Layers header's ⓘ, between its title and its buttons
+    const lh = $('#left > h2');
+    explain(lh, 'The image\'s channels, and the layers made from them. The eye shows or hides a layer; click a layer for its display settings below; double-click its name to rename it.\n\n' +
+      'Labels: the chip on each channel says what it shows. Click it to pick ZYP1, ASY1, HEI10 or DAPI, or ＋ New label for a label of your own (offered for every image from then on). ' +
+      'Chromosomes are traced, and nuclei found, on the channel labelled ZYP1; after a split, the unpaired axes follow the ASY1 channel. A label is on one channel at a time.\n\n' +
+      'Labels belong to this image. They are saved in its regions file when it has regions or notes, and come back with it.');
+    lh.insertBefore(lh.querySelector(':scope > .tip-i'), lh.querySelector('.actions'));
     $('#btnLayerUp').addEventListener('click', () => app.selected && app.moveLayer(app.selectedId, -1));
     $('#btnLayerDown').addEventListener('click', () => app.selected && app.moveLayer(app.selectedId, 1));
     $('#btnLayerDup').addEventListener('click', () => {
@@ -545,7 +559,11 @@ class UI {
     if (window.AppLayout) window.AppLayout.show('right'); // a hidden tools panel opens (Ctrl+S, Trace by hand…)
     $$('#right .tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
     $$('#right .tabpage').forEach((p) => { p.hidden = p.id !== 'tab-' + name; });
-    if (name === 'export') this.refreshExport();
+    if (name === 'export') {
+      this.refreshExport();
+      if (this.refreshTraceIO) this.refreshTraceIO();
+      if (this.refreshNucIO) this.refreshNucIO();
+    }
   }
 
   volumeChanged() {
@@ -564,6 +582,7 @@ class UI {
   // ----------------------------------------------------------- layers list
   refreshLayers() {
     const app = this.app, list = $('#layerList');
+    if (this.closeLabelMenu) this.closeLabelMenu();   // its chip is about to be replaced
     list.innerHTML = '';
     if (!app.layers.length) list.append(h('div', { class: 'empty' }, 'No data loaded'));
     app.layers.forEach((L) => list.append(this._layerRow(L)));
@@ -595,7 +614,9 @@ class UI {
       if (L.kind === 'labels' && eye.checked) app.layers.forEach((q) => { if (q !== L && q.kind === 'labels' && q.disp.visible) { q.disp.visible = false; this.refreshLayerRow(q); } });
       app.displayChanged(L);
     });
-    const name = h('span', { class: 'lname', title: L.name + '\n' + L.history.join('\n → ') }, L.name);
+    // a channel's label chip (nuclei.js) stands where other layers have their kind or data type, which its name's hover gives
+    const chip = this.channelChip ? this.channelChip(L) : null;
+    const name = h('span', { class: 'lname', title: L.name + (chip ? ' · ' + L.dtype : '') + '\n' + L.history.join('\n → ') }, L.name);
     name.addEventListener('dblclick', (e) => {
       e.stopPropagation();
       const inp = h('input', { type: 'text', value: L.name, class: 'rename' });
@@ -606,7 +627,7 @@ class UI {
     });
     const row = h('div', { class: 'layer-row' + (L.id === app.selectedId ? ' sel' : ''), 'data-id': L.id },
       eye, h('span', { class: 'swatch', style: { background: this._swatch(L) } }), name,
-      L.kind !== 'intensity' ? h('span', { class: 'ltag ' + L.kind }, L.kind) : h('span', { class: 'ltag' }, L.dtype.replace('uint', 'u').replace('float', 'f')));
+      chip || (L.kind !== 'intensity' ? h('span', { class: 'ltag ' + L.kind }, L.kind) : h('span', { class: 'ltag' }, L.dtype.replace('uint', 'u').replace('float', 'f'))));
     row.addEventListener('click', () => { if (app.selectedId !== L.id) { app.selectedId = L.id; $$('.layer-row').forEach((r) => r.classList.toggle('sel', +r.dataset.id === L.id)); this.refreshLayerPanel(); } });
     return row;
   }
@@ -871,7 +892,7 @@ class UI {
       this.buildTraceSection(),
       sec('Spot detection', 'Finds bright, roughly round spots (LoG detector with sub-voxel refinement). Reports spacing statistics useful for periodic patterns.', this.anaForms.spots, this.spotsRes),
       sec('Object measurements', 'Volume, surface, shape and intensity for every labelled object. A mask is labelled automatically.', this.anaForms.measure, this.measureRes),
-      sec('Pattern spectrum (periodicity)', 'Radially averaged power spectrum of a projection: dominant wavelength (pattern spacing) and how strongly the pattern is oriented (stripes ≈ 1, spots/labyrinths ≈ 0).', this.anaForms.spectrum, this.specRes),
+      sec('Pattern spectrum', 'Periodicity: the radially averaged power spectrum of a projection gives the dominant wavelength (pattern spacing) and how strongly the pattern is oriented (stripes ≈ 1, spots/labyrinths ≈ 0).', this.anaForms.spectrum, this.specRes),
       sec('Line profile', 'Drag on the XY slice (Shift = straight). Samples every visible intensity layer.', null, h('div', null, this.lineBtn, this.profRes)));
   }
   syncTool() {
@@ -936,7 +957,6 @@ class UI {
     this.spotsRes.innerHTML = '';
     if (app.points) {
       const P = app.points, st = this.pointStats(P.list);
-      const cols = [['x', 'x_px'], ['y', 'y_px'], ['z', 'z_px'], [(q) => q.x * app.spacing[0], 'x_um'], [(q) => q.y * app.spacing[1], 'y_um'], [(q) => q.z * app.spacing[2], 'z_um'], ['response', 'log_response'], ['intensity', 'intensity'], ['nnd', 'nearest_neighbour_um']];
       this.spotsRes.append(
         h('div', { class: 'stats' },
           stat('Spots', P.list.length.toLocaleString()),
@@ -945,7 +965,6 @@ class UI {
           st ? stat('Clark–Evans R (3D)', st.R3.toFixed(2), ceWord(st.R3) + ' · ' + fmtNum(st.d3) + ' /µm³') : null),
         st ? this._nndHist(P.list) : null,
         h('div', { class: 'btns' },
-          h('button', { onclick: () => download(new Blob([toCSV(P.list, cols)], { type: 'text/csv' }), (app.vol ? app.vol.name : 'volume') + '_spots.csv') }, 'Export CSV'),
           h('label', { class: 'check inline-check' }, (() => { const c = h('input', { type: 'checkbox', checked: P.visible }); c.addEventListener('change', () => { P.visible = c.checked; this.refreshLayers(); app.requestRender(); }); return c; })(), 'Show')));
     }
     // measurements
@@ -955,6 +974,58 @@ class UI {
     // spectrum
     this.specRes.innerHTML = '';
     if (this.spectrum) this.specRes.append(this._spectrumView());
+    this.refreshIOTables();
+  }
+  // The CSV tables of the analyses (saved from the I/O tab's Tables since 2026-12-16; they were under each result).
+  _spotsCSV() {
+    const app = this.app, sp = app.spacing;
+    return toCSV(app.points.list, [['x', 'x_px'], ['y', 'y_px'], ['z', 'z_px'], [(q) => q.x * sp[0], 'x_um'], [(q) => q.y * sp[1], 'y_um'], [(q) => q.z * sp[2], 'z_um'], ['response', 'log_response'], ['intensity', 'intensity'], ['nnd', 'nearest_neighbour_um']]);
+  }
+  /** The measured objects passing the table's filter, in its order (what the table shows, and the CSV holds). */
+  _tableRows() {
+    const T = this.app.table, filt = T.filter;
+    const rows = T.rows.filter((r) => !filt || ((filt.min === '' || r[filt.col] >= +filt.min) && (filt.max === '' || r[filt.col] <= +filt.max) && (!filt.noBorder || !r.border)));
+    const [sk, sd] = T.sort;
+    return rows.sort((a, b) => ((a[sk] ?? -Infinity) > (b[sk] ?? -Infinity) ? 1 : (a[sk] ?? -Infinity) < (b[sk] ?? -Infinity) ? -1 : 0) * sd);
+  }
+  _objectsCSV() {
+    const is3D = this.app.dims[2] > 1;
+    return toCSV(this._tableRows(), [['label', 'label'], ['voxels', 'voxels'], ['volume', is3D ? 'volume_um3' : 'area_um2'], ['surface', 'surface_um2'], ['eqDiameter', 'equivalent_diameter_um'], ['sphericity', 'sphericity'], ['major', 'major_axis_um'], ['minor', 'minor_axis_um'], ['elongation', 'elongation'],
+      ['cx', 'centroid_x_um'], ['cy', 'centroid_y_um'], ['cz', 'centroid_z_um'], ['nnd', 'nearest_neighbour_um'], ['border', 'touches_border'],
+      ['mean', 'mean_intensity'], ['std', 'sd_intensity'], ['min', 'min_intensity'], ['max', 'max_intensity'], ['sum', 'integrated_intensity'], [(r) => r.bbox.join(' '), 'bbox_x0_y0_z0_x1_y1_z1']]);
+  }
+  _spectrumCSV() {
+    const S = this.spectrum;
+    return toCSV(S.k.map((k, i) => ({ k, p: S.power[i] })), [['k', 'frequency_cyc_per_um'], [(r) => (r.k > 0 ? 1 / r.k : ''), 'wavelength_um'], ['p', 'radial_power']]);
+  }
+  _profileCSV() {
+    const prof = this.profile;
+    const cols = [['d', 'distance_um']].concat(prof.series.map((s, i) => [(r) => r.v[i], s.name.replace(/[,\n]/g, ' ')]));
+    return toCSV(prof.dist.map((d, j) => ({ d, v: prof.series.map((s) => s.y[j]) })), cols);
+  }
+  /**
+   * The I/O tab's Tables: every CSV in one place, each button live once its analysis has a result (its hover says
+   * where to make one). Rebuilt with the results and the trace (refreshTraceIO).
+   */
+  refreshIOTables() {
+    const host = this.ioTables, app = this.app;
+    if (!host) return;
+    const base = app.vol ? app.vol.name : 'volume', t = app.trace, traced = !!(t && t.edges && t.edges.length);
+    const csv = (text, name) => download(new Blob([text], { type: 'text/csv' }), base + name);
+    const btn = (label, ok, tip, none, go) => h('button', { disabled: !ok || null, title: ok ? tip : none, onclick: go }, label);
+    host.innerHTML = '';
+    host.append(
+      h('label', { class: 'sub' }, 'Chromosome tracing'),
+      h('div', { class: 'btns' },
+        btn('Lengths…', traced, 'Chromosome lengths: synapsed, and each unsynapsed axis (asks for a name and folder)', 'Trace chromosomes first (Analyze tab)', () => this.exportTraceLengths()),
+        btn('Trace coordinates…', traced, 'Every trace point, in µm (asks for a name and folder)', 'Trace chromosomes first (Analyze tab)', () => this.exportTraceCoords()),
+        btn('Axis lengths…', traced, 'Each axis (homologue) followed through splits and joins: synapsed, unsynapsed and total length, and what it pairs with (asks for a name and folder)', 'Trace chromosomes first (Analyze tab)', () => this.exportAxisLengths())),
+      h('label', { class: 'sub' }, 'Analyses'),
+      h('div', { class: 'btns' },
+        btn('Spots', !!app.points, 'Every spot: position (px and µm), LoG response, intensity, nearest-neighbour distance', 'Run Spot detection first (Analyze tab)', () => csv(this._spotsCSV(), '_spots.csv')),
+        btn('Objects', !!app.table, 'Every measured object passing the table\'s filter, in its order', 'Run Object measurements first (Analyze tab)', () => csv(this._objectsCSV(), '_objects.csv')),
+        btn('Spectrum', !!this.spectrum, 'The radially averaged power spectrum: frequency, wavelength, power', 'Compute a Pattern spectrum first (Analyze tab)', () => csv(this._spectrumCSV(), '_spectrum.csv')),
+        btn('Line profile', !!this.profile, 'The last line profile: distance and every sampled layer', 'Draw a Line profile first (Analyze tab)', () => download(new Blob([this._profileCSV()], { type: 'text/csv' }), 'line_profile.csv'))));
   }
   _nndHist(list) {
     const v = list.map((q) => q.nnd).filter((x) => x != null && isFinite(x)).sort((a, b) => a - b);
@@ -971,10 +1042,8 @@ class UI {
     const COLS = [['label', 'ID'], ['volume', is3D ? 'Vol µm³' : 'Area µm²', (r) => (is3D ? r.volume : r.voxels * app.spacing[0] * app.spacing[1])], ['eqDiameter', 'Eq. diam µm'],
       is3D ? ['sphericity', 'Spheric.'] : null, ['elongation', 'Elong.'], ['nnd', 'NN µm'],
       hasI ? ['mean', 'Mean I'] : null, hasI ? ['sum', 'Sum I'] : null, ['border', 'Edge', (r) => (r.border ? '✓' : '')]].filter(Boolean);
-    const filt = T.filter;
-    let rows = T.rows.filter((r) => !filt || ((filt.min === '' || r[filt.col] >= +filt.min) && (filt.max === '' || r[filt.col] <= +filt.max) && (!filt.noBorder || !r.border)));
-    const [sk, sd] = T.sort;
-    rows = rows.slice().sort((a, b) => ((a[sk] ?? -Infinity) > (b[sk] ?? -Infinity) ? 1 : (a[sk] ?? -Infinity) < (b[sk] ?? -Infinity) ? -1 : 0) * sd);
+    const filt = T.filter, [sk, sd] = T.sort;
+    const rows = this._tableRows();
     const vals = (k) => rows.map((r) => r[k]).filter((v) => v != null && isFinite(v));
     const mean = (a) => a.reduce((s, x) => s + x, 0) / (a.length || 1);
     const sdv = (a) => { const m = mean(a); return Math.sqrt(mean(a.map((x) => (x - m) ** 2))); };
@@ -993,9 +1062,6 @@ class UI {
     const fborder = h('input', { type: 'checkbox', checked: filt ? filt.noBorder : false });
     const applyF = () => { T.filter = { col: colSel.value, min: fmin.value, max: fmax.value, noBorder: fborder.checked }; this.refreshAnalyzeResults(); };
     [colSel, fmin, fmax, fborder].forEach((e) => e.addEventListener('change', applyF));
-    const csvCols = [['label', 'label'], ['voxels', 'voxels'], ['volume', is3D ? 'volume_um3' : 'area_um2'], ['surface', 'surface_um2'], ['eqDiameter', 'equivalent_diameter_um'], ['sphericity', 'sphericity'], ['major', 'major_axis_um'], ['minor', 'minor_axis_um'], ['elongation', 'elongation'],
-      ['cx', 'centroid_x_um'], ['cy', 'centroid_y_um'], ['cz', 'centroid_z_um'], ['nnd', 'nearest_neighbour_um'], ['border', 'touches_border'],
-      ['mean', 'mean_intensity'], ['std', 'sd_intensity'], ['min', 'min_intensity'], ['max', 'max_intensity'], ['sum', 'integrated_intensity'], [(r) => r.bbox.join(' '), 'bbox_x0_y0_z0_x1_y1_z1']];
     return h('div', null,
       h('div', { class: 'stats' },
         stat('Objects', rows.length.toLocaleString() + (rows.length !== T.rows.length ? ' of ' + T.rows.length.toLocaleString() : '')),
@@ -1004,9 +1070,8 @@ class UI {
         hasI ? stat('Mean intensity', fmtNum(mean(vals('mean')))) : null),
       h('div', { class: 'filter' }, h('span', { class: 'muted small' }, 'Filter'), colSel, fmin, fmax, h('label', { class: 'check inline-check', title: 'Exclude objects cut by the volume edge' }, fborder, 'no edge')),
       h('div', { class: 'tablewrap' }, h('table', { class: 'data' }, h('thead', null, head), body)),
-      rows.length > 1500 ? h('p', { class: 'muted small' }, 'Showing the first 1,500 rows; the CSV contains all.') : null,
+      rows.length > 1500 ? h('p', { class: 'muted small' }, 'Showing the first 1,500 rows; the Objects CSV in the I/O tab holds all.') : null,
       h('div', { class: 'btns' },
-        h('button', { onclick: () => download(new Blob([toCSV(rows, csvCols)], { type: 'text/csv' }), (app.vol ? app.vol.name : 'volume') + '_objects.csv') }, 'Export CSV'),
         h('button', {
           title: 'Create a new labels layer with only the objects passing the filter', disabled: !(T.labels && T.labels.kind === 'labels' && app.layers.includes(T.labels)),
           onclick: () => app.runOp({ id: 'keepLabels', name: 'Keep filtered objects', params: [], short: () => 'Filtered' }, [T.labels], { labels: rows.map((r) => r.label) }),
@@ -1026,28 +1091,24 @@ class UI {
       marker: S.peakK ? { x: S.peakK, label: 'λ = ' + fmtNum(S.wavelength) + ' µm' } : null, xFmt: (v) => v.toFixed(2),
     }));
     const kind = S.order == null ? '' : S.order > 0.5 ? 'stripes (strongly oriented)' : S.order > 0.2 ? 'partly oriented' : 'isotropic (spots / labyrinth)';
-    const cols = [['k', 'frequency_cyc_per_um'], [(r) => (r.k > 0 ? 1 / r.k : ''), 'wavelength_um'], ['p', 'radial_power']];
-    const rows = S.k.map((k, i) => ({ k, p: S.power[i] }));
     return h('div', null,
       h('div', { class: 'stats' },
         stat('Dominant wavelength', S.wavelength ? fmtNum(S.wavelength) + ' µm' : 'none found', S.wavelength ? `spectral peak, ${(Math.exp(S.prominence) * 100 - 100).toFixed(0)} % above background` : 'no clear peak — try min/max wavelength'),
         S.order != null ? stat('Orientation order', S.order.toFixed(2), kind) : null,
         S.order != null && S.order > 0.2 ? stat('Wave-vector angle', S.angle.toFixed(0) + '°', 'stripes run at ' + ((S.angle + 90 + 180) % 180).toFixed(0) + '°') : null),
       h('div', { class: 'specrow' }, cv, ps),
-      h('p', { class: 'muted small' }, `${S.source} · ${{ mip: 'max projection', mean: 'mean projection', slice: 'XY slice ' + (app.cursor[2] + 1) }[S.mode]}`),
-      h('div', { class: 'btns' }, h('button', { onclick: () => download(new Blob([toCSV(rows, cols)], { type: 'text/csv' }), (app.vol ? app.vol.name : 'volume') + '_spectrum.csv') }, 'Export CSV')));
+      h('p', { class: 'muted small' }, `${S.source} · ${{ mip: 'max projection', mean: 'mean projection', slice: 'XY slice ' + (app.cursor[2] + 1) }[S.mode]}`));
   }
   showProfile(prof) {
     const host = this.profRes;
     host.innerHTML = '';
+    this.profile = prof || null; // its CSV is in the I/O tab
+    this.refreshIOTables();
     if (!prof) return;
     const cv = h('canvas', { class: 'chart' });
-    const cols = [['d', 'distance_um']].concat(prof.series.map((s, i) => [(r) => r.v[i], s.name.replace(/[,\n]/g, ' ')]));
-    const rows = prof.dist.map((d, j) => ({ d, v: prof.series.map((s) => s.y[j]) }));
     host.append(cv,
       prof.series.length > 1 ? h('div', { class: 'legend' }, prof.series.map((s) => h('span', null, h('i', { style: { background: s.color } }), s.name))) : null,
-      h('p', { class: 'muted small' }, `Length ${fmtNum(prof.length)} µm · z ${this.app.cursor[2] + 1}`),
-      h('div', { class: 'btns' }, h('button', { onclick: () => download(new Blob([toCSV(rows, cols)], { type: 'text/csv' }), 'line_profile.csv') }, 'Export CSV')));
+      h('p', { class: 'muted small' }, `Length ${fmtNum(prof.length)} µm · z ${this.app.cursor[2] + 1}`));
     requestAnimationFrame(() => lineChart(cv, { series: prof.series.map((s) => ({ name: s.name, color: s.color, x: prof.dist, y: s.y })), xLabel: 'Distance (µm)', xUnit: 'µm' }));
   }
 
@@ -1059,7 +1120,19 @@ class UI {
     this.expInfo = h('p', { class: 'muted small' });
     this.expName = h('input', { type: 'text', placeholder: 'file name.czi' });
     const E = this.exp, upd = () => this.refreshExportInfo();
-    host.append(explain(h('h2', null, 'Export CZI'), 'Writes the chosen layers as channels of a new uncompressed .czi with voxel size, channel names/colours, display settings and the processing history in the metadata.\n\n' +
+    // The I/O tab (it was Export until 2026-12-16): traces and regions first, then every CSV table, then the image
+    // itself. The trace and regions parts are filled by refreshTraceIO (tracer-ui.js) and refreshNucIO (nuclei.js),
+    // the tables by refreshIOTables.
+    this.traceIOHost = h('div');
+    this.nucIOHost = h('div');
+    this.ioTables = h('div');
+    host.append(explain(h('h2', null, 'Traces & regions'), 'Traces are saved as Fiji SNT .traces files: one path per chromosome, named "Chromosome N", which open in Fiji. Save (Ctrl+S) writes back to the file the trace came from, where the browser can (Chrome and Edge); Save as… (Ctrl+Shift+S) makes a new file.\n\n' +
+        'Regions are the nuclei, one box each, with their names, notes and the channel labels. Ctrl+S saves them as {image}.regions next to the image whenever they changed; Export regions… saves a copy anywhere. Drop the image in together with its .regions and .traces files to open them all at once.\n\n' +
+        'Open .traces… takes one file or several. With several nuclei it gives each file to the nucleus that holds it, and Save all traces… writes one file per nucleus.'),
+      this.traceIOHost, this.nucIOHost,
+      explain(h('h2', null, 'Tables'), 'CSV tables of the trace and of each analysis in the Analyze tab; a table is ready once its analysis has a result (hover over a button for what it holds). The processing log is saved from the Process tab.'),
+      this.ioTables);
+    host.append(explain(h('h2', null, 'Export CZI'),'Writes the chosen layers as channels of a new uncompressed .czi with voxel size, channel names/colours, display settings and the processing history in the metadata.\n\n' +
         'Opens in ZEN, Fiji/Bio-Formats, napari and Python (pylibCZIrw, aicspylibczi).'),
       h('label', { class: 'sub' }, 'Layers → channels'), this.expLayers,
       row2('Region', selectEl([['all', 'Whole volume'], ['box', 'Clipping box only']], E.region, (v) => { E.region = v; upd(); })),
@@ -1071,9 +1144,8 @@ class UI {
       h('button', { class: 'primary wide', onclick: () => app.exportCZI(this.exportOptions()) }, 'Export .czi…'),
       h('h2', null, 'Images & movies'),
       h('div', { class: 'btns' }, h('button', { onclick: () => app.snapshot(1) }, 'Snapshot PNG'), h('button', { onclick: () => app.snapshot(2), title: 'Re-renders the 3D view at twice the resolution' }, 'Snapshot 2×'), h('button', { onclick: () => app.snapshot(4) }, '4×')),
-      h('div', { class: 'btns' }, h('button', { onclick: () => app.recordTurntable(8) }, 'Record 360° turntable (WebM)')),
-      explain(h('h2', null, 'Tables'), 'Spot lists, object measurements, spectra and line profiles export from the Analyze tab; the processing log from the Process tab.'),
-      h('p', { class: 'muted small' }, 'In the Analyze and Process tabs.'));
+      h('div', { class: 'btns' }, h('button', { onclick: () => app.recordTurntable(8) }, 'Record 360° turntable (WebM)')));
+    this.refreshIOTables();
   }
   exportOptions() {
     const ids = $$('input[type=checkbox]', this.expLayers).filter((c) => c.checked).map((c) => +c.value);
@@ -1149,7 +1221,7 @@ class UI {
       h('table', null,
         sec('General'),
         k('Ctrl+O', 'Open a .czi image or an SNT .traces file'),
-        k('Ctrl+S · Ctrl+Shift+S', 'Save the trace (back to its file) · Save as… — without a trace: the Export tab'),
+        k('Ctrl+S · Ctrl+Shift+S', 'Save the trace (back to its file) · Save as… — without a trace: the I/O tab'),
         k('1 · 2 · 3', '3D · Slice · Ortho view (while editing traces the number keys pick chromosomes instead)'),
         k('H', 'This guide'),
         k('Esc', 'Cancel a running task · close a dialog · clear a highlight'),

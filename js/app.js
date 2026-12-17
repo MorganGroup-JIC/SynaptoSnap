@@ -348,12 +348,25 @@ class App {
   }
 
   setSpacing(sp) {
+    const f = sp.map((s, i) => s / this.spacing[i]);
     this.spacing = sp.slice();
+    if (f.some((x) => Math.abs(x - 1) > 1e-9)) this.rescaleUm(f);
     if (this.renderer) this.renderer.setGeometry(this.dims, this.spacing);
     Object.values(this.sliceViews).forEach((s) => { s.zoom = 0; });
     this.layoutViews();
     this.ui.volumeChanged();
     this.requestRender();
+  }
+  /**
+   * A new voxel size (f: new / old, per axis): what is kept in µm is scaled so it stays on the same voxels of the image.
+   * Without this the trace kept its old µm positions: it no longer lay on the chromosomes, and after a change in Z it
+   * was on other slices, so it seemed to disappear (reported 2026-12-17). Spots and regions are kept in voxels and need
+   * nothing. nuclei.js adds the nuclei's other traces and the notes placed in the image.
+   */
+  rescaleUm(f) {
+    if (this.traceRescale && this.trace) this.traceRescale(this.trace, f);
+    if (this.traceDropRef) this.traceRef = this.traceDropRef(this.traceRef);
+    this._pathCaches = null;   // the path search's costs were in µm of the old voxel size
   }
 
   // ------------------------------------------------------------- layers
@@ -678,7 +691,7 @@ class App {
       const mod = (e.ctrlKey || e.metaKey) && !e.altKey;   // Ctrl on Windows, Cmd on a Mac
       if (mod && e.key.toLowerCase() === 'o') { e.preventDefault(); this.pickFile(); return; }
       if (mod && e.key.toLowerCase() === 's') {
-        // with a trace: Save (back to its file, or Save as… if it has none); Shift: Save as…. Without a trace: Export tab
+        // with a trace: Save (back to its file, or Save as… if it has none); Shift: Save as…. Without a trace: the I/O tab
         e.preventDefault();
         if (e.repeat || !$('#modal').classList.contains('hidden')) return;   // not again while a dialog is open
         // without a trace, but with regions or notes (nuclei.js): those are what Save saves
@@ -876,7 +889,9 @@ class App {
     return def.params.filter((p) => !p.show || p.show(params)).map((p) => {
       const v = params[p.k];
       const opt = p.options && p.options.find((o) => o[0] === v);
-      return `${p.label.replace(/ \(.*\)/, '')}=${opt ? opt[1] : v}${/µm\)/.test(p.label) ? ' µm' : ''}`;
+      // the unit: p.unit (analyses, since 2026-12-16), or "(µm)" in the label (processing steps); a blank is automatic
+      const unit = p.unit ? (p.unit === '°' ? '°' : ' ' + p.unit) : /µm\)/.test(p.label) ? ' µm' : '';
+      return `${p.label.replace(/ \(.*\)/, '')}=${opt ? opt[1] : v === '' ? 'auto' : v + unit}`;
     }).join(', ');
   }
   async runOp(def, inputs, params, opts = {}) {
