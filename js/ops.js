@@ -1,6 +1,6 @@
 /* SynaptoSnap — processing operation catalogue (UI definitions).
- * Each op: id (matches Proc OPS), name, desc, inputs [{label, kinds, optional, show}], params [...], short(p) for the output name.
- * Param: { k, label, type:'num'|'select'|'check'|'text', def (value or fn(ctx, layer)), options, step, min, max, show(p), hint }
+ * Each op: id (matches Proc OPS), name, desc, inputs [{label, kinds, optional, show, hint}], params [...], short(p) for the output name.
+ * Param: { k, label, type:'num'|'select'|'check'|'text', def (value or fn(ctx, layer)), options, step, min, max, show(p), hint, unit (shown after the box), placeholder }
  * ctx = { sx, sy, sz, W, H, D, meta }.
  */
 const r3 = (v) => +(+v).toPrecision(3);
@@ -282,11 +282,12 @@ const ANALYSIS_DEFS = {
     id: 'spots', name: 'Spot detection', roi: true,   // roi: only inside the clipping box (App.runOp)
     inputs: [{ label: 'Input', kinds: INTENSITY }],
     params: [
-      { k: 'diameter', label: 'Spot diameter (µm)', def: (c) => r3(c.sx * 6), step: 0.05 },
-      { k: 'thresholdMode', label: 'Threshold', type: 'select', options: [['auto', 'Auto (σ above mean)'], ['absolute', 'Absolute response']], def: 'auto' },
+      // Units go after the box (p.unit) and asides into the hover text (p.hint), not in brackets in the label (2026-12-16)
+      { k: 'diameter', label: 'Spot diameter', unit: 'µm', def: (c) => r3(c.sx * 6), step: 0.05, hint: 'The size of the spots looked for: the scale of the LoG detector' },
+      { k: 'thresholdMode', label: 'Threshold', type: 'select', options: [['auto', 'Auto'], ['absolute', 'Absolute response']], def: 'auto', hint: 'Auto: Threshold value counts standard deviations (σ) of the LoG response above its mean. Absolute: Threshold value is the response itself.' },
       { k: 'threshold', label: 'Threshold value', def: 3, step: 0.1 },
-      { k: 'minDistance', label: 'Min distance (µm)', def: (c) => r3(c.sx * 4.5), step: 0.05 },
-      { k: 'makeLabels', label: 'Also create a labels layer (spheres)', type: 'check', def: false },
+      { k: 'minDistance', label: 'Min distance', unit: 'µm', def: (c) => r3(c.sx * 4.5), step: 0.05, hint: 'Of two spots closer than this, only the stronger is kept' },
+      { k: 'makeLabels', label: 'Also create a labels layer', type: 'check', def: false, hint: 'One sphere per spot, the spot diameter across' },
     ],
   },
   measure: {
@@ -297,23 +298,23 @@ const ANALYSIS_DEFS = {
   trace: {
     id: 'trace', name: 'Chromosome tracing', roi: true,
     // both default to the SC (ZYP1) channel: the most line-like channel (App.traceSCChannel), not the first
-    inputs: [{ label: 'Image or mask', kinds: ['intensity', 'mask'], prefer: 'sc' }, { label: 'Intensity (for stats)', kinds: INTENSITY, optional: true, prefer: 'sc' }],
+    inputs: [{ label: 'Image or mask', kinds: ['intensity', 'mask'], prefer: 'sc' }, { label: 'Intensity', kinds: INTENSITY, optional: true, prefer: 'sc', hint: 'Optional: the channel the trace statistics are measured on' }],
     params: [
-      { k: 'n', label: 'Number of chromosomes (N)', def: DEFAULT_CHROMOSOMES, step: 1, min: 1, max: 60 },
-      { k: 'deconvZ', label: 'Sharpen along Z first (deconvolution)', type: 'check', def: true, hint: 'Image input only: Richardson–Lucy deconvolution along Z, with the axial blur measured from the data, before the tracks are detected. Tracks stacked 0.3–0.6 µm apart then come apart instead of merging into one thick track. On SIM-like test nuclei: about 5 % more of each chromosome traced, ~18 % fewer clicks to assemble, no more wrong joins. Adds a few seconds.' },
-      { k: 'deconvSigma', label: 'Axial blur σ for sharpening (µm)', type: 'text', def: '', hint: 'Blank = measured from the data (0.9 × the σ of the sharpest bright Z-profiles; ≈ 0.2 µm for 3D-SIM). Too large a value over-sharpens and adds wrong joins.' },
-      { k: 'ridgeSigma', label: 'Ridge scale σ (µm)', def: (c, L) => ridgeSigmaDefault(c, L), step: 0.005, min: 0, hint: 'Image input only: tracks are enhanced with Z-corrected tubeness at this scale (default 1.5 pixels, not below 0.375 × the widefield PSF σ). Smaller keeps neighbouring tracks apart; larger closes breaks along tracks.' },
-      { k: 'ridgeFactor', label: 'Ridge threshold (× Otsu)', def: 1.1, step: 0.05, min: 0.2, hint: 'Image input only: higher = thinner tracks and fewer false contacts but more breaks; lower = fewer breaks but neighbours merge' },
-      { k: 'zAniso', label: 'Z elongation (PSF z/xy)', def: (c) => zElongationDefault(c), step: 0.1, min: 0.2, max: 8, hint: 'Image input only: compensates axial blur so filaments look round to the ridge filter' },
-      { k: 'maxBend', label: 'Max bend at crossings (°)', type: 'text', def: '', hint: 'How sharply a track may turn where it is continued through a junction or across a gap. Blank = automatic: 60° when the chromosomes are separated automatically (sparse nuclei), 75° for dense nuclei (since version 2026-11-24f; on two hand-traced real SIM nuclei the looser limit left fewer pieces to assemble with no more wrong joins). A number you enter is used for both.' },
-      { k: 'zThin', label: 'Thin tracks in Z (layered data)', type: 'check', def: false, hint: 'Keeps only a thin band (±0.12 µm) around each intensity peak along Z. Off by default: on SIM-like test nuclei it doubled the number of wrong joins without separating stacked tracks.' },
+      { k: 'n', label: 'Number of chromosomes', def: DEFAULT_CHROMOSOMES, step: 1, min: 1, max: 60, hint: 'N: how many chromosomes the tracks are separated into' },
+      { k: 'deconvZ', label: 'Sharpen along Z first', type: 'check', def: true, hint: 'Image input only: Richardson–Lucy deconvolution along Z, with the axial blur measured from the data, before the tracks are detected. Tracks stacked 0.3–0.6 µm apart then come apart instead of merging into one thick track. On SIM-like test nuclei: about 5 % more of each chromosome traced, ~18 % fewer clicks to assemble, no more wrong joins. Adds a few seconds.' },
+      { k: 'deconvSigma', label: 'Axial blur σ for sharpening', unit: 'µm', type: 'text', def: '', placeholder: 'auto', hint: 'Blank = measured from the data (0.9 × the σ of the sharpest bright Z-profiles; ≈ 0.2 µm for 3D-SIM). Too large a value over-sharpens and adds wrong joins.' },
+      { k: 'ridgeSigma', label: 'Ridge scale σ', unit: 'µm', def: (c, L) => ridgeSigmaDefault(c, L), step: 0.005, min: 0, hint: 'Image input only: tracks are enhanced with Z-corrected tubeness at this scale (default 1.5 pixels, not below 0.375 × the widefield PSF σ). Smaller keeps neighbouring tracks apart; larger closes breaks along tracks.' },
+      { k: 'ridgeFactor', label: 'Ridge threshold', unit: '× Otsu', def: 1.1, step: 0.05, min: 0.2, hint: 'A multiple of the Otsu threshold of the ridge image. Image input only: higher = thinner tracks and fewer false contacts but more breaks; lower = fewer breaks but neighbours merge' },
+      { k: 'zAniso', label: 'Z elongation', def: (c) => zElongationDefault(c), step: 0.1, min: 0.2, max: 8, hint: 'How much longer the PSF is in Z than in XY (z / xy). Image input only: compensates axial blur so filaments look round to the ridge filter' },
+      { k: 'maxBend', label: 'Max bend at crossings', unit: '°', type: 'text', def: '', placeholder: 'auto', hint: 'How sharply a track may turn where it is continued through a junction or across a gap. Blank = automatic: 60° when the chromosomes are separated automatically (sparse nuclei), 75° for dense nuclei (since version 2026-11-24f; on two hand-traced real SIM nuclei the looser limit left fewer pieces to assemble with no more wrong joins). A number you enter is used for both.' },
+      { k: 'zThin', label: 'Thin tracks in Z', type: 'check', def: false, hint: 'For layered data: keeps only a thin band (±0.12 µm) around each intensity peak along Z. Off by default: on SIM-like test nuclei it doubled the number of wrong joins without separating stacked tracks.' },
       { k: 'zPenalty', label: 'Keep tracks in their Z layer', def: 1.5, step: 0.1, min: 0, max: 5, hint: 'Tracks mostly run within xy layers with occasional Z steps. > 0: continuations are judged by their bend in xy plus a penalty for changing Z level (≈ per 0.3 µm), so at a crossing of stacked tracks each track keeps its layer. 0 = plain 3D bend angle (for tracks that genuinely wander in Z).' },
-      { k: 'maxGap', label: 'Max gap to bridge (µm)', type: 'text', def: '', hint: 'Blank = automatic (≈ 4 × track width)' },
-      { k: 'linkGaps', label: 'Link longer gaps along faint ridges (dense data)', type: 'check', def: true, hint: 'Image input, dense nuclei: after the normal joins, a free track end may be joined to another free end up to 2.5 × the max gap away, if at least one is a tip, they point at each other, lie at the same Z level, and a faint ridge (¼ of the detection threshold) links them without touching another track. Shown dash-dotted. On SIM-like test nuclei: 17 % fewer pieces to assemble, about 1 extra wrong join per nucleus.' },
-      { k: 'brightGaps', label: 'Link gaps where the image stays bright (dense data)', type: 'check', def: true, hint: 'Image input, dense nuclei: a last joining pass. A track end still free may be joined to another free end up to 2.5 × the max gap away when the raw image stays bright across the gap (its dimmest point is a large fraction of the dimmer end) and both ends lie at the same depth. Fitted on two hand-traced real SIM nuclei: about 93 % of these links were right, and the pieces to assemble fell by a fifth.' },
-      { k: 'minBranch', label: 'Ignore spurs below (µm)', type: 'text', def: '', hint: 'Blank = automatic (≈ 2.5 × track width)' },
-      { k: 'minLen', label: 'Min chromosome length (µm)', type: 'text', def: '', hint: 'Shorter pieces count as fragments. Blank = automatic' },
-      { k: 'close', label: 'Close mask first (µm)', def: 0, step: 0.01, min: 0, hint: 'Morphological closing radius to bridge tiny breaks and holes before skeletonising (0 = off)' },
+      { k: 'maxGap', label: 'Max gap to bridge', unit: 'µm', type: 'text', def: '', placeholder: 'auto', hint: 'Blank = automatic (≈ 4 × track width)' },
+      { k: 'linkGaps', label: 'Link longer gaps along faint ridges', type: 'check', def: true, hint: 'Image input, dense nuclei: after the normal joins, a free track end may be joined to another free end up to 2.5 × the max gap away, if at least one is a tip, they point at each other, lie at the same Z level, and a faint ridge (¼ of the detection threshold) links them without touching another track. Shown dash-dotted. On SIM-like test nuclei: 17 % fewer pieces to assemble, about 1 extra wrong join per nucleus.' },
+      { k: 'brightGaps', label: 'Link gaps where the image stays bright', type: 'check', def: true, hint: 'Image input, dense nuclei: a last joining pass. A track end still free may be joined to another free end up to 2.5 × the max gap away when the raw image stays bright across the gap (its dimmest point is a large fraction of the dimmer end) and both ends lie at the same depth. Fitted on two hand-traced real SIM nuclei: about 93 % of these links were right, and the pieces to assemble fell by a fifth.' },
+      { k: 'minBranch', label: 'Ignore spurs below', unit: 'µm', type: 'text', def: '', placeholder: 'auto', hint: 'Blank = automatic (≈ 2.5 × track width)' },
+      { k: 'minLen', label: 'Min chromosome length', unit: 'µm', type: 'text', def: '', placeholder: 'auto', hint: 'Shorter pieces count as fragments. Blank = automatic' },
+      { k: 'close', label: 'Close mask first', unit: 'µm', def: 0, step: 0.01, min: 0, hint: 'Morphological closing radius to bridge tiny breaks and holes before skeletonising (0 = off)' },
       { k: 'skeletonLayer', label: 'Also add the skeleton as a layer', type: 'check', def: false },
     ],
   },
@@ -322,9 +323,9 @@ const ANALYSIS_DEFS = {
     roiParams: (p, r) => Object.assign({}, p, { z: Math.min(r.d - 1, Math.max(0, (p.z | 0) - r.z0)) }),   // current slice, within the box
     inputs: [{ label: 'Input', kinds: ANY_IMG }],
     params: [
-      { k: 'source', label: 'Image', type: 'select', options: [['mip', 'Max projection (Z)'], ['mean', 'Mean projection (Z)'], ['slice', 'Current XY slice']], def: 'mip' },
-      { k: 'minWavelength', label: 'Min wavelength (µm, 0 = auto)', def: 0, step: 0.1 },
-      { k: 'maxWavelength', label: 'Max wavelength (µm, 0 = auto)', def: 0, step: 0.1 },
+      { k: 'source', label: 'Image', type: 'select', options: [['mip', 'Max projection'], ['mean', 'Mean projection'], ['slice', 'Current XY slice']], def: 'mip', hint: 'What the spectrum is computed on: a projection along Z, or the XY slice shown' },
+      { k: 'minWavelength', label: 'Min wavelength', unit: 'µm', def: 0, step: 0.1, hint: 'The shortest pattern spacing looked for; 0 = automatic' },
+      { k: 'maxWavelength', label: 'Max wavelength', unit: 'µm', def: 0, step: 0.1, hint: 'The longest pattern spacing looked for; 0 = automatic' },
     ],
   },
 };

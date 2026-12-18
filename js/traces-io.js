@@ -11,7 +11,8 @@
  */
 (function () {
   const hex2 = (v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0');
-  const chromHex = (k) => { const c = Colormaps.labelColor(k); return '#' + hex2(c[0]) + hex2(c[1]) + hex2(c[2]); };
+  /** Chromosome k's colour as #rrggbb: the palette's, or (with trace t) the one picked for it in the chromosome table. */
+  const chromHex = (k, t) => { const c = t && t.colors && t.colors[k]; if (c) return c; const p = Colormaps.labelColor(k); return '#' + hex2(p[0]) + hex2(p[1]) + hex2(p[2]); };
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const fmt = (v) => String(Math.round(v * 1e6) / 1e6);
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -28,11 +29,15 @@
     }
     return { text: new TextDecoder().decode(buf), gzip: false };
   }
-  /** Import button: the browser's file dialog with a handle on the file where there is one (Chrome / Edge). */
-  async function pickTraces(app, o = {}) {
-    // with nuclei defined (Analyze › Nuclei), several files at once: each goes to the nucleus its paths lie in
-    const multi = o.multi != null ? o.multi : !!(app.nucOpenTraces && app._nuc && app._nuc.list.length);
-    const many = (items) => (multi && app.nucOpenTraces ? app.nucOpenTraces(items) : app.openTracesFile(items[0].file, items[0].handle || null));
+  /**
+   * Open .traces… (I/O tab): the browser's file dialog, one file or several, with a handle on each where there is one
+   * (Chrome / Edge). The same as dropping them on the window: several files, or any file once there are nuclei regions,
+   * go each to the nucleus whose region holds it (nuclei.js nucOpenTraces); one file with no regions becomes the image's
+   * trace (openTracesFile). Until 2026-12-17 the I/O tab also had "Open trace files…", which always went to nuclei.
+   */
+  async function pickTraces(app) {
+    const multi = true;
+    const many = (items) => (items.length > 1 && app.nucOpenTraces ? app.nucOpenTraces(items) : app.openTracesFile(items[0].file, items[0].handle || null));
     if (window.showOpenFilePicker) {
       try {
         const hs = await window.showOpenFilePicker({ multiple: multi, types: [{ description: 'SNT traces (Fiji)', accept: { 'application/octet-stream': ['.traces', '.xml'] } }] });
@@ -73,7 +78,7 @@
       }
       const a = (k) => { const v = el.getAttribute(k); return v == null || v === '' ? null : v; };
       paths.push({
-        id: a('id'), name: a('name') || '', pts,
+        id: a('id'), name: a('name') || '', color: a('color'), pts,
         startson: a('startson'), startsindex: num(el, 'startsindex', NaN), endson: a('endson'), endsindex: num(el, 'endsindex', NaN),
         fitted: a('fitted'), fittedversionof: a('fittedversionof'), usefitted: a('usefitted') === 'true',
       });
@@ -129,6 +134,9 @@
     }).filter((p) => p.pts.length >= 2);
     const skipped = T.paths.filter((p) => p.pts.length < 2 && p.fittedversionof == null).length;
     if (skipped) warnings.push(`${skipped} path${skipped > 1 ? 's' : ''} with a single point ${skipped > 1 ? 'were' : 'was'} skipped.`);
+    if (use.length && use.every((p) => /^\s*homologue\b/i.test(p.name || ''))) {
+      warnings.push('This is a homologues file (Save homologues…), made for measuring along each homologue: every synapsed stretch is in it twice, once per homologue, so its paths overlap here. To edit the traces, open the .traces file they were saved from.');
+    }
     const ref = (id) => (id == null ? null : alias.get(id) || (use.includes(byId.get(id)) ? byId.get(id) : null));
     use.forEach((p, i) => { p.ix = i; p.w = p.pts.map(world); });
 
@@ -174,8 +182,17 @@
       p.toRail = p.ax && j && j[2].toLowerCase() === 'rail' ? j[3].toLowerCase() : null;
     }
     const same = (a, b) => Math.abs(a[0] - b[0]) < 1e-3 && Math.abs(a[1] - b[1]) < 1e-3 && Math.abs(a[2] - b[2]) < 1e-3;
+    // Tolerant joins (2026-12-17). An axis end that is not exactly on another path (moved a little in Fiji, or traced
+    // there by hand) still joins the end it is meant for when it lies within JOIN_TOL of it: the end of a synapsed path
+    // of its own chromosome (where it pairs up again), or of the chromosome its name continues into ("-> Chromosome
+    // 5 rail b": a synapsed path; "-> Chromosome 5 axis a": that axis). Only path ends, never the middle, and never the
+    // place the axis itself starts from. Each such join, and each end left loose although one of those lies within
+    // 1 µm, is reported, since an analysis measuring along the homologues needs them joined.
+    const JOIN_TOL = Math.max(0.2, 4 * Math.min(sp[0], sp[1])), NEAR = 1;
+    const label = (P) => P.name || 'path ' + P.id, snapped = [], loose = [];
     for (const p of use) {
       if (!p.ax) continue;
+      const tail = (p.name || '').split('->')[1] || '', to = TO.exec(p.name || ''), toK = nameChrom(tail);
       for (const end of [0, p.pts.length - 1]) {
         if (joinTo.has(p.ix + ':' + end)) continue; // where it branches off
         const q = p.w[end];
@@ -185,8 +202,26 @@
           if (P === p || (P.ax && P.ix > p.ix)) continue;
           const last = P.pts.length - 1, i = same(P.w[0], q) ? 0 : same(P.w[last], q) ? last : P.w.findIndex((w) => same(w, q));
           if (i < 0) continue;
-          const score = (i === 0 || i === last ? 2 : 0) + (chromOf.get(P) === chromOf.get(p) || nameChrom((p.name || '').split('->')[1] || '') === chromOf.get(P) ? 1 : 0);
+          const score = (i === 0 || i === last ? 2 : 0) + (chromOf.get(P) === chromOf.get(p) || toK === chromOf.get(P) ? 1 : 0);
           if (!hit || score > hit.score) hit = { P, i, score };
+        }
+        if (!hit) {
+          // the other end's join: the axis's own start, which this end must not fold back onto
+          const other = joinTo.get(p.ix + ':' + (end ? 0 : p.pts.length - 1)), home = other ? other.P.w[other.i] : null;
+          let best = null;
+          for (const P of use) {
+            if (P === p) continue;
+            const kP = chromOf.get(P);
+            const ok = to ? kP === +to[1] && (to[2].toLowerCase() === 'rail' ? !P.ax : P.ax === to[3].toLowerCase() && P.ix < p.ix) : !P.ax && kP === chromOf.get(p);
+            if (!ok) continue;
+            for (const i of [0, P.pts.length - 1]) {
+              if (home && same(P.w[i], home)) continue;
+              const d = dist(P.w[i], q);
+              if (!best || d < best.d) best = { P, i, d };
+            }
+          }
+          if (best && best.d <= JOIN_TOL) { hit = best; snapped.push(`"${label(p)}" onto "${label(best.P)}" (${fmtNum(best.d)} µm away)`); }
+          else if (best && best.d <= NEAR) loose.push(`"${label(p)}", ${fmtNum(best.d)} µm from the end of "${label(best.P)}"`);
         }
         if (!hit) continue;
         splits.get(hit.P).add(hit.i);
@@ -194,6 +229,9 @@
         p.joined = (p.joined || new Set()).add(end);
       }
     }
+    const many = (a, one, more) => (a.length > 1 ? more : one);
+    if (snapped.length) warnings.push(`${snapped.length} axis end${many(snapped, ' was', 's were')} a little off the trace ${many(snapped, 'it ends', 'they end')} on (within ${fmtNum(JOIN_TOL)} µm) and ${many(snapped, 'was', 'were')} joined to it: ${snapped.join('; ')}. Saving writes ${many(snapped, 'it', 'them')} joined exactly.`);
+    if (loose.length) warnings.push(`${loose.length} axis end${many(loose, ' is', 's are')} loose, near where ${many(loose, 'it', 'they')} might belong but too far to join without asking (over ${fmtNum(JOIN_TOL)} µm): ${loose.join('; ')}. A homologue cannot be measured across a loose end: if ${many(loose, 'it belongs', 'they belong')} there, join ${many(loose, 'it', 'them')} with Trace.`);
     const nodeId = new Map(), nodes = {};
     const nodeOf = (p, i) => {
       let P = p, k = i;
@@ -267,9 +305,16 @@
       }
     }
     const n = Math.max(0, ...edgeChrom);
+    // colours picked in the chromosome table come back from the paths SynaptoSnap names "Chromosome N" (other
+    // names keep the palette, so a Fiji file whose paths are all one SNT colour does not make them all alike)
+    const colors = {};
+    for (const p of use) {
+      const m = /^Chromosome (\d+)$/.exec(p.name || ''), c = /^#[0-9a-f]{6}/i.exec(p.color || '');
+      if (m && c && c[0].toLowerCase() !== chromHex(+m[1])) colors[+m[1]] = c[0].toLowerCase();
+    }
     return {
       edges, nodes, edgeChrom: Int32Array.from(edgeChrom), edgeChain: Int32Array.from(edgeChain), tube: { box: tb, data: tube }, warnings, n,
-      nPaths: use.length, nTrees: trees.size, named, nUnassigned: edgeChrom.filter((k) => !k).length,
+      nPaths: use.length, nTrees: trees.size, named, nUnassigned: edgeChrom.filter((k) => !k).length, colors,
     };
   }
 
@@ -341,8 +386,10 @@
   /**
    * Ordered point lists for a set of edges and bridges: walks from free ends, continuing as
    * straight as possible through junctions. A clean chromosome gives exactly one list.
+   * withSeq: each list as { pts, seq: [{ it, n }] }, the items in the order walked and how many points each gave
+   * (its own count; each after the first shares its first point with the one before).
    */
-  function trails(items) {
+  function trails(items, withSeq = false) {
     const adj = new Map();
     items.forEach((it, j) => { for (const n of [it.a, it.b]) { if (!adj.has(n)) adj.set(n, []); adj.get(n).push(j); } });
     const used = new Uint8Array(items.length), out = [];
@@ -354,6 +401,7 @@
       if (start == null) for (const [n] of adj) if (free(n)) { start = n; break; }
       if (start == null) break;
       let cur = start, pts = [];
+      const seq = [];
       for (;;) {
         const opts = adj.get(cur).filter((j) => !used[j]);
         if (!opts.length) break;
@@ -370,9 +418,10 @@
         used[best] = 1;
         const it = items[best], q = oriented(it, cur);
         pts = pts.length ? pts.concat(q.slice(1)) : q.slice();
+        seq.push({ it, n: q.length });
         cur = it.a === cur ? it.b : it.a;
       }
-      if (pts.length >= 2) out.push(pts);
+      if (pts.length >= 2) out.push(withSeq ? { pts, seq } : pts);
     }
     return out;
   }
@@ -397,17 +446,27 @@
       const touch = new Set();
       for (const i of es) { touch.add(E[i].a); touch.add(E[i].b); }
       return [
-        ...es.map((i) => ({ a: E[i].a, b: E[i].b, pts: E[i].pts })),
+        ...es.map((i) => ({ a: E[i].a, b: E[i].b, pts: E[i].pts, i })),
         ...t.bridges.filter((b) => b.on !== false && (b.user ? touch.has(b.a) && touch.has(b.b) : inSet(b.ea) && inSet(b.eb))).map((b) => ({ a: b.a, b: b.b, pts: [b.pa, b.pb] })),
       ];
     };
+    // where another chromosome's synapsed part ends: an axis of chromosome k ending there goes on as one of its rails,
+    // so each such end stays its own (two axes of k ending on one section are not one path through it)
+    const scAt = new Map();
+    E.forEach((e, i) => { if (axOf(e)) return; for (const c of [t.edgeChrom[i], t.edgeChrom2[i]]) if (c > 0) for (const n of [e.a, e.b]) { if (!scAt.has(n)) scAt.set(n, new Set()); scAt.get(n).add(c); } });
+    const foreignEnd = (n, k) => { const s = scAt.get(n); return !!s && !s.has(k); };
     for (let k = 1; k <= K; k++) {
       const es = E.map((_, i) => i).filter((i) => has(i, k));
       if (!es.length) continue;
       const kind = (x) => (i) => has(i, k) && axOf(E[i]) === x;
       const axes = [];
-      for (const x of ['a', 'b']) { const ax = es.filter(kind(x)); if (ax.length) axes.push({ x, items: itemsOf(ax, kind(x)) }); }
-      groups.push({ k, name: 'Chromosome ' + k, color: chromHex(k), items: itemsOf(es.filter(kind(null)), kind(null)), axes });
+      for (const x of ['a', 'b']) {
+        const ax = es.filter(kind(x));
+        if (!ax.length) continue;
+        const items = itemsOf(ax, kind(x)).map((it, j) => (j < ax.length ? Object.assign(it, { a: foreignEnd(it.a, k) ? it.a + '|e' + ax[j] : it.a, b: foreignEnd(it.b, k) ? it.b + '|e' + ax[j] : it.b }) : it));
+        axes.push({ x, items });
+      }
+      groups.push({ k, name: 'Chromosome ' + k, color: chromHex(k, t), items: itemsOf(es.filter(kind(null)), kind(null)), axes });
     }
     if (o.unassigned) {
       const byChain = new Map();
@@ -435,22 +494,18 @@
           if (!at.has(L)) at.set(L, { s: 0, a: 0, b: 0 });
           at.get(L)[axOf(f) || 's']++;
         });
-        for (const [L, c] of at) {
+        // a synapsed end there wins over other chromosomes' axes arriving at it too (they go on as its other rail;
+        // with three chromosomes at one end the first one found used to be named, possibly the other axis)
+        const opts = [...at].sort(([p, c], [q, d]) => (d.s ? 1 : 0) - (c.s ? 1 : 0) || p - q);
+        // per segment and end: two axes of one chromosome and letter can end at the same place as different rails
+        // (until 2026-12-17 this was per chromosome, letter and place, and the second took the first one's rail)
+        for (const [L, c] of opts) {
           const label = c.s ? `Chromosome ${L} rail ${e.to && e.to.n === n ? e.to.r : c.a && !c.b ? 'b' : 'a'}` : `Chromosome ${L} axis ${c.a ? 'a' : 'b'}`;
-          if (!farJoin.has(k + x + '|' + key(t.nodes[n]))) farJoin.set(k + x + '|' + key(t.nodes[n]), label);
+          if (!farJoin.has(i + '|' + key(t.nodes[n]))) farJoin.set(i + '|' + key(t.nodes[n]), label);
         }
       }
     });
-    const lines = [], scPaths = [];
-    let id = 1; // SNT numbers paths from 1
-    const emit = (name, color, pts, rel) => {
-      // attributes as SNT itself writes them: SNT reads spines with Integer.parseInt (spines="false" made
-      // SNT 5 refuse the file: "NumberFormatException: For input string: "false""), colours as #rrggbbaa
-      lines.push(`  <path id="${id}" swctype="0" color="${color}ff" channel="1" frame="1" spines="0" ${rel} usefitted="false" name="${esc(name)}" reallength="${fmt(polyLen(pts))}">`);
-      for (const p of pts) lines.push(`    <point x="${Math.round(p[0] / sp[0])}" y="${Math.round(p[1] / sp[1])}" z="${Math.round(p[2] / sp[2])}" xd="${fmt(p[0])}" yd="${fmt(p[1])}" zd="${fmt(p[2])}"/>`);
-      lines.push('  </path>');
-      return id++;
-    };
+    const P = pathWriter(sp), lines = P.lines, emit = P.emit, scPaths = [];
     for (const g of groups) {
       trails(g.items).forEach((pts, j) => {
         const pid = emit(j ? `${g.name} (part ${j + 1})` : g.name, g.color, pts, 'primary="true"');
@@ -464,28 +519,66 @@
     };
     for (const g of groups) {
       for (const A of g.axes) {
-        const tr = trails(A.items);
-        tr.forEach((pts0, j) => {
-          let pts = pts0, on = onSC(g.k, pts[0]);
+        const tr = trails(A.items, true);
+        tr.forEach(({ pts: pts0, seq }, j) => {
+          // the segments at its two ends (a gap link there has none)
+          let pts = pts0, on = onSC(g.k, pts[0]), ends = [seq[0].it.i, seq[seq.length - 1].it.i];
           const onEnd = onSC(g.k, pts[pts.length - 1]);
+          const flip = () => { pts = pts.slice().reverse(); ends = [ends[1], ends[0]]; };
           // start where it splits off (the first synapsed part, if it pairs up again with a later one)
-          if (onEnd && (!on || onEnd.id < on.id)) { pts = pts.slice().reverse(); on = onEnd; }
-          let far = farJoin.get(g.k + A.x + '|' + key(pts[pts.length - 1]));
-          if (!far && !on && farJoin.get(g.k + A.x + '|' + key(pts[0]))) { pts = pts.slice().reverse(); far = farJoin.get(g.k + A.x + '|' + key(pts[pts.length - 1])); }
+          if (onEnd && (!on || onEnd.id < on.id)) { flip(); on = onEnd; }
+          const farAt = (end) => (ends[end] == null ? undefined : farJoin.get(ends[end] + '|' + key(end ? pts[pts.length - 1] : pts[0])));
+          let far = farAt(1);
+          if (!far && !on && farAt(0)) { flip(); far = farAt(1); }
           const name = `${g.name} axis ${A.x}` + (tr.length > 1 ? ` (part ${j + 1})` : '') + (far ? ' -> ' + far : '');
           emit(name, g.color, pts, on ? `startson="${on.id}" startsindex="${on.i}"` : 'primary="true"');
         });
       }
     }
-    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n${DTD}\n<tracings>\n  <samplespacing x="${fmt(sp[0])}" y="${fmt(sp[1])}" z="${fmt(sp[2])}" units="µm"/>\n  <imagesize width="${dims[0]}" height="${dims[1]}" depth="${dims[2]}"/>\n${lines.join('\n')}\n</tracings>\n`;
-    return { xml, nPaths: id - 1, nGroups: groups.length };
+    return { xml: xmlDoc(sp, dims, lines), nPaths: P.count(), nGroups: groups.length };
+  }
+
+  /** Writes <path> elements: emit(name, '#rrggbb', points in µm, attributes placing it) returns its id. */
+  function pathWriter(sp) {
+    const lines = [];
+    let id = 1; // SNT numbers paths from 1
+    const emit = (name, color, pts, rel) => {
+      // attributes as SNT itself writes them: SNT reads spines with Integer.parseInt (spines="false" made
+      // SNT 5 refuse the file: "NumberFormatException: For input string: "false""), colours as #rrggbbaa
+      lines.push(`  <path id="${id}" swctype="0" color="${color}ff" channel="1" frame="1" spines="0" ${rel} usefitted="false" name="${esc(name)}" reallength="${fmt(polyLen(pts))}">`);
+      for (const p of pts) lines.push(`    <point x="${Math.round(p[0] / sp[0])}" y="${Math.round(p[1] / sp[1])}" z="${Math.round(p[2] / sp[2])}" xd="${fmt(p[0])}" yd="${fmt(p[1])}" zd="${fmt(p[2])}"/>`);
+      lines.push('  </path>');
+      return id++;
+    };
+    return { lines, emit, count: () => id - 1 };
+  }
+  const xmlDoc = (sp, dims, lines) => `<?xml version="1.0" encoding="UTF-8"?>\n${DTD}\n<tracings>\n  <samplespacing x="${fmt(sp[0])}" y="${fmt(sp[1])}" z="${fmt(sp[2])}" units="µm"/>\n  <imagesize width="${dims[0]}" height="${dims[1]}" depth="${dims[2]}"/>\n${lines.join('\n')}\n</tracings>\n`;
+
+  /**
+   * Save homologues… (2026-12-17): a separate .traces file for measuring along the homologues, e.g. where HEI10
+   * foci lie along each one and how far apart they are. Each homologue is one path from end to end
+   * ("Homologue 3a"), through its synapsed stretches and its unpaired axis alike, so it does not break where the
+   * SC splits; after a partner switch it goes on along the other chromosome ("Homologue 3a + 5b": 3a goes on as rail
+   * b of chromosome 5). A synapsed stretch is in it twice, once in each of its two homologues, at the same points.
+   * A homologue traced in pieces (a gap nobody joined) has parts: "Homologue 3a (part 2)". The trace file itself is
+   * unchanged by this, and SynaptoSnap does not read this file back as traces (it warns).
+   */
+  function writeHomologs(app) {
+    const t = app.trace, sp = app.spacing, H = window.traceHomologPaths ? window.traceHomologPaths(t) : [];
+    const P = pathWriter(sp), hex = (c) => '#' + c.map((v) => hex2(v)).join('');
+    for (const x of H) {
+      const also = x.members.filter((m) => m !== String(x.k) + x.r);
+      const name = 'Homologue ' + x.name + (also.length ? ' + ' + also.join(' + ') : '');
+      x.parts.forEach((q, j) => P.emit(name + (x.parts.length > 1 ? ` (part ${j + 1})` : ''), hex(x.color), q.pts, 'primary="true"'));
+    }
+    return { xml: xmlDoc(sp, app.dims, P.lines), nPaths: P.count(), nHomologs: H.length };
   }
 
   async function gzip(text) {
     return await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
   }
 
-  window.SNTTraces = { readText, readTextInfo, pickTraces, parse, toTrace, write, trails, gzip, nameChrom, unitToUm };
+  window.SNTTraces = { readText, readTextInfo, pickTraces, parse, toTrace, write, writeHomologs, trails, gzip, nameChrom, unitToUm };
 
   // ---------------------------------------------------------------- App integration
   Object.assign(App.prototype, {
@@ -527,6 +620,7 @@
         version: this.tracer.VERSION, source: file.name, nPaths: R.nPaths, named: R.named,
         // the file this trace is saved to (handle: null where the browser cannot write files), and the edit count at the last save
         file: { handle, name: file.name, gzip: info.gzip, fromImport: true }, edits: 0, savedEdits: 0,
+        colors: R.colors || {}, // chromosome colours picked in the table (saved as the paths' colours)
       };
       for (const L of [mask, reg ? null : labels]) if (L) L.madeForTrace = this.trace;
       this.selectedLabel = 0;
@@ -601,5 +695,23 @@
       this.status(`Saved ${r.nPaths} SNT path${r.nPaths === 1 ? '' : 's'} to ${res.name}` + (res.handle ? '' : ' (in your downloads)'));
     },
     exportTraces(o = {}) { return this.saveTracesAs(o); },
+    /**
+     * Save homologues…: the homologues file (writeHomologs) next to the trace's, "{trace}_homologues.traces". It is a
+     * copy for measuring, so the trace keeps saving to its own file and nothing is marked saved.
+     */
+    async saveHomologsAs() {
+      const t = this.trace;
+      if (!t) return this.toast('Trace or import chromosomes first');
+      const r = writeHomologs(this);
+      if (!r.nPaths) return this.toast('No chromosomes are assigned yet: there are no homologues to save');
+      const reg = this.nucActive ? this.nucActive() : null;
+      const base = t.file ? t.file.name.replace(/\.traces$/i, '').replace(/_edited$/, '') : (this.vol ? this.vol.name : 'volume') + (reg ? '_' + reg.name : '');
+      let res;
+      try {
+        res = await saveFileAs(() => gzip(r.xml), base + '_homologues.traces', { description: 'SNT traces (Fiji)', mime: 'application/octet-stream', ext: ['.traces'] });
+      } catch (e) { return this.error('Could not save the homologues: ' + e.message); }
+      if (!res) return;
+      this.status(`Saved ${r.nHomologs} homologue${r.nHomologs === 1 ? '' : 's'} (${r.nPaths} path${r.nPaths === 1 ? '' : 's'}) to ${res.name}` + (res.handle ? '' : ' (in your downloads)'));
+    },
   });
 })();

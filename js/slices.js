@@ -173,6 +173,7 @@ function compositeSlice(app, axis, index, preview) {
     } else if (L.kind === 'labels') {
       const sel = app.selectedLabel, outline = L.disp.outline, only = L.disp.onlySelected && sel;
       const hid = app.traceHiddenFor ? app.traceHiddenFor(L) : null; // chromosomes hidden in the trace panel
+      const cols = app.traceColorFor ? app.traceColorFor(L) : null; // colours picked in the chromosome table
       const cache = new Map();
       for (let v = V0; v < V1; v++) {
         let vi = base + v * dv + U0 * du, p = v * w + U0;
@@ -184,7 +185,7 @@ function compositeSlice(app, axis, index, preview) {
             if (!edge) continue;
           }
           let c = cache.get(id);
-          if (!c) { c = Colormaps.labelColor(id).map((x) => x * 255); cache.set(id, c); }
+          if (!c) { c = (cols && cols[id] ? Colormaps.hexToRgb(cols[id]) : Colormaps.labelColor(id)).map((x) => x * 255); cache.set(id, c); }
           if (sel && id === sel) blend(p, 255, 255, 255, Math.min(1, al + 0.35));
           else blend(p, c[0], c[1], c[2], outline ? Math.min(1, al + 0.3) : (sel ? al * 0.5 : al));
         }
@@ -425,7 +426,7 @@ class SliceView {
         return;
       }
       // Place notes (notes.js): click a point, then where the text goes; drag a note to move it, or the image to pan
-      if (this.app.tool === 'notes' && e.button === 0 && !e.shiftKey) {
+      if (this.app.tool === 'notes' && this.axis === 'xy' && e.button === 0 && !e.shiftKey) {
         this.drag = { notes: true };
         this.app.pinPointer('down', this, mx, my, e);
         return;
@@ -462,7 +463,7 @@ class SliceView {
       else if (this.app.tool === 'trace' && tr && tr.clickMode === 'erase') { this.app.traceHoverAt = { view: this, u, v }; if (!this.drag) this.draw(); }
       else if (this.app.traceHoverAt) { this.app.traceHoverAt = null; this.draw(); }
       if (this.app.tool === 'regions' && !this.drag) this.app.nucPointer('hover', this, mx, my, e);
-      if (this.app.tool === 'notes' && !this.drag) this.app.pinPointer('hover', this, mx, my, e);
+      if (this.app.tool === 'notes' && this.axis === 'xy' && !this.drag) this.app.pinPointer('hover', this, mx, my, e);
       if (!this.drag) return;
       if (this.drag.regions) { this.app.nucPointer('move', this, mx, my, e); return; }
       if (this.drag.notes) { this.app.pinPointer('move', this, mx, my, e); return; }

@@ -111,6 +111,17 @@
   .seg button { border: none; border-radius: 0; background: transparent; padding: 5px 11px; }
   .seg button + button { border-left: 1px solid var(--line); }
   .seg button.on { background: var(--accent-fill); color: var(--accent-ink); font-weight: 600; }
+  /* the tracing toolbar (tracer-ui.js traceToolBar): ✎ edit, then the click actions as icons, what each does on hover */
+  .tool-bar { display: flex; align-items: center; gap: 3px; flex-wrap: wrap; margin: 2px 0 8px; }
+  .tool-bar .tool-ic { width: 32px; height: 30px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 7px; }
+  .tool-bar .tool-ic svg { display: block; }
+  .tool-bar .tool-ic.on { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--accent-ink); }
+  .tool-bar .tool-ic.cur { border-color: var(--accent); }   /* editing off: the click action ✎ turns back on */
+  .tool-bar .tool-sep { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
+  /* a unit after a number box (OpForm, p.unit) */
+  .with-unit { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .with-unit > input { flex: 1 1 auto; min-width: 0; }
+  .with-unit .unit { color: var(--muted); font-size: 12px; white-space: nowrap; min-width: 3.4em; }   /* one width, so the boxes line up */
   .seg.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); }
   .seg.grid3 button { border-left: none; border-bottom: 1px solid var(--line); padding: 6px 2px; }
   .seg.grid3 button:nth-child(3n+2), .seg.grid3 button:nth-child(3n+3) { border-left: 1px solid var(--line); }
@@ -120,6 +131,7 @@
   .seg.grid4 button + button { border-left: 1px solid var(--line); }
   details.moretools { margin: 4px 0 2px; }
   details.moretools > summary { cursor: pointer; color: var(--muted); font-size: 11.5px; margin-bottom: 4px; }
+  details.notes-fold { margin-top: 8px; }
   .check { display: flex; gap: 7px; align-items: center; margin: 5px 0; color: var(--muted); cursor: pointer; }
   .check input { accent-color: var(--accent); margin: 0; }
   .checks { display: grid; grid-template-columns: 1fr 1fr; column-gap: 8px; }
@@ -127,21 +139,33 @@
   .inline input[type=number] { width: 70px; }
   .muted { color: var(--muted); }
   .small { font-size: 12px; }
-  .roi-note { margin: 0 0 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--well); color: var(--muted); }
-  .roi-note:empty { display: none; }
-  .roi-note b { color: var(--text); font-weight: 600; }
-  .roi-note button { margin-left: 2px; padding: 1px 8px; }
+  /* the region card (Analyze tab, ui.js refreshRoiNote): a header and one tile per axis */
+  .roi-card { margin: 0 0 8px; padding: 7px 8px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--well); }
+  .roi-card:empty { display: none; }
+  .roi-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; min-width: 0; }
+  .roi-label { font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); flex: none; }
+  .roi-title { display: inline-flex; align-items: center; min-width: 0; }
+  .roi-name { font-size: 12px; font-weight: 600; color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .roi-head button { margin-left: auto; flex: none; padding: 1px 8px; font-size: 11.5px; }
+  .roi-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+  .roi-tile { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 7px 5px; min-width: 0; }
+  .roi-tile .k { display: block; font-size: 10.5px; color: var(--muted); letter-spacing: .06em; }
+  .roi-tile b { display: block; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .roi-tile .s { display: block; font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .trace-file { color: var(--muted); margin: 2px 0 6px; overflow-wrap: anywhere; }
   .help .help-sec th { text-align: left; padding: 10px 0 3px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 400; }
   .trace-file b { color: var(--text); font-weight: 600; }
   .trace-file.unsaved { color: var(--warn); }
   p.desc { color: var(--muted); font-size: 12px; margin: 4px 0 8px; }
-  /* section explanations (explain() in js/ui.js): a small "i" after the header; the text opens in a callout */
-  .has-tip::after { content: "i"; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 11px; height: 11px; margin-left: 6px;
-    border: 1px solid currentColor; border-radius: 50%; font: italic 500 8px/1 Georgia, serif; letter-spacing: 0; text-transform: none; opacity: .6; vertical-align: 1px; }
-  h2.has-tip { cursor: help; }
-  h2.has-tip::after { margin-left: 0; }   /* h2 is a flex row with its own gap */
-  .has-tip:hover::after { opacity: 1; color: var(--accent-text); }
+  /* section explanations (explain() in js/ui.js): a small "i" after the header; resting on it (not the rest of the
+     header), focusing it or clicking it opens the text in a callout */
+  .tip-i { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 11px; height: 11px; margin-left: 6px;
+    border: 1px solid currentColor; border-radius: 50%; font: italic 500 8px/1 Georgia, serif; letter-spacing: 0; text-transform: none; opacity: .6; vertical-align: 1px;
+    cursor: help; position: relative; }
+  .tip-i::after { content: "i" / ""; }   /* drawn, not text: screen readers and textContent see only the header */
+  .tip-i::before { content: ""; position: absolute; inset: -5px; }   /* a slightly larger target than the 11 px circle */
+  h2.has-tip .tip-i { margin-left: 0; }   /* h2 is a flex row with its own gap */
+  .tip-i:hover, .tip-i:focus-visible { opacity: 1; color: var(--accent-text); outline: none; }
   #callout { position: fixed; z-index: 40; padding: 8px 11px; background: var(--ctl); border: 1px solid var(--line-strong); border-radius: 8px;
     box-shadow: 0 8px 24px #000a; color: var(--text); font-size: 12px; line-height: 1.45; opacity: 0; visibility: hidden; pointer-events: none;
     transition: opacity .12s, visibility 0s .12s; }
@@ -163,10 +187,33 @@
   .layer-row.points { grid-template-columns: 18px 26px 1fr auto auto; cursor: default; }
   .layer-row .eye { accent-color: var(--accent); margin: 0; cursor: pointer; }
   .swatch { display: inline-block; width: 26px; height: 12px; border-radius: 3px; border: 1px solid #0006; flex: none; }
+  /* a colour box that opens the colour picker (chromosome table): the native input covers it, invisible */
   .lname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ltag { font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; text-transform: uppercase; letter-spacing: .04em; }
   .ltag.mask { color: #f6acad; border-color: #6c3438; }   /* coral tint */
   .ltag.labels { color: #b4c0d3; border-color: #404f64; }   /* steel blue tint */
+  /* a channel's label chip (in its layer row) and the label menu under it (nuclei.js) */
+  .chan-chip { font-size: 11px; line-height: 16px; padding: 0 7px; border-radius: 9px; border: 1px solid var(--line-strong); background: var(--ctl); color: var(--text);
+    font-weight: 600; letter-spacing: .02em; max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chan-chip:hover, .chan-chip[aria-expanded="true"] { border-color: var(--accent); background: var(--ctl-hover); }
+  .chan-chip.none { border-style: dashed; background: transparent; color: var(--muted); font-weight: 400; }
+  .label-menu { position: fixed; z-index: 30; width: 236px; padding: 5px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 9px; box-shadow: 0 10px 34px #000a; }
+  .label-menu-head { font-size: 11.5px; padding: 3px 8px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .label-item { display: grid; grid-template-columns: 14px auto minmax(0, 1fr); align-items: baseline; gap: 7px; width: 100%; text-align: left; border: none; background: transparent; padding: 5px 8px; border-radius: 6px; font-size: 12.5px; }
+  .label-item:hover, .label-item:focus-visible { background: var(--ctl-hover); outline: none; }
+  .label-item .chk { color: var(--accent-text); text-align: center; }
+  .label-item .lab { font-weight: 600; }
+  .label-item .lab.none { font-weight: 400; color: var(--muted); }
+  .label-item .desc { color: var(--muted); font-size: 11.5px; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .label-add .lab { font-weight: 400; }
+  .label-row { display: flex; align-items: center; }
+  .label-row .label-item { flex: 1; min-width: 0; }
+  .label-forget { border: none; background: transparent; color: var(--muted); padding: 2px 8px; }
+  .label-forget:hover, .label-forget:focus-visible { color: var(--text); background: var(--ctl-hover); outline: none; }
+  .label-sep { height: 1px; background: var(--line); margin: 4px 6px; }
+  .label-new { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: center; gap: 7px; padding: 3px 4px 3px 8px; }
+  .label-new .chk { color: var(--accent-text); text-align: center; }
+  .label-new input { min-width: 0; padding: 3px 6px; }
   input.rename { padding: 1px 4px; }
   input.mini-color { width: 26px; height: 16px; border-radius: 3px; padding: 0; }
   .empty { color: var(--muted); padding: 8px 2px; }
@@ -221,6 +268,8 @@
   #loadAnim .la-msg { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; min-height: 1.45em; }
   body.dragging #viewport::after { content: "Drop the .czi file to open it"; position: absolute; inset: 10px; border: 2px dashed var(--accent); border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 18px; color: var(--accent-text); background: #0f1315cc; z-index: 5; }
   .gl-error { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--danger); padding: 30px; text-align: center; }
+  #glLost { background: var(--bg); z-index: 4; }
+  #glLost p { color: var(--muted); max-width: 46ch; margin: 8px auto 0; }
   body.busy #right .primary { pointer-events: none; opacity: .6; }
   /* analysis */
   details.section { border-top: 1px solid var(--line); padding: 10px 0 6px; }
@@ -249,11 +298,6 @@
   table.data tr.sel { background: #7f9bc438; }
   .infobox { border: 1px solid #414f62; background: #243141; color: var(--accent-text); border-radius: 6px; padding: 6px 8px; font-size: 12px; margin: 6px 0; }
   .warnbox { border: 1px solid #67591e; background: #24200f; color: #edda83; border-radius: 6px; padding: 6px 8px; font-size: 12px; margin: 6px 0; }
-  .chrom-keys button { flex: 0 0 auto; min-width: 34px; border-width: 2px; font-weight: 600; }
-  table.data td.segs { padding: 1px 2px 1px 6px; }
-  table.data select.segmenu { width: 60px; padding: 0 2px 0 4px; font-size: 11.5px; border-radius: 4px; text-align: right; font-variant-numeric: tabular-nums; cursor: pointer; }
-  table.data select.segmenu.on { border-color: var(--accent); color: var(--accent-text); }
-  table.data select.segmenu option, table.data select.segmenu optgroup { color: var(--text); text-align: left; }
   .seginfo { margin: 4px 0 2px; }
   table.data td.eye { text-align: center; padding: 0 2px 0 4px; width: 18px; }
   table.data td.eye input { margin: 0; cursor: pointer; vertical-align: middle; }
@@ -261,6 +305,64 @@
   table.data tr.unrow { cursor: default; color: var(--muted); }
   table.data td.ok { color: var(--ok); }
   table.data td.bad { color: var(--warn); }
+  /* the chromosome table: a summary line over it; eye, ▸ #, length bar (also the colour control), three lengths, status */
+  .trace-sum { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 12px; color: var(--muted); margin: 6px 0; cursor: default; }
+  .trace-sum b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .trace-sum .warn { color: var(--warn); }
+  .eyebtn { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; background: none; color: var(--text); cursor: pointer; border-radius: 4px; vertical-align: middle; }
+  .eyebtn:hover { background: var(--ctl-hover, #ffffff1a); }
+  .eyebtn.off { color: var(--muted); opacity: .7; }
+  table.data th.eye { text-align: center; padding: 4px 2px; }
+  table.data th.eye svg { vertical-align: middle; }
+  table.data.all-hidden tbody { opacity: .45; }   /* all traces hidden (the heading's eye, key T) */
+  table.data .id { text-align: left; }
+  table.data td.bar, table.data th.bar { width: 40%; min-width: 36px; padding: 2px 6px; }
+  /* the bar: synapsed as two abutting rails (a over b); unpaired a and b as 2 px lines going on from it, flush with its top and bottom edges */
+  .lbar { position: relative; display: block; height: 12px; }
+  .lbar i { position: absolute; left: 0; top: 3px; height: 6px; border-radius: 1px; }
+  /* a synapsed stretch: its two rails abutting, a over b (each its homologue's shade); unpaired axes go on from their edges */
+  .lbar i.syn.sa { top: 3px; height: 3px; border-radius: 1px 1px 0 0; }
+  .lbar i.syn.sb { top: 6px; height: 3px; border-radius: 0 0 1px 1px; }
+  .lbar i.una { top: 3px; height: 2px; border-radius: 0 1px 1px 0; }
+  .lbar i.unb { top: 7px; height: 2px; border-radius: 0 1px 1px 0; }
+  .lbar i.stub { width: 10px; height: 4px; top: 4px; border: 1px solid; background: none; }
+  /* a bar is the chromosome's colour control: the native colour input covers it, invisible */
+  .lbar.pick { cursor: pointer; border-radius: 3px; }
+  .lbar.pick:hover { outline: 1px solid #fff6; outline-offset: 1px; }
+  .lbar.pick input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; padding: 0; border: 0; cursor: pointer; }
+  .twist { display: inline-block; width: 12px; color: var(--muted); cursor: pointer; transition: transform .12s; text-align: center; }
+  .twist.open { transform: rotate(90deg); }
+  .twist.none { cursor: default; }
+  /* axis rows under an opened chromosome: indented, just its colour and name */
+  table.data tr.axrow td { border-top-color: transparent; font-size: 11px; }
+  table.data td.axname { text-align: left; padding-left: 22px; color: var(--muted); }
+  table.data tr.axrow.sel td.axname, table.data tr.axrow:hover td.axname { color: var(--text); }
+  .axcol { display: inline-block; width: 14px; height: 4px; border-radius: 1px; margin-right: 6px; vertical-align: middle; }
+  /* a multivalent's chromosomes under its row ("1+2", opened with ▸): indented, smaller */
+  table.data tr.memrow td { border-top-color: transparent; font-size: 11px; }
+  table.data tr.memrow td.id { padding-left: 10px; }
+  table.data tr.grouprow td.id { white-space: nowrap; }
+  /* a multivalent's bar: one lane per chromosome (SVG), its numbers stacked beside them */
+  .lbar.lanes { height: auto; }
+  .lbar.lanes svg { display: block; overflow: visible; }
+  .lanenums { display: inline-flex; flex-direction: column; vertical-align: middle; font-size: 10px; line-height: 10px; padding-top: 1px; }
+  .lanenum { cursor: pointer; padding: 0 2px; border-radius: 2px; }
+  .lanenum:hover { background: #fff2; }
+  .lanenum.act { color: var(--accent); font-weight: 600; }
+  .lanenum.sel { background: #fff3; }
+  table.data td.status, table.data th.status { text-align: center; width: 16px; }
+  table.data td.status.muted { color: var(--muted); }
+  /* the active chromosome (where new traces and Paint go): an accent edge and ✎; the + row adds one */
+  table.data tr.act > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+  table.data .actmark { color: var(--accent-text); margin-left: 4px; font-size: 11px; }
+  table.data .actmark.off { visibility: hidden; }   /* on every row, so the # column keeps its width */
+  table.data tr.unrow { cursor: pointer; }
+  table.data tr.addrow td.add { text-align: left; padding: 4px 6px 4px 24px; color: var(--muted); border-top: 1px dashed var(--line-strong); }
+  table.data tr.addrow:hover td.add { color: var(--text); background: var(--ctl); }
+  .active-line { margin: 2px 0 6px; font-size: 12px; }
+  .active-line b { font-weight: 600; }
+  .act-chip { display: inline-block; width: 14px; height: 6px; border-radius: 1px; margin-right: 6px; vertical-align: middle; }
+  .assign-row select { flex: 1 1 auto; min-width: 0; }
   /* ------------------------------------------------------------------ narrow side panels
      The side panels are containers: their forms and tables follow the panel's own width (180–600 px, set by dragging
      its edge, and narrower defaults in small windows), not the window's. */
@@ -276,14 +378,11 @@
     table.data { font-size: 11px; }
     table.data th { padding: 4px 2px; }
     table.data td { padding: 2px 2px; }
-    table.data td.segs { padding: 1px 1px 1px 3px; }
-    table.data select.segmenu { width: 46px; font-size: 11px; }
-    table.data td.status { white-space: normal; text-align: left; }
+    table.data td.status { white-space: normal; }
   }
   @container (max-width: 340px) {
     table.data th { white-space: normal; vertical-align: bottom; }
     table.data .pct { display: none; }
-    table.data select.segmenu { width: 40px; }
     table.data td.eye { padding: 0 1px 0 2px; }
   }
   @container (max-width: 280px) { table.data .ends { display: none; } }
@@ -342,7 +441,8 @@
   .depth-pop.on { display: block; }
   .depth-pop p { margin: 4px 0 8px; }
   .depth-pop .row, .depth-pop .row2 { margin: 4px 0; }
-  .depth-pop-head { display: flex; align-items: center; justify-content: space-between; }
+  .depth-pop-head { display: flex; align-items: center; justify-content: space-between; cursor: move; user-select: none; touch-action: none; }
+  .depth-pop-head button { cursor: pointer; }
   .depth-curve-head, .depth-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 8px 0 4px; }
   .depth-row .check { margin: 0; }
   .depth-presets { display: inline-flex; gap: 3px; }
@@ -459,7 +559,7 @@
     <button data-tab="render">Render</button>
     <button data-tab="process">Process</button>
     <button data-tab="analyze">Analyze</button>
-    <button data-tab="export">Export</button>
+    <button data-tab="export" title="Open and save traces and regions, the CSV tables, the image as .czi, snapshots and movies">I/O</button>
   </nav>
   <div class="tabpage" id="tab-render"></div>
   <div class="tabpage" id="tab-process" hidden></div>

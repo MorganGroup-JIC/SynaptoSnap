@@ -53,22 +53,32 @@ function check(label, value, onChange, hint) {
   c.addEventListener('change', () => onChange(c.checked));
   return h('label', { class: 'check', title: hint || null }, c, label);
 }
+/** A layer's name in a layer menu: with its channel label, if it has one (Layers' label chips; nuclei.js). */
+function layerOptName(app, L) {
+  const lab = app && app.nucLabelOf ? app.nucLabelOf(L) : '';
+  return L.name + (lab && lab !== L.name ? ' · ' + lab : '');
+}
 /**
- * Section explanations. explain(header, text) gives a section header (an h2, or a section's summary) an explanation, shown
- * in a callout when the pointer rests on the header for a moment or the header has keyboard focus; an empty text
+ * Section explanations. explain(header, text) gives a section header (an h2, or a section's summary) a small ⓘ after
+ * its text; the explanation opens in a callout when the pointer rests on the ⓘ (not on the rest of the header), when
+ * the ⓘ has keyboard focus, or when it is clicked (a click on it does not open or close the section). An empty text
  * removes it. Blank lines in the text separate paragraphs. Returns the header.
  */
 function explain(el, text) {
+  let i = el.querySelector(':scope > .tip-i');
   if (text) {
-    el.dataset.tip = text; el.classList.add('has-tip');
-    if (el.tagName !== 'SUMMARY' && !el.hasAttribute('tabindex')) el.tabIndex = 0;   // so the keyboard reaches it too
-  } else { delete el.dataset.tip; el.classList.remove('has-tip'); }
+    if (!i) {
+      i = h('span', { class: 'tip-i', tabindex: 0, role: 'button', 'aria-label': 'About this section' }); // its "i" is drawn in CSS, so the header's text stays as it is
+      el.append(i);
+    }
+    i.dataset.tip = text; el.classList.add('has-tip');
+  } else { if (i) i.remove(); el.classList.remove('has-tip'); }
   return el;
 }
 (() => {
-  const DELAY = 550, GRACE = 250;   // ms: resting before it opens; time to move onto it before it closes
+  const DELAY = 350, GRACE = 250;   // ms: resting on the ⓘ before it opens; time to move onto the callout before it closes
   let box = null, owner = null, tShow = 0, tHide = 0;
-  const tipOf = (n) => (n && n.closest ? n.closest('.has-tip') : null);
+  const tipOf = (n) => (n && n.closest ? n.closest('.tip-i') : null);
   const ensure = () => {
     if (box) return box;
     box = h('div', { id: 'callout', role: 'tooltip' });
@@ -84,7 +94,7 @@ function explain(el, text) {
     owner = t;
     b.textContent = '';
     for (const para of t.dataset.tip.split(/\n\s*\n/)) b.append(h('p', null, para.trim()));
-    const r = t.getBoundingClientRect(), w = Math.min(340, innerWidth - 16);
+    const r = (t.closest('.has-tip') || t).getBoundingClientRect(), w = Math.min(340, innerWidth - 16);   // under its header
     b.style.width = w + 'px';
     b.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
     b.classList.add('on');
@@ -112,10 +122,14 @@ function explain(el, text) {
     clearTimeout(tShow);
     if (t === owner) hideSoon();
   });
-  document.addEventListener('focusin', (e) => { const t = e.target; if (t.classList && t.classList.contains('has-tip') && t.matches(':focus-visible')) show(t); });
+  document.addEventListener('focusin', (e) => { const t = e.target; if (t.classList && t.classList.contains('tip-i') && t.matches(':focus-visible')) show(t); });
+  // a click on the ⓘ (or Enter / Space on it) opens the explanation at once (Esc, or a click elsewhere, closes it),
+  // and does not open or close the section it is in
+  document.addEventListener('click', (e) => { const t = tipOf(e.target); if (!t) return; e.preventDefault(); e.stopPropagation(); show(t); }, true);
+  document.addEventListener('keydown', (e) => { const t = tipOf(e.target); if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); show(t); } }, true);
   document.addEventListener('focusout', (e) => { if (e.target === owner) hide(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && owner) hide(); }, true);   // Esc still reaches the app
-  document.addEventListener('mousedown', (e) => { if (owner && !box.contains(e.target)) hide(); }, true);
+  document.addEventListener('mousedown', (e) => { if (owner && !box.contains(e.target) && !owner.contains(e.target)) hide(); }, true);
   addEventListener('scroll', (e) => { if (owner && !(box && box.contains(e.target))) hide(); }, true);
   addEventListener('resize', () => { if (owner) hide(); });
 })();
@@ -336,7 +350,7 @@ class OpForm {
     this.inputSel = def.inputs.map((inp, i) => {
       const s = h('select');
       s.addEventListener('change', () => this.inputChanged(i));
-      const r = row2(inp.label, s);
+      const r = row2(inp.label, s, inp.hint);
       r.dataset.input = i;
       el.append(r);
       return s;
@@ -345,15 +359,17 @@ class OpForm {
     def.params.forEach((p) => {
       this.params[p.k] = this.evalDef(p);
       let ctl;
+      // a unit goes after the box, muted (p.unit), not in the label (2026-12-16)
+      const withUnit = (c) => (p.unit ? h('div', { class: 'with-unit' }, c, h('span', { class: 'unit' }, p.unit)) : c);
       if (p.type === 'select') {
         ctl = selectEl(p.options, this.params[p.k], (v) => { this.params[p.k] = v; this.changed(p.k); });
         ctl = row2(p.label, ctl, p.hint);
       } else if (p.type === 'check') {
         ctl = check(p.label, !!this.params[p.k], (v) => { this.params[p.k] = v; this.changed(p.k); }, p.hint);
       } else if (p.type === 'text') {
-        const t = h('input', { type: 'text', value: this.params[p.k] });
+        const t = h('input', { type: 'text', value: this.params[p.k], placeholder: p.placeholder || null });
         t.addEventListener('change', () => { this.params[p.k] = t.value; this.changed(p.k); });
-        ctl = row2(p.label, t, p.hint);
+        ctl = row2(p.label, withUnit(t), p.hint);
       } else if (p.slider) {
         const L = this.firstInput();
         const r = L ? L.range : [0, 1];
@@ -364,7 +380,7 @@ class OpForm {
       } else {
         const n = h('input', { type: 'number', step: p.step || 'any', min: p.min, max: p.max, value: this.params[p.k] });
         n.addEventListener('change', () => { this.params[p.k] = n.value === '' ? '' : +n.value; this.changed(p.k); });
-        ctl = row2(p.label, n, p.hint);
+        ctl = row2(p.label, withUnit(n), p.hint);
       }
       ctl.dataset.param = p.k;
       this.controls[p.k] = ctl;
@@ -386,7 +402,7 @@ class OpForm {
       s.innerHTML = '';
       if (inp.optional) s.append(h('option', { value: '' }, '— none —'));
       const ok = layers.filter((L) => inp.kinds.includes(L.kind));
-      ok.forEach((L) => s.append(h('option', { value: L.id }, L.name + (L.kind !== 'intensity' ? ' [' + L.kind + ']' : ''))));
+      ok.forEach((L) => s.append(h('option', { value: L.id }, layerOptName(this.app, L) + (L.kind !== 'intensity' ? ' [' + L.kind + ']' : ''))));
       if (prev && ok.some((L) => String(L.id) === prev)) s.value = prev;
       else {
         const sel = this.app.selected;
@@ -515,6 +531,13 @@ class UI {
     $('#btnSnap').addEventListener('click', () => app.snapshot(1));
     $('#btnHelp').addEventListener('click', () => this.toggleHelp());
     $('#btnCancel').addEventListener('click', () => app.cancelTask());
+    // the Layers header's ⓘ, between its title and its buttons
+    const lh = $('#left > h2');
+    explain(lh, 'The image\'s channels, and the layers made from them. The eye shows or hides a layer; click a layer for its display settings below; double-click its name to rename it.\n\n' +
+      'Labels: the chip on each channel says what it shows. Click it to pick ZYP1, ASY1, HEI10 or DAPI, or ＋ New label for a label of your own (offered for every image from then on). ' +
+      'Chromosomes are traced, and nuclei found, on the channel labelled ZYP1; after a split, the unpaired axes follow the ASY1 channel. A label is on one channel at a time.\n\n' +
+      'Labels belong to this image. They are saved in its regions file when it has regions or notes, and come back with it.');
+    lh.insertBefore(lh.querySelector(':scope > .tip-i'), lh.querySelector('.actions'));
     $('#btnLayerUp').addEventListener('click', () => app.selected && app.moveLayer(app.selectedId, -1));
     $('#btnLayerDown').addEventListener('click', () => app.selected && app.moveLayer(app.selectedId, 1));
     $('#btnLayerDup').addEventListener('click', () => {
@@ -536,7 +559,11 @@ class UI {
     if (window.AppLayout) window.AppLayout.show('right'); // a hidden tools panel opens (Ctrl+S, Trace by hand…)
     $$('#right .tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
     $$('#right .tabpage').forEach((p) => { p.hidden = p.id !== 'tab-' + name; });
-    if (name === 'export') this.refreshExport();
+    if (name === 'export') {
+      this.refreshExport();
+      if (this.refreshTraceIO) this.refreshTraceIO();
+      if (this.refreshNucIO) this.refreshNucIO();
+    }
   }
 
   volumeChanged() {
@@ -555,6 +582,7 @@ class UI {
   // ----------------------------------------------------------- layers list
   refreshLayers() {
     const app = this.app, list = $('#layerList');
+    if (this.closeLabelMenu) this.closeLabelMenu();   // its chip is about to be replaced
     list.innerHTML = '';
     if (!app.layers.length) list.append(h('div', { class: 'empty' }, 'No data loaded'));
     app.layers.forEach((L) => list.append(this._layerRow(L)));
@@ -586,7 +614,9 @@ class UI {
       if (L.kind === 'labels' && eye.checked) app.layers.forEach((q) => { if (q !== L && q.kind === 'labels' && q.disp.visible) { q.disp.visible = false; this.refreshLayerRow(q); } });
       app.displayChanged(L);
     });
-    const name = h('span', { class: 'lname', title: L.name + '\n' + L.history.join('\n → ') }, L.name);
+    // a channel's label chip (nuclei.js) stands where other layers have their kind or data type, which its name's hover gives
+    const chip = this.channelChip ? this.channelChip(L) : null;
+    const name = h('span', { class: 'lname', title: L.name + (chip ? ' · ' + L.dtype : '') + '\n' + L.history.join('\n → ') }, L.name);
     name.addEventListener('dblclick', (e) => {
       e.stopPropagation();
       const inp = h('input', { type: 'text', value: L.name, class: 'rename' });
@@ -597,7 +627,7 @@ class UI {
     });
     const row = h('div', { class: 'layer-row' + (L.id === app.selectedId ? ' sel' : ''), 'data-id': L.id },
       eye, h('span', { class: 'swatch', style: { background: this._swatch(L) } }), name,
-      L.kind !== 'intensity' ? h('span', { class: 'ltag ' + L.kind }, L.kind) : h('span', { class: 'ltag' }, L.dtype.replace('uint', 'u').replace('float', 'f')));
+      chip || (L.kind !== 'intensity' ? h('span', { class: 'ltag ' + L.kind }, L.kind) : h('span', { class: 'ltag' }, L.dtype.replace('uint', 'u').replace('float', 'f'))));
     row.addEventListener('click', () => { if (app.selectedId !== L.id) { app.selectedId = L.id; $$('.layer-row').forEach((r) => r.classList.toggle('sel', +r.dataset.id === L.id)); this.refreshLayerPanel(); } });
     return row;
   }
@@ -716,7 +746,29 @@ class UI {
     const bg = h('input', { type: 'color', value: app.bgColor });
     bg.addEventListener('input', () => { app.bgColor = bg.value; app.displayVersion++; app.requestRender(); });
     const bgp = (c) => h('button', { class: 'chip', style: { background: c }, title: c, onclick: () => { bg.value = c; app.bgColor = c; app.requestRender(); } });
-    const budget = selectEl([['auto', 'Auto (≤ 96 M voxels / layer)'], ['full', 'Full resolution'], ['fast', 'Fast (≤ 12 M voxels)']], rs.budget, (v) => { rs.budget = v; app.reuploadAll(); });
+    const budgetNames = { auto: 'Auto', full: 'Full resolution', fast: 'Fast' };
+    const budget = selectEl([['auto', 'Auto (≤ 96 M voxels / layer)'], ['full', 'Full resolution'], ['fast', 'Fast (≤ 12 M voxels)']], rs.budget, async (v) => {
+      const prev = rs.budget;
+      if (v === prev) return;
+      // a lot more graphics memory than now: say how much, and let the user decide (built-in graphics chips share
+      // the computer's memory; running out can reset the 3D view or crash the window)
+      const need = app.gpuBytes(v), now = app.renderer ? app.renderer.textureBytesNow() : 0;
+      if (need > app.gpuWarnBytes && need > 1.25 * now) {
+        const r = app.renderer, [W, H, D] = app.dims, [fxy, fz] = r.textureFactors(app.budgetVoxels(v));
+        const n = app.layers.length, dims = `${Math.ceil(W / fxy)}×${Math.ceil(H / fxy)}×${Math.ceil(D / fz)}`;
+        const ok = await this.confirmDialog(`${budgetNames[v]} needs ${fmtBytes(need)} of graphics memory`,
+          `That is ${n} layer${n === 1 ? '' : 's'} at ${dims} voxels in the 3D view, against ${fmtBytes(now)} now. Built-in graphics chips share the computer's memory and often cannot hold that much. ` +
+          `If this one runs out, the 3D view drops to a size that fits, or it resets and restarts at a lower setting; on some computers the window can crash. Save your traces first.\n\n` +
+          'Slice views, tracing and measurements always use every voxel, whatever this setting.', `Use ${budgetNames[v]}`, `Keep ${budgetNames[prev]}`);
+        if (!ok) { budget.value = rs.budget; return; }
+      }
+      rs.budget = v; app.gpuCap = 0;
+      app.status(`3D resolution: ${budgetNames[v]}. Making the 3D textures…`);
+      await new Promise((res) => setTimeout(res, 30));   // let the status show before the upload holds the window
+      app.reuploadAll();
+      app.status(`3D resolution: ${budgetNames[v]}.`);
+    });
+    this.syncBudget = () => { budget.value = rs.budget; this.refreshRenderInfo(); };
     this.gpuInfo = h('p', { class: 'muted small' });
     host.append(row2('Projection', proj), fov.el, row2('Background', h('div', { class: 'inline' }, bg, bgp('#000000'), bgp('#1b1e24'), bgp('#808080'), bgp('#ffffff'))),
       row2('3D resolution', budget), this.gpuInfo,
@@ -759,22 +811,41 @@ class UI {
     this.refreshRoiNote();
   }
   /** Analyze tab: which region the analyses use (the clipping box, or the whole image). */
+  /**
+   * The region card at the top of the Analyze tab: what the analyses look at. A header (the nucleus, the clipping box
+   * or the whole image, with an ⓘ for the details) and one tile per axis: the voxel range, its size in voxels and µm.
+   * (It was one line of text, with "Results stay in whole-image coordinates" in it: that went into the ⓘ, 2026-12-16.)
+   */
   refreshRoiNote() {
     const el = this.roiNote, app = this.app;
     if (!el) return;
     el.innerHTML = '';
     if (!app.dims) return;
-    const part = app.roiPart();
-    if (part === false) { el.append('Region: the clipping box is empty.'); return; }
-    if (!part) { el.append('Region: the whole image. Set a clipping box (Render tab) to analyse only part of it.'); return; }
+    const part = app.roiPart(), [W, H, D] = app.dims, sp = app.spacing;
     const nuc = app.nucActive && app.nucActive();
-    el.append(h('b', null, nuc ? nuc.name + ' — clipping box ' : 'Region: clipping box '), app.roiText(part) + ` (${part.w}×${part.h}×${part.d} of ${part.W}×${part.H}×${part.D}). Results stay in whole-image coordinates. `,
-      h('button', { onclick: () => { if (app.nucActive && app.nucActive()) return app.nucSelect(null); app.rs.box = [0, 0, 0, 1, 1, 1]; this.refreshRender(); app.boxChanged(); }, title: 'Reset the clipping box, so analyses use the whole image' }, 'Use whole image'));
+    const toWhole = () => { if (app.nucActive && app.nucActive()) return app.nucSelect(null); app.rs.box = [0, 0, 0, 1, 1, 1]; this.refreshRender(); app.boxChanged(); };
+    const where = 'Tracing, spot detection, object measurements and the pattern spectrum look only inside it. Their results are in whole-image coordinates: positions and voxel indices are those of the full image, so results from different regions line up.\n\n' +
+      'It is the clipping box (Render tab › Clipping box); selecting a nucleus (Analyze › Nuclei) sets it to the nucleus\'s region. Use whole image lets go of both.';
+    // the name shortens with … when long; its ⓘ (explain) stays whole beside it
+    const title = h('span', { class: 'roi-title' }, h('span', { class: 'roi-name' }, part === false ? 'Clipping box is empty' : !part ? 'Whole image' : nuc ? nuc.name : 'Clipping box'));
+    explain(title, part === false ? 'The clipping box has no voxels left in it, so there is nothing to analyse. Use whole image resets it.\n\n' + where
+      : !part ? `The analyses look at the whole image (${W} × ${H} × ${D} voxels). To analyse part of it, set a clipping box (Render tab › Clipping box) or select a nucleus (Analyze › Nuclei).`
+        : `The analyses look at this box of ${part.w} × ${part.h} × ${part.d} voxels, out of ${W} × ${H} × ${D}.\n\n` + where);
+    el.append(h('div', { class: 'roi-head' }, h('span', { class: 'roi-label' }, 'Region'), title,
+      part !== null ? h('button', { onclick: toWhole, title: nuc ? 'Let go of the nucleus and reset the clipping box, so analyses use the whole image' : 'Reset the clipping box, so analyses use the whole image' }, 'Use whole image') : null));
+    if (part === false) return;
+    const r = part || { x0: 0, y0: 0, z0: 0, w: W, h: H, d: D };
+    // each tile: the voxel range, and its size in µm (the count of voxels or slices in its tooltip)
+    const tile = (axis, lo, n, um, unit) => h('div', { class: 'roi-tile', title: `${axis} ${n > 1 ? lo + '–' + (lo + n - 1) : lo}: ${n} ${unit}, ${fmtNum(n * um)} µm` },
+      h('span', { class: 'k' }, axis), h('b', null, n > 1 ? `${lo}–${lo + n - 1}` : String(lo)), h('span', { class: 's' }, `${fmtNum(n * um)} µm`));
+    el.append(h('div', { class: 'roi-tiles' }, tile('X', r.x0, r.w, sp[0], 'voxels'), tile('Y', r.y0, r.h, sp[1], 'voxels'), tile('Z', r.z0, r.d, sp[2], r.d === 1 ? 'slice' : 'slices')));
   }
   refreshRenderInfo() {
     if (!this.gpuInfo) return;
-    const L = this.app.layers.find((q) => q.gpu);
-    this.gpuInfo.textContent = L ? `GPU volume ${L.gpu.dims.join('×')}` + (L.gpu.factor[0] > 1 || L.gpu.factor[1] > 1 ? ` (downsampled ${L.gpu.factor[0]}× XY, ${L.gpu.factor[1]}× Z for display only)` : ' (full resolution)') + ` · max 3D texture ${this.app.renderer ? this.app.renderer.maxTex3D : '?'}` : '';
+    const app = this.app, L = app.layers.find((q) => q.gpu), r = app.renderer;
+    const capped = L && app.gpuCap && r && app.dims && r.textureFactors(app.budgetVoxels())[0] < L.gpu.factor[0];
+    this.gpuInfo.textContent = L ? `GPU volume ${L.gpu.dims.join('×')}` + (L.gpu.factor[0] > 1 || L.gpu.factor[1] > 1 ? ` (downsampled ${L.gpu.factor[0]}× XY, ${L.gpu.factor[1]}× Z for display only)` : ' (full resolution)') +
+      (capped ? ', as much as the graphics chip held' : '') + ` · ${fmtBytes(r.textureBytesNow())} of graphics memory · max 3D texture ${r.maxTex3D}` : '';
   }
   syncAutoRotate() { if (this.autoRot) this.autoRot.querySelector('input').checked = this.app.rs.autoRotate; }
   syncZSlider() {
@@ -823,7 +894,9 @@ class UI {
   buildAnalyzeTab() {
     const app = this.app, host = $('#tab-analyze');
     this.anaForms = {};
-    const sec = (title, sub, form, resHost) => h('details', { class: 'section', open: true }, explain(h('summary', null, title), sub), form ? form.el : null, resHost);
+    // Spot detection, Object measurements, Pattern spectrum and Line profile start closed (the nuclei and tracing
+    // sections above them stay open)
+    const sec = (title, sub, form, resHost) => h('details', { class: 'section' }, explain(h('summary', null, title), sub), form ? form.el : null, resHost);
     // spots
     this.anaForms.spots = new OpForm(this, ANALYSIS_DEFS.spots, { noDesc: true, applyLabel: 'Detect spots', onApply: (inp, p) => this.runSpots(inp, p) });
     this.spotsRes = h('div', { class: 'result' });
@@ -836,14 +909,14 @@ class UI {
     // profile
     this.lineBtn = h('button', { class: 'wide', onclick: () => { app.tool = app.tool === 'line' ? null : 'line'; if (app.traceEditOff) app.traceEditOff(); if (app.tool && app.view === '3d') app.setView('xy'); this.syncTool(); } }, 'Draw line on XY slice');
     this.profRes = h('div', { class: 'result' });
-    this.roiNote = h('p', { class: 'small roi-note' });
+    this.roiNote = h('div', { class: 'roi-card' });
     host.append(
       this.roiNote,
       this.buildNucleiSection ? this.buildNucleiSection() : '',   // several nuclei, one region and trace each (nuclei.js)
       this.buildTraceSection(),
       sec('Spot detection', 'Finds bright, roughly round spots (LoG detector with sub-voxel refinement). Reports spacing statistics useful for periodic patterns.', this.anaForms.spots, this.spotsRes),
       sec('Object measurements', 'Volume, surface, shape and intensity for every labelled object. A mask is labelled automatically.', this.anaForms.measure, this.measureRes),
-      sec('Pattern spectrum (periodicity)', 'Radially averaged power spectrum of a projection: dominant wavelength (pattern spacing) and how strongly the pattern is oriented (stripes ≈ 1, spots/labyrinths ≈ 0).', this.anaForms.spectrum, this.specRes),
+      sec('Pattern spectrum', 'Periodicity: the radially averaged power spectrum of a projection gives the dominant wavelength (pattern spacing) and how strongly the pattern is oriented (stripes ≈ 1, spots/labyrinths ≈ 0).', this.anaForms.spectrum, this.specRes),
       sec('Line profile', 'Drag on the XY slice (Shift = straight). Samples every visible intensity layer.', null, h('div', null, this.lineBtn, this.profRes)));
   }
   syncTool() {
@@ -908,7 +981,6 @@ class UI {
     this.spotsRes.innerHTML = '';
     if (app.points) {
       const P = app.points, st = this.pointStats(P.list);
-      const cols = [['x', 'x_px'], ['y', 'y_px'], ['z', 'z_px'], [(q) => q.x * app.spacing[0], 'x_um'], [(q) => q.y * app.spacing[1], 'y_um'], [(q) => q.z * app.spacing[2], 'z_um'], ['response', 'log_response'], ['intensity', 'intensity'], ['nnd', 'nearest_neighbour_um']];
       this.spotsRes.append(
         h('div', { class: 'stats' },
           stat('Spots', P.list.length.toLocaleString()),
@@ -917,7 +989,6 @@ class UI {
           st ? stat('Clark–Evans R (3D)', st.R3.toFixed(2), ceWord(st.R3) + ' · ' + fmtNum(st.d3) + ' /µm³') : null),
         st ? this._nndHist(P.list) : null,
         h('div', { class: 'btns' },
-          h('button', { onclick: () => download(new Blob([toCSV(P.list, cols)], { type: 'text/csv' }), (app.vol ? app.vol.name : 'volume') + '_spots.csv') }, 'Export CSV'),
           h('label', { class: 'check inline-check' }, (() => { const c = h('input', { type: 'checkbox', checked: P.visible }); c.addEventListener('change', () => { P.visible = c.checked; this.refreshLayers(); app.requestRender(); }); return c; })(), 'Show')));
     }
     // measurements
@@ -927,6 +998,59 @@ class UI {
     // spectrum
     this.specRes.innerHTML = '';
     if (this.spectrum) this.specRes.append(this._spectrumView());
+    this.refreshIOTables();
+  }
+  // The CSV tables of the analyses (saved from the I/O tab's Tables since 2026-12-16; they were under each result).
+  _spotsCSV() {
+    const app = this.app, sp = app.spacing;
+    return toCSV(app.points.list, [['x', 'x_px'], ['y', 'y_px'], ['z', 'z_px'], [(q) => q.x * sp[0], 'x_um'], [(q) => q.y * sp[1], 'y_um'], [(q) => q.z * sp[2], 'z_um'], ['response', 'log_response'], ['intensity', 'intensity'], ['nnd', 'nearest_neighbour_um']]);
+  }
+  /** The measured objects passing the table's filter, in its order (what the table shows, and the CSV holds). */
+  _tableRows() {
+    const T = this.app.table, filt = T.filter;
+    const rows = T.rows.filter((r) => !filt || ((filt.min === '' || r[filt.col] >= +filt.min) && (filt.max === '' || r[filt.col] <= +filt.max) && (!filt.noBorder || !r.border)));
+    const [sk, sd] = T.sort;
+    return rows.sort((a, b) => ((a[sk] ?? -Infinity) > (b[sk] ?? -Infinity) ? 1 : (a[sk] ?? -Infinity) < (b[sk] ?? -Infinity) ? -1 : 0) * sd);
+  }
+  _objectsCSV() {
+    const is3D = this.app.dims[2] > 1;
+    return toCSV(this._tableRows(), [['label', 'label'], ['voxels', 'voxels'], ['volume', is3D ? 'volume_um3' : 'area_um2'], ['surface', 'surface_um2'], ['eqDiameter', 'equivalent_diameter_um'], ['sphericity', 'sphericity'], ['major', 'major_axis_um'], ['minor', 'minor_axis_um'], ['elongation', 'elongation'],
+      ['cx', 'centroid_x_um'], ['cy', 'centroid_y_um'], ['cz', 'centroid_z_um'], ['nnd', 'nearest_neighbour_um'], ['border', 'touches_border'],
+      ['mean', 'mean_intensity'], ['std', 'sd_intensity'], ['min', 'min_intensity'], ['max', 'max_intensity'], ['sum', 'integrated_intensity'], [(r) => r.bbox.join(' '), 'bbox_x0_y0_z0_x1_y1_z1']]);
+  }
+  _spectrumCSV() {
+    const S = this.spectrum;
+    return toCSV(S.k.map((k, i) => ({ k, p: S.power[i] })), [['k', 'frequency_cyc_per_um'], [(r) => (r.k > 0 ? 1 / r.k : ''), 'wavelength_um'], ['p', 'radial_power']]);
+  }
+  _profileCSV() {
+    const prof = this.profile;
+    const cols = [['d', 'distance_um']].concat(prof.series.map((s, i) => [(r) => r.v[i], s.name.replace(/[,\n]/g, ' ')]));
+    return toCSV(prof.dist.map((d, j) => ({ d, v: prof.series.map((s) => s.y[j]) })), cols);
+  }
+  /**
+   * The I/O tab's Tables: every CSV in one place, each button live once its analysis has a result (its hover says
+   * where to make one). Rebuilt with the results and the trace (refreshTraceIO).
+   */
+  refreshIOTables() {
+    const host = this.ioTables, app = this.app;
+    if (!host) return;
+    const base = app.vol ? app.vol.name : 'volume', t = app.trace, traced = !!(t && t.edges && t.edges.length);
+    const csv = (text, name) => download(new Blob([text], { type: 'text/csv' }), base + name);
+    const btn = (label, ok, tip, none, go) => h('button', { disabled: !ok || null, title: ok ? tip : none, onclick: go }, label);
+    host.innerHTML = '';
+    host.append(
+      h('label', { class: 'sub' }, 'Chromosome tracing'),
+      h('div', { class: 'btns' },
+        btn('Lengths…', traced, 'Chromosome lengths: synapsed, and each unsynapsed axis (asks for a name and folder)', 'Trace chromosomes first (Analyze tab)', () => this.exportTraceLengths()),
+        btn('Trace coordinates…', traced, 'Every trace point, in µm (asks for a name and folder)', 'Trace chromosomes first (Analyze tab)', () => this.exportTraceCoords()),
+        btn('Axis lengths…', traced, 'Each axis (homologue) followed through splits and joins: synapsed, unsynapsed and total length, and what it pairs with (asks for a name and folder)', 'Trace chromosomes first (Analyze tab)', () => this.exportAxisLengths()),
+        btn('Homologue paths…', traced, 'Every point of each homologue in order, end to end through synapsed stretches and unpaired axes alike: its distance along the homologue (µm), x y z (µm), whether it is synapsed there, and whose trace it is on. For measuring along homologues, e.g. HEI10 foci positions and the distances between them (asks for a name and folder)', 'Trace chromosomes first (Analyze tab)', () => this.exportHomologPaths())),
+      h('label', { class: 'sub' }, 'Analyses'),
+      h('div', { class: 'btns' },
+        btn('Spots', !!app.points, 'Every spot: position (px and µm), LoG response, intensity, nearest-neighbour distance', 'Run Spot detection first (Analyze tab)', () => csv(this._spotsCSV(), '_spots.csv')),
+        btn('Objects', !!app.table, 'Every measured object passing the table\'s filter, in its order', 'Run Object measurements first (Analyze tab)', () => csv(this._objectsCSV(), '_objects.csv')),
+        btn('Spectrum', !!this.spectrum, 'The radially averaged power spectrum: frequency, wavelength, power', 'Compute a Pattern spectrum first (Analyze tab)', () => csv(this._spectrumCSV(), '_spectrum.csv')),
+        btn('Line profile', !!this.profile, 'The last line profile: distance and every sampled layer', 'Draw a Line profile first (Analyze tab)', () => download(new Blob([this._profileCSV()], { type: 'text/csv' }), 'line_profile.csv'))));
   }
   _nndHist(list) {
     const v = list.map((q) => q.nnd).filter((x) => x != null && isFinite(x)).sort((a, b) => a - b);
@@ -943,10 +1067,8 @@ class UI {
     const COLS = [['label', 'ID'], ['volume', is3D ? 'Vol µm³' : 'Area µm²', (r) => (is3D ? r.volume : r.voxels * app.spacing[0] * app.spacing[1])], ['eqDiameter', 'Eq. diam µm'],
       is3D ? ['sphericity', 'Spheric.'] : null, ['elongation', 'Elong.'], ['nnd', 'NN µm'],
       hasI ? ['mean', 'Mean I'] : null, hasI ? ['sum', 'Sum I'] : null, ['border', 'Edge', (r) => (r.border ? '✓' : '')]].filter(Boolean);
-    const filt = T.filter;
-    let rows = T.rows.filter((r) => !filt || ((filt.min === '' || r[filt.col] >= +filt.min) && (filt.max === '' || r[filt.col] <= +filt.max) && (!filt.noBorder || !r.border)));
-    const [sk, sd] = T.sort;
-    rows = rows.slice().sort((a, b) => ((a[sk] ?? -Infinity) > (b[sk] ?? -Infinity) ? 1 : (a[sk] ?? -Infinity) < (b[sk] ?? -Infinity) ? -1 : 0) * sd);
+    const filt = T.filter, [sk, sd] = T.sort;
+    const rows = this._tableRows();
     const vals = (k) => rows.map((r) => r[k]).filter((v) => v != null && isFinite(v));
     const mean = (a) => a.reduce((s, x) => s + x, 0) / (a.length || 1);
     const sdv = (a) => { const m = mean(a); return Math.sqrt(mean(a.map((x) => (x - m) ** 2))); };
@@ -965,9 +1087,6 @@ class UI {
     const fborder = h('input', { type: 'checkbox', checked: filt ? filt.noBorder : false });
     const applyF = () => { T.filter = { col: colSel.value, min: fmin.value, max: fmax.value, noBorder: fborder.checked }; this.refreshAnalyzeResults(); };
     [colSel, fmin, fmax, fborder].forEach((e) => e.addEventListener('change', applyF));
-    const csvCols = [['label', 'label'], ['voxels', 'voxels'], ['volume', is3D ? 'volume_um3' : 'area_um2'], ['surface', 'surface_um2'], ['eqDiameter', 'equivalent_diameter_um'], ['sphericity', 'sphericity'], ['major', 'major_axis_um'], ['minor', 'minor_axis_um'], ['elongation', 'elongation'],
-      ['cx', 'centroid_x_um'], ['cy', 'centroid_y_um'], ['cz', 'centroid_z_um'], ['nnd', 'nearest_neighbour_um'], ['border', 'touches_border'],
-      ['mean', 'mean_intensity'], ['std', 'sd_intensity'], ['min', 'min_intensity'], ['max', 'max_intensity'], ['sum', 'integrated_intensity'], [(r) => r.bbox.join(' '), 'bbox_x0_y0_z0_x1_y1_z1']];
     return h('div', null,
       h('div', { class: 'stats' },
         stat('Objects', rows.length.toLocaleString() + (rows.length !== T.rows.length ? ' of ' + T.rows.length.toLocaleString() : '')),
@@ -976,9 +1095,8 @@ class UI {
         hasI ? stat('Mean intensity', fmtNum(mean(vals('mean')))) : null),
       h('div', { class: 'filter' }, h('span', { class: 'muted small' }, 'Filter'), colSel, fmin, fmax, h('label', { class: 'check inline-check', title: 'Exclude objects cut by the volume edge' }, fborder, 'no edge')),
       h('div', { class: 'tablewrap' }, h('table', { class: 'data' }, h('thead', null, head), body)),
-      rows.length > 1500 ? h('p', { class: 'muted small' }, 'Showing the first 1,500 rows; the CSV contains all.') : null,
+      rows.length > 1500 ? h('p', { class: 'muted small' }, 'Showing the first 1,500 rows; the Objects CSV in the I/O tab holds all.') : null,
       h('div', { class: 'btns' },
-        h('button', { onclick: () => download(new Blob([toCSV(rows, csvCols)], { type: 'text/csv' }), (app.vol ? app.vol.name : 'volume') + '_objects.csv') }, 'Export CSV'),
         h('button', {
           title: 'Create a new labels layer with only the objects passing the filter', disabled: !(T.labels && T.labels.kind === 'labels' && app.layers.includes(T.labels)),
           onclick: () => app.runOp({ id: 'keepLabels', name: 'Keep filtered objects', params: [], short: () => 'Filtered' }, [T.labels], { labels: rows.map((r) => r.label) }),
@@ -998,28 +1116,24 @@ class UI {
       marker: S.peakK ? { x: S.peakK, label: 'λ = ' + fmtNum(S.wavelength) + ' µm' } : null, xFmt: (v) => v.toFixed(2),
     }));
     const kind = S.order == null ? '' : S.order > 0.5 ? 'stripes (strongly oriented)' : S.order > 0.2 ? 'partly oriented' : 'isotropic (spots / labyrinth)';
-    const cols = [['k', 'frequency_cyc_per_um'], [(r) => (r.k > 0 ? 1 / r.k : ''), 'wavelength_um'], ['p', 'radial_power']];
-    const rows = S.k.map((k, i) => ({ k, p: S.power[i] }));
     return h('div', null,
       h('div', { class: 'stats' },
         stat('Dominant wavelength', S.wavelength ? fmtNum(S.wavelength) + ' µm' : 'none found', S.wavelength ? `spectral peak, ${(Math.exp(S.prominence) * 100 - 100).toFixed(0)} % above background` : 'no clear peak — try min/max wavelength'),
         S.order != null ? stat('Orientation order', S.order.toFixed(2), kind) : null,
         S.order != null && S.order > 0.2 ? stat('Wave-vector angle', S.angle.toFixed(0) + '°', 'stripes run at ' + ((S.angle + 90 + 180) % 180).toFixed(0) + '°') : null),
       h('div', { class: 'specrow' }, cv, ps),
-      h('p', { class: 'muted small' }, `${S.source} · ${{ mip: 'max projection', mean: 'mean projection', slice: 'XY slice ' + (app.cursor[2] + 1) }[S.mode]}`),
-      h('div', { class: 'btns' }, h('button', { onclick: () => download(new Blob([toCSV(rows, cols)], { type: 'text/csv' }), (app.vol ? app.vol.name : 'volume') + '_spectrum.csv') }, 'Export CSV')));
+      h('p', { class: 'muted small' }, `${S.source} · ${{ mip: 'max projection', mean: 'mean projection', slice: 'XY slice ' + (app.cursor[2] + 1) }[S.mode]}`));
   }
   showProfile(prof) {
     const host = this.profRes;
     host.innerHTML = '';
+    this.profile = prof || null; // its CSV is in the I/O tab
+    this.refreshIOTables();
     if (!prof) return;
     const cv = h('canvas', { class: 'chart' });
-    const cols = [['d', 'distance_um']].concat(prof.series.map((s, i) => [(r) => r.v[i], s.name.replace(/[,\n]/g, ' ')]));
-    const rows = prof.dist.map((d, j) => ({ d, v: prof.series.map((s) => s.y[j]) }));
     host.append(cv,
       prof.series.length > 1 ? h('div', { class: 'legend' }, prof.series.map((s) => h('span', null, h('i', { style: { background: s.color } }), s.name))) : null,
-      h('p', { class: 'muted small' }, `Length ${fmtNum(prof.length)} µm · z ${this.app.cursor[2] + 1}`),
-      h('div', { class: 'btns' }, h('button', { onclick: () => download(new Blob([toCSV(rows, cols)], { type: 'text/csv' }), 'line_profile.csv') }, 'Export CSV')));
+      h('p', { class: 'muted small' }, `Length ${fmtNum(prof.length)} µm · z ${this.app.cursor[2] + 1}`));
     requestAnimationFrame(() => lineChart(cv, { series: prof.series.map((s) => ({ name: s.name, color: s.color, x: prof.dist, y: s.y })), xLabel: 'Distance (µm)', xUnit: 'µm' }));
   }
 
@@ -1031,7 +1145,20 @@ class UI {
     this.expInfo = h('p', { class: 'muted small' });
     this.expName = h('input', { type: 'text', placeholder: 'file name.czi' });
     const E = this.exp, upd = () => this.refreshExportInfo();
-    host.append(explain(h('h2', null, 'Export CZI'), 'Writes the chosen layers as channels of a new uncompressed .czi with voxel size, channel names/colours, display settings and the processing history in the metadata.\n\n' +
+    // The I/O tab (it was Export until 2026-12-16): traces and regions first, then every CSV table, then the image
+    // itself. The trace and regions parts are filled by refreshTraceIO (tracer-ui.js) and refreshNucIO (nuclei.js),
+    // the tables by refreshIOTables.
+    this.traceIOHost = h('div');
+    this.nucIOHost = h('div');
+    this.ioTables = h('div');
+    host.append(explain(h('h2', null, 'Traces & regions'), 'Traces are saved as Fiji SNT .traces files: one path per chromosome, named "Chromosome N", which open in Fiji. Save (Ctrl+S) writes back to the file the trace came from, where the browser can (Chrome and Edge); Save as… (Ctrl+Shift+S) makes a new file.\n\n' +
+        'Regions are the nuclei, one box each, with their names, notes and the channel labels. Ctrl+S saves them as {image}.regions next to the image whenever they changed; Export regions… saves a copy anywhere. Drop the image in together with its .regions and .traces files to open them all at once.\n\n' +
+        'Open .traces… takes one file or several. With several nuclei it gives each file to the nucleus that holds it, and Save all traces… writes one file per nucleus.\n\n' +
+        'Save homologues… writes a second file for measuring along the homologues (e.g. HEI10 foci): one path per homologue, end to end through synapsed and unpaired stretches alike. The trace file stays one path per SC.'),
+      this.traceIOHost, this.nucIOHost,
+      explain(h('h2', null, 'Tables'), 'CSV tables of the trace and of each analysis in the Analyze tab; a table is ready once its analysis has a result (hover over a button for what it holds). The processing log is saved from the Process tab.'),
+      this.ioTables);
+    host.append(explain(h('h2', null, 'Export CZI'),'Writes the chosen layers as channels of a new uncompressed .czi with voxel size, channel names/colours, display settings and the processing history in the metadata.\n\n' +
         'Opens in ZEN, Fiji/Bio-Formats, napari and Python (pylibCZIrw, aicspylibczi).'),
       h('label', { class: 'sub' }, 'Layers → channels'), this.expLayers,
       row2('Region', selectEl([['all', 'Whole volume'], ['box', 'Clipping box only']], E.region, (v) => { E.region = v; upd(); })),
@@ -1043,9 +1170,8 @@ class UI {
       h('button', { class: 'primary wide', onclick: () => app.exportCZI(this.exportOptions()) }, 'Export .czi…'),
       h('h2', null, 'Images & movies'),
       h('div', { class: 'btns' }, h('button', { onclick: () => app.snapshot(1) }, 'Snapshot PNG'), h('button', { onclick: () => app.snapshot(2), title: 'Re-renders the 3D view at twice the resolution' }, 'Snapshot 2×'), h('button', { onclick: () => app.snapshot(4) }, '4×')),
-      h('div', { class: 'btns' }, h('button', { onclick: () => app.recordTurntable(8) }, 'Record 360° turntable (WebM)')),
-      explain(h('h2', null, 'Tables'), 'Spot lists, object measurements, spectra and line profiles export from the Analyze tab; the processing log from the Process tab.'),
-      h('p', { class: 'muted small' }, 'In the Analyze and Process tabs.'));
+      h('div', { class: 'btns' }, h('button', { onclick: () => app.recordTurntable(8) }, 'Record 360° turntable (WebM)')));
+    this.refreshIOTables();
   }
   exportOptions() {
     const ids = $$('input[type=checkbox]', this.expLayers).filter((c) => c.checked).map((c) => +c.value);
@@ -1121,7 +1247,7 @@ class UI {
       h('table', null,
         sec('General'),
         k('Ctrl+O', 'Open a .czi image or an SNT .traces file'),
-        k('Ctrl+S · Ctrl+Shift+S', 'Save the trace (back to its file) · Save as… — without a trace: the Export tab'),
+        k('Ctrl+S · Ctrl+Shift+S', 'Save the trace (back to its file) · Save as… — without a trace: the I/O tab'),
         k('1 · 2 · 3', '3D · Slice · Ortho view (while editing traces the number keys pick chromosomes instead)'),
         k('H', 'This guide'),
         k('Esc', 'Cancel a running task · close a dialog · clear a highlight'),
@@ -1148,21 +1274,21 @@ class UI {
         k('Esc (✎ Edit regions)', 'Done editing: back to the selected nucleus'),
         sec('Editing traces (✎ Edit traces)'),
         k('Click · click', 'Trace: points along a chromosome; the stretch between follows the image · near a trace\'s end, then a point: extend it · near two traces\' ends: join them'),
-        k('Shift+click', 'Trace: select a trace anywhere along it; while drawing or extending, go straight to the click · Paint, Route, Select: add as a shared stretch'),
+        k('Shift+click', 'Trace: select a trace anywhere along it; while drawing or extending, go straight to the click (near a junction or another trace\'s end: join it there, straight) · Paint, Route, Select: add as a shared stretch'),
         k('Alt+click', 'Trace: always place a point, even at a trace\'s end · Paint: one segment only'),
-        k('Enter · double-click · right-click · Esc', 'Finish the trace being drawn (Esc again leaves Edit mode)'),
+        k('Enter · double-click · right-click · Esc', 'Finish the trace being drawn (Esc also lets go of a selection or highlight; it never leaves Edit mode: click ✎ for that)'),
         k('Backspace', 'Take back the last stretch of the trace being drawn'),
         k('Ctrl+Z', 'Undo'),
-        k('1–9 · 0', 'Chromosome for new traces · Unassign. Select mode: assign / unassign the selected segment (Shift: as a shared stretch)'),
+        k('1–9 · 0', 'Active chromosome (new traces, Paint) · none; the same as clicking its row in the trace table. Select mode: assign / unassign the selected segment (Shift: as a shared stretch)'),
         k('1 (trace in progress)', 'Take the suggested way on (dashed yellow line). While a trace is in progress the number keys only take suggestions; finish it to pick another chromosome'),
         k('Shift+wheel · click on it', 'Make the suggestion longer / shorter · take it up to the place clicked'),
         k('F', 'Trace: split the trace in progress into its two axes here (asynapsis, partner switch); clicks then trace axis a · while tracing an axis: pair it up with its partner again (where that cannot be: as Shift+F) · a click on a junction (the bar across a ladder\'s end: a split, or where an axis joined a ladder) starts the strand it still lacks'),
         k('Shift+F', 'Trace, while tracing an axis: it synapses again here with a new partner (an inversion loop): clicks go on synapsed, and the other rail here is left for another axis to join. Rails and axes a / b are drawn in a lighter / darker shade of the chromosome\'s colour'),
         k('Tab', 'Trace, after a split: go on with the other axis'),
         k('Shift+wheel (Erase)', 'Make the eraser bigger / smaller (also the Eraser radius slider)'),
-        k('Delete', 'Erase tool · Select mode: delete the selected segment'),
+        k('Delete', 'With ✎ Edit traces on, delete what is highlighted: chromosomes picked in the table (click, Ctrl+click, Shift+click rows), a segment shown with [ · ] or picked in Select mode, or the trace picked to extend in Trace mode · with nothing highlighted, the Erase tool'),
         k('B', 'Turn the selected gap link on / off'),
-        k('[ · ]', 'Previous / next segment along a chromosome, after picking one from a Segs list in the trace table')),
+        k('[ · ]', 'Previous / next segment along the chromosome whose row you clicked in the trace table (] starts at its first, [ at its last); after a click on the unassigned row, through the unassigned pieces')),
       h('p', { class: 'muted small' }, 'On a Mac use Cmd instead of Ctrl.'),
       h('p', { class: 'muted small' }, 'Supported: uncompressed, zstd and JPEG compressed CZI; Gray 8/16/32-bit and RGB; Z-stacks, channels, scenes, time points, tiled mosaics. JPEG-XR compressed files must be re-saved from ZEN without that compression.')),
       [h('button', { class: 'primary', onclick: () => this.closeModal() }, 'Close')]);

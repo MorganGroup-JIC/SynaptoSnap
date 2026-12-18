@@ -80,8 +80,13 @@ class App {
       budget: 'auto', box: [0, 0, 0, 1, 1, 1], plane: { on: false, axis: 'z', pos: 0.5, flip: false }, autoRotate: false, rotSpeed: 24,
     };
     this.renderer = null;
+    this.gpuCap = 0;          // voxels per 3D texture the graphics chip turned out to hold (0: no limit found yet)
+    this.glLost = false;      // the graphics chip reset the 3D view's context (gpuLost / gpuRestored)
+    this.gpuWarnBytes = 1e9;  // a 3D resolution needing more graphics memory than this asks first (Render tab)
     try {
       this.renderer = new VolumeRenderer($('#gl'), $('#overlay'));
+      $('#gl').addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.gpuLost(); });   // preventDefault: it may come back
+      $('#gl').addEventListener('webglcontextrestored', () => this.gpuRestored());
     } catch (e) {
       $('#v3d').insertAdjacentHTML('beforeend', `<div class="gl-error">${e.message}</div>`);
     }
@@ -153,7 +158,7 @@ class App {
     const pool = plan.planes.length > 1 ? this.decodePool() : [];
     if (pool.length < 2) return this.worker.call('czi.load', { sel }, [], progress);
     const { W, H, D } = plan, P = W * H;
-    const fxy = this.renderer ? this.renderer.textureFactors(this.budgetVoxels(), [W, H, D])[0] : 1;
+    const fxy = this.renderer ? this.renderer.textureFactors(this.gpuBudget(), [W, H, D])[0] : 1;
     const TP = Math.ceil(W / fxy) * Math.ceil(H / fxy);
     const make = (dtype, n) => new ({ uint8: Uint8Array, uint16: Uint16Array }[dtype] || Float32Array)(n);
     const out = new Map(plan.chans.map((ch) => [ch.c, {
@@ -348,12 +353,25 @@ class App {
   }
 
   setSpacing(sp) {
+    const f = sp.map((s, i) => s / this.spacing[i]);
     this.spacing = sp.slice();
+    if (f.some((x) => Math.abs(x - 1) > 1e-9)) this.rescaleUm(f);
     if (this.renderer) this.renderer.setGeometry(this.dims, this.spacing);
     Object.values(this.sliceViews).forEach((s) => { s.zoom = 0; });
     this.layoutViews();
     this.ui.volumeChanged();
     this.requestRender();
+  }
+  /**
+   * A new voxel size (f: new / old, per axis): what is kept in µm is scaled so it stays on the same voxels of the image.
+   * Without this the trace kept its old µm positions: it no longer lay on the chromosomes, and after a change in Z it
+   * was on other slices, so it seemed to disappear (reported 2026-12-17). Spots and regions are kept in voxels and need
+   * nothing. nuclei.js adds the nuclei's other traces and the notes placed in the image.
+   */
+  rescaleUm(f) {
+    if (this.traceRescale && this.trace) this.traceRescale(this.trace, f);
+    if (this.traceDropRef) this.traceRef = this.traceDropRef(this.traceRef);
+    this._pathCaches = null;   // the path search's costs were in µm of the old voxel size
   }
 
   // ------------------------------------------------------------- layers
@@ -444,13 +462,96 @@ class App {
     const used = new Set(this.layers.map((l) => l.disp && l.disp.color));
     return Colormaps.DEFAULT_COLORS.find((c) => !used.has(c)) || Colormaps.DEFAULT_COLORS[this.layers.length % Colormaps.DEFAULT_COLORS.length];
   }
-  budgetVoxels() { return { auto: 96e6, full: 4e9, fast: 12e6 }[this.rs.budget] || 96e6; }
+  /** Voxels per 3D texture for a 3D resolution setting (Render tab). */
+  budgetVoxels(b = this.rs.budget) { return { auto: 96e6, full: 4e9, fast: 12e6 }[b] || 96e6; }
+  /** The setting's voxels, but no more than the graphics chip turned out to hold. */
+  gpuBudget() { return Math.min(this.budgetVoxels(), this.gpuCap || Infinity); }
+  /** Graphics memory all layers' 3D textures would take at a 3D resolution setting, in bytes. */
+  gpuBytes(b = this.rs.budget) { const r = this.renderer; return r && this.dims ? this.layers.reduce((s, L) => s + r.textureBytes(L, this.budgetVoxels(b)), 0) : 0; }
   upload(L) {
-    if (!this.renderer) return;
-    try { L.gpu = this.renderer.uploadLayer(L, this.budgetVoxels()); }
-    catch (e) { this.error('GPU upload failed for ' + L.name + ': ' + e.message); }
+    if (!this.renderer || this.glLost) return;
+    try { L.gpu = this.renderer.uploadLayer(L, this.gpuBudget()); }
+    catch (e) {
+      if (e.lost) return;                          // the context went: gpuLost / gpuRestored take over
+      if (e.gpuFull) return this.reuploadAll(e);   // the graphics chip is full: all layers again, smaller
+      this.error('GPU upload failed for ' + L.name + ': ' + e.message);
+    }
   }
-  reuploadAll() { this.layers.forEach((L) => this.upload(L)); this.ui.renderTab && this.ui.refreshRenderInfo(); this.requestRender('3d'); }
+  /**
+   * Upload every layer's 3D texture again (the 3D resolution changed, or the graphics context came back). When the
+   * graphics chip cannot hold them all (failed: the error of an upload that did not fit), the textures are freed and
+   * all made again with half the voxels of the one that failed, until they fit; gpuCap keeps that limit.
+   */
+  reuploadAll(failed = null) {
+    const r = this.renderer;
+    if (!r || this.glLost) return;
+    const want = this.dims ? r.textureFactors(this.budgetVoxels()) : null;
+    let shrunk = !!failed;
+    for (let tries = 0; ; tries++) {
+      if (failed) {
+        this.gpuCap = Math.floor(failed.voxels / 2);
+        console.warn('3D texture did not fit:', failed.message, '→ trying ≤', this.gpuCap, 'voxels');
+      }
+      r.clear();
+      this.layers.forEach((L) => { L.gpu = null; });
+      if (failed && (this.gpuCap < 1e5 || tries > 12)) {
+        this.error('The graphics chip has no room for the 3D view (' + failed.message + '). Slice views, tracing and measurements still work.');
+        break;
+      }
+      failed = null;
+      let lost = false;
+      for (const L of this.layers) {
+        try { L.gpu = r.uploadLayer(L, this.gpuBudget()); }
+        catch (e) {
+          if (e.lost) { lost = true; break; }      // the context went: gpuLost / gpuRestored take over
+          if (e.gpuFull) { failed = e; shrunk = true; break; }
+          this.error('GPU upload failed for ' + L.name + ': ' + e.message);
+        }
+      }
+      if (lost) return;
+      if (!failed) break;
+    }
+    const L = this.layers.find((q) => q.gpu);
+    if (shrunk && L && want) {
+      const [W, H, D] = this.dims, d = (f) => [Math.ceil(W / f[0]), Math.ceil(H / f[0]), Math.ceil(D / f[1])].join('×');
+      this.toast(`The graphics chip ran out of memory for the 3D view at ${d(want)}, so it shows ${L.gpu.dims.join('×')}. Slice views, tracing and measurements still use every voxel.`, 'warn');
+    }
+    if (this.ui.refreshRenderInfo) this.ui.refreshRenderInfo();
+    this.requestRender('3d');
+  }
+  /**
+   * The graphics chip reset the 3D view's WebGL context: it ran out of memory, or a frame took it too long (Windows
+   * resets a graphics chip after about 2 s). Every texture is gone. The 3D resolution goes one step down, and the
+   * view waits for the context to come back (gpuRestored). Slice views are drawn without WebGL and keep working.
+   */
+  gpuLost() {
+    if (this.glLost) return;
+    this.glLost = true;
+    const to = { full: 'auto', auto: 'fast' }[this.rs.budget];
+    if (to) { this.rs.budget = to; this.gpuCap = 0; if (this.ui.syncBudget) this.ui.syncBudget(); }
+    this.layers.forEach((L) => { L.gpu = null; });
+    const name = { auto: 'Auto', fast: 'Fast' }[this.rs.budget] || this.rs.budget;
+    $('#glLost') && $('#glLost').remove();
+    $('#v3d').append(h('div', { id: 'glLost', class: 'gl-error' },
+      h('div', null, h('b', null, 'The 3D view stopped: the graphics chip reset.'),
+        h('p', null, 'Most often it ran out of memory. The 3D view restarts by itself' + (to ? ` with 3D resolution ${name} (Render tab)` : '') + '.'),
+        h('p', null, 'Slice views, tracing and saving still work. If the 3D view does not come back, save your traces and reload (Ctrl+R).'))));
+    this.error('The graphics chip reset the 3D view' + (to ? `; 3D resolution is now ${name}` : ''));
+  }
+  /** The WebGL context is back (empty): a new renderer on the same canvas, with the same camera, and every layer again. */
+  gpuRestored() {
+    const old = this.renderer;
+    let r;
+    try { r = new VolumeRenderer($('#gl'), $('#overlay')); }
+    catch (e) { this.error('The 3D view could not restart (' + e.message + '). Save your traces and reload (Ctrl+R).'); return; }
+    r.camera = old.camera; r.ortho = old.ortho;
+    if (this.dims) r.setGeometry(this.dims, this.spacing);
+    this.renderer = r;
+    this.glLost = false;
+    $('#glLost') && $('#glLost').remove();
+    this.reuploadAll();
+    this.status('The 3D view restarted.');
+  }
   layer(id) { return this.layers.find((l) => l.id === id) || null; }
   get selected() { return this.layer(this.selectedId); }
   removeLayer(id) {
@@ -571,14 +672,14 @@ class App {
         id: L.id, clim: [L.disp.lo, L.disp.hi], gamma: L.disp.gamma, opacity: L.disp.opacity, iso: L.disp.iso,
         lut: L.kind === 'mask' ? Colormaps.lut('custom', L.disp.color) : Colormaps.lut(L.disp.cmap, L.disp.color),
       })),
-      labels: lab ? { id: lab.id, opacity: lab.disp.opacity, selected: this.selectedLabel, onlySelected: lab.disp.onlySelected, hide: this.traceHideMask ? this.traceHideMask(lab) : 0 } : null,
+      labels: lab ? { id: lab.id, opacity: lab.disp.opacity, selected: this.selectedLabel, onlySelected: lab.disp.onlySelected, hide: this.traceHideMask ? this.traceHideMask(lab) : 0, colors: this.traceColorUniforms ? this.traceColorUniforms(lab) : null } : null,
       mode: this.rs.mode, quality: interactive ? this.rs.quality * 0.6 : this.rs.quality, density: this.rs.density, attenuation: this.rs.attenuation,
       bg: Colormaps.hexToRgb(this.bgColor), box: this.rs.box, plane: this.planeUniform(), scale: interactive ? (big ? 0.5 : 0.7) : 1,
     };
   }
   draw3D() {
     const r = this.renderer;
-    if (!r) return;
+    if (!r || this.glLost) return;
     if (!this.dims) { const gl = r.gl; gl.clearColor(0.06, 0.07, 0.09, 1); gl.clear(gl.COLOR_BUFFER_BIT); r.octx.clearRect(0, 0, r.overlay.width, r.overlay.height); return; }
     r.ortho = this.rs.ortho;
     try {
@@ -678,7 +779,7 @@ class App {
       const mod = (e.ctrlKey || e.metaKey) && !e.altKey;   // Ctrl on Windows, Cmd on a Mac
       if (mod && e.key.toLowerCase() === 'o') { e.preventDefault(); this.pickFile(); return; }
       if (mod && e.key.toLowerCase() === 's') {
-        // with a trace: Save (back to its file, or Save as… if it has none); Shift: Save as…. Without a trace: Export tab
+        // with a trace: Save (back to its file, or Save as… if it has none); Shift: Save as…. Without a trace: the I/O tab
         e.preventDefault();
         if (e.repeat || !$('#modal').classList.contains('hidden')) return;   // not again while a dialog is open
         // without a trace, but with regions or notes (nuclei.js): those are what Save saves
@@ -695,10 +796,11 @@ class App {
       if (e.key === 'Escape') {
         if (this.tool === 'trace' && this.trace) {
           const t = this.trace;
-          // first Esc drops a half-made route/link/stroke (or the selection in Select mode); the next leaves Edit mode.
-          // It never cancels an automatic trace running in the background while you edit.
+          // Esc drops a half-made route/link/stroke (or the selection in Select mode, or a highlight). It never leaves Edit
+          // mode (2026-12-17, requested: a second Esc used to; ✎ or the toolbar leaves it), and never cancels an automatic
+          // trace running in the background while you edit.
           if (t.anchor != null || t.linkFrom || t.tip || this.traceStroke || (t.sel && t.clickMode === 'select') || t.hl) { t.anchor = null; t.linkFrom = null; t.tip = null; t.sel = null; t.hl = null; this.traceStroke = null; this.traceHoverAt = null; this.ui.refreshTrace(); this.requestRender(); return; }
-          this.ui.closeModal(); this.ui.toggleTraceEdit(); return;
+          this.ui.closeModal(); return;
         }
         if (this.trace && (this.trace.sel || this.trace.hl) && !this.worker.busy) { this.traceUnselect(); return; } // a segment, chromosome or axis picked from the trace tables to look at
         if (this.selectedLabel && !this.worker.busy) { // Esc clears a highlighted label first
@@ -718,16 +820,21 @@ class App {
       }
       // N / Shift+N: the next / previous nucleus
       if ((k === 'n' || k === 'N') && !e.ctrlKey && !e.metaKey && !e.altKey && this.nucNext && this._nuc && this._nuc.list.length) { this.nucNext(e.shiftKey ? -1 : 1); return; }
-      // a chromosome or axis highlighted from its row: Delete (or Backspace, unless a trace is being drawn) deletes it;
-      // the click mode stays as it is
+      // chromosomes or an axis highlighted from their rows: with Edit on, Delete (or Backspace, unless a trace is being
+      // drawn) deletes them, whatever the click mode (it stays as it is); with Edit off it only says how
       if (this.trace && this.trace.hl && !e.shiftKey && !e.ctrlKey && !e.metaKey && (k === 'Delete' || (k === 'Backspace' && !(this.tool === 'trace' && this.trace.tip)))) {
-        e.preventDefault(); this.traceDeleteHl(); return;
+        e.preventDefault();
+        if (this.tool === 'trace') this.traceDeleteHl();
+        else this.toast('Editing is off: click ✎ Edit traces first, then Delete deletes what is highlighted');
+        return;
       }
       if (this.tool === 'trace' && this.trace) {
         const m = /^Digit(\d)$/.exec(e.code) || /^Numpad(\d)$/.exec(e.code);
         if (m) { e.preventDefault(); this.traceDigit(+m[1], e.shiftKey); return; }
         if (k === 'Backspace' && this.trace.tip) { e.preventDefault(); if (this.trace.tip.kind === 'node') this.traceUndo(); else this.traceFinish(); return; } // while tracing: take back the last stretch (or the start point)
-        if (k === 'Backspace' || k === 'Delete') { e.preventDefault(); this.traceDigit(-1); return; } // Select mode: delete the selection; otherwise pick the Erase tool
+        // what is highlighted goes, in any click mode: a segment or link picked ([ / ], Select mode), or in Trace the
+        // trace picked to extend; with nothing highlighted, the Erase tool
+        if (k === 'Backspace' || k === 'Delete') { e.preventDefault(); if (!this.traceDeleteLit()) this.traceDigit(-1); return; }
         if (k === 'b' || k === 'B') { this.traceToggleBridge(); return; }
         // F: split the trace in progress into its two axes (or pair them up again); Shift+F: an axis synapses again here,
         // with a new partner; Tab: the other axis
@@ -754,7 +861,7 @@ class App {
       else if ((k === 't' || k === 'T') && this.trace && !e.ctrlKey && !e.metaKey && !e.altKey) this.traceToggleVisible();
       else if ((k === 'm' || k === 'M') && this.pinToggleShown && !e.ctrlKey && !e.metaKey && !e.altKey) this.pinToggleShown(); // notes in the image (notes.js)
       else if ((k === 'd' || k === 'D') && this.depthToggle && !e.ctrlKey && !e.metaKey && !e.altKey) this.depthToggle(); // depth context in the slices (depth.js)
-      else if ((k === '[' || k === ']') && this.trace) this.traceStepSegment(k === ']' ? 1 : -1); // previous / next segment along the chromosome (Segs dropdown)
+      else if ((k === '[' || k === ']') && this.trace) this.traceStepSegment(k === ']' ? 1 : -1); // previous / next segment along the chromosome whose row was clicked
       else if (k === 'Delete' && this.selected && e.shiftKey) this.removeLayer(this.selectedId);
     });
     window.addEventListener('beforeunload', (e) => { if (this.history.length > 1 || (this.traceUnsaved && this.traceUnsaved()) || (this.nucAnyUnsaved && this.nucAnyUnsaved())) { e.preventDefault(); e.returnValue = ''; } });
@@ -871,7 +978,9 @@ class App {
     return def.params.filter((p) => !p.show || p.show(params)).map((p) => {
       const v = params[p.k];
       const opt = p.options && p.options.find((o) => o[0] === v);
-      return `${p.label.replace(/ \(.*\)/, '')}=${opt ? opt[1] : v}${/µm\)/.test(p.label) ? ' µm' : ''}`;
+      // the unit: p.unit (analyses, since 2026-12-16), or "(µm)" in the label (processing steps); a blank is automatic
+      const unit = p.unit ? (p.unit === '°' ? '°' : ' ' + p.unit) : /µm\)/.test(p.label) ? ' µm' : '';
+      return `${p.label.replace(/ \(.*\)/, '')}=${opt ? opt[1] : v === '' ? 'auto' : v + unit}`;
     }).join(', ');
   }
   async runOp(def, inputs, params, opts = {}) {

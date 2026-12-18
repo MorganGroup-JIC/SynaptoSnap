@@ -180,6 +180,15 @@ class VolumeRenderer {
     while ((Math.ceil(W / fxy) * Math.ceil(H / fxy) * Math.ceil(D / fz)) > budget) fxy++;
     return [fxy, fz];
   }
+  /** Bytes per texture voxel: R8 for 8-bit images, R16F for other images, R16UI / R32UI for labels. */
+  static texelBytes(layer) { return layer.kind === 'labels' ? (layer.data instanceof Uint32Array ? 4 : 2) : layer.dtype === 'uint8' ? 1 : 2; }
+  /** Graphics memory the layer's texture takes at this budget (voxels per texture), in bytes. */
+  textureBytes(layer, budget) {
+    const [fxy, fz] = this.textureFactors(budget), [W, H, D] = this.dims;
+    return Math.ceil(W / fxy) * Math.ceil(H / fxy) * Math.ceil(D / fz) * VolumeRenderer.texelBytes(layer);
+  }
+  /** Graphics memory the uploaded textures take now, in bytes. */
+  textureBytesNow() { let s = 0; for (const t of this.textures.values()) s += t.dims[0] * t.dims[1] * t.dims[2] * t.bpv; return s; }
 
   /**
    * Upload a layer as a 3D texture, reduced to fit the budget. The texture is filled in as few calls as possible:
@@ -187,10 +196,15 @@ class VolumeRenderer {
    * re-copy the texture, which froze the window for seconds while channels loaded.)
    * layer.texPlanes = { fxy, data }: the loader's fxy × fxy box-averaged planes; with them a reduced texture needs no
    * pass over the full-resolution data.
+   * When the graphics chip cannot hold the texture (a WebGL error, usually OUT_OF_MEMORY) it throws an error with
+   * gpuFull = true and voxels = the texture's voxel count, so the caller can try again smaller (App.reuploadAll).
    */
   uploadLayer(layer, budget) {
     const gl = this.gl;
     this.deleteLayer(layer.id);
+    const lost = () => Object.assign(new Error('the 3D view\'s graphics context is lost'), { lost: true });
+    if (gl.isContextLost()) throw lost();
+    for (let i = 0; i < 16 && gl.getError() !== gl.NO_ERROR; i++);   // forget errors from before
     const [W, H, D] = this.dims;
     const [fxy, fz] = this.textureFactors(budget);
     const tw = Math.ceil(W / fxy), th = Math.ceil(H / fxy), td = Math.ceil(D / fz), TP = tw * th;
@@ -198,6 +212,15 @@ class VolumeRenderer {
     const slab = Math.max(1, Math.min(td, Math.floor(64e6 / TP)));   // texture slices per upload call
     const upload = (internal, format, type, integer, fill) => {
       const tex = gl.createTexture();
+      // checked after allocating, after the first slab (some drivers allocate there) and at the end
+      const check = () => {
+        const e = gl.getError();
+        if (e === gl.NO_ERROR) return;
+        if (e === gl.CONTEXT_LOST_WEBGL || gl.isContextLost()) throw lost();   // App.gpuLost handles that
+        gl.deleteTexture(tex);
+        const mb = Math.round(tw * th * td * VolumeRenderer.texelBytes(layer) / 1048576);
+        throw Object.assign(new Error((e === gl.OUT_OF_MEMORY ? 'out of graphics memory' : 'WebGL error 0x' + e.toString(16)) + ` for a ${tw}×${th}×${td} texture (${mb} MB)`), { gpuFull: true, voxels: tw * th * td });
+      };
       gl.bindTexture(gl.TEXTURE_3D, tex);
       const f = integer ? gl.NEAREST : gl.LINEAR;
       gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, f);
@@ -208,8 +231,14 @@ class VolumeRenderer {
         gl.texImage3D(gl.TEXTURE_3D, 0, internal, tw, th, td, 0, format, type, buf);
       } else {
         gl.texStorage3D(gl.TEXTURE_3D, 1, internal, tw, th, td);
-        for (let z = 0; z < td; z += slab) { const n = Math.min(slab, td - z); gl.texSubImage3D(gl.TEXTURE_3D, 0, 0, 0, z, tw, th, n, format, type, fill(z, n)); }
+        check();
+        for (let z = 0; z < td; z += slab) {
+          const n = Math.min(slab, td - z);
+          gl.texSubImage3D(gl.TEXTURE_3D, 0, 0, 0, z, tw, th, n, format, type, fill(z, n));
+          if (z === 0) check();
+        }
       }
+      check();
       return tex;
     };
     let tex;
@@ -278,7 +307,7 @@ class VolumeRenderer {
         return buf;
       });
     }
-    this.textures.set(layer.id, { tex, dims: [tw, th, td], factor: [fxy, fz], kind: layer.kind, range: layer.range.slice(), u32: src instanceof Uint32Array });
+    this.textures.set(layer.id, { tex, dims: [tw, th, td], factor: [fxy, fz], kind: layer.kind, range: layer.range.slice(), u32: src instanceof Uint32Array, bpv: VolumeRenderer.texelBytes(layer) });
     return { dims: [tw, th, td], factor: [fxy, fz] };
   }
 
@@ -439,7 +468,7 @@ uniform sampler2D u_lut; uniform float u_lutRows;
 uniform vec2 u_clim[${N}]; uniform float u_gamma[${N}]; uniform float u_opac[${N}]; uniform float u_iso[${N}];
 uniform float u_density; uniform float u_atten;
 ${decl}
-${labels ? 'uniform usampler3D u_lab; uniform float u_labOpac; uniform uint u_labSel; uniform int u_labOnlySel; uniform uint u_labHide; uniform vec3 u_ldims;' : ''}
+${labels ? 'uniform usampler3D u_lab; uniform float u_labOpac; uniform uint u_labSel; uniform int u_labOnlySel; uniform uint u_labHide; uniform uint u_labCustom; uniform vec3 u_labCol[32]; uniform vec3 u_ldims;' : ''}
 vec2 hitBox(vec3 o, vec3 d, vec3 bmin, vec3 bmax) {
   vec3 inv = 1.0 / d; vec3 t0 = (bmin - o) * inv, t1 = (bmax - o) * inv;
   vec3 tmin = min(t0, t1), tmax = max(t0, t1);
@@ -464,7 +493,8 @@ bool labHidden(uint id) { return id <= 32u && (u_labHide & (1u << (id - 1u))) !=
 vec4 labelShade(uint id, vec3 q, vec3 rdw) {
   vec3 h = 1.0 / u_ldims;
   vec3 g = vec3(occ(id, q + vec3(h.x,0,0)) - occ(id, q - vec3(h.x,0,0)), occ(id, q + vec3(0,h.y,0)) - occ(id, q - vec3(0,h.y,0)), occ(id, q + vec3(0,0,h.z)) - occ(id, q - vec3(0,0,h.z))) / u_ext;
-  vec3 c = labelColor(id);
+  // a colour picked in the chromosome table (chromosomes 1–32), else the palette's
+  vec3 c = id <= 32u && (u_labCustom & (1u << (id - 1u))) != 0u ? u_labCol[id - 1u] : labelColor(id);
   float a = u_labOpac;
   if (u_labSel != 0u) { if (id == u_labSel) { c = mix(c, vec3(1.0), 0.35); a = 1.0; } else a *= 0.25; }
   return vec4(c * shade(-g, rdw), a);
@@ -598,6 +628,8 @@ void main() {
       gl.uniform1ui(L.u_labSel, lab.selected || 0);
       gl.uniform1i(L.u_labOnlySel, lab.onlySelected ? 1 : 0);
       if (L.u_labHide) gl.uniform1ui(L.u_labHide, lab.hide >>> 0);
+      if (L.u_labCustom) gl.uniform1ui(L.u_labCustom, lab.colors ? lab.colors.mask : 0);
+      if (L.u_labCol && lab.colors) gl.uniform3fv(L.u_labCol, lab.colors.rgb);
       gl.uniform3fv(L.u_ldims, t.dims);
     }
     gl.bindVertexArray(this.vao);
@@ -635,18 +667,25 @@ void main() {
       const lw = window.traceLineW ? window.traceLineW(l) : l.width; // its width at this zoom
       ctx.strokeStyle = l.color; ctx.lineWidth = lw; ctx.setLineDash(l.dash || []);
       // an axis leaving a ladder starts on its rail and eases onto its own course (tracer-ui.js)
-      const S = (l.o0 || l.o1) && window.traceDensify ? window.traceDensify(l, proj).map(proj) : l.pts.map(proj);
+      const Pm = (l.o0 || l.o1) && window.traceDensify ? window.traceDensify(l, proj) : l.pts; // µm
+      const S = Pm.map(proj);
       if ((l.o0 || l.o1) && window.traceTaper) window.traceTaper(S, l);
       if (l.ladder && window.strokeLadder) { // a synapsed stretch: two rails with rungs (tracer-ui.js), per run inside the box
-        let run = [], sides = [], s0 = 0, acc = 0, prev = null;
+        // The rungs sit at fixed places along the chromosome (µm from the start of its line: strokeLadder's geo), so
+        // they stay on it as the view turns. They used to be spaced in screen px from the start of each run, so
+        // wherever turning changed a stretch's length on screen (tilting it towards or away from you) they slid
+        // along it. Only zooming changes their spacing, in steps of two.
+        let run = [], sides = [], at = [], s0 = 0, acc = 0, um = 0, prev = null;
+        const scale = this._pxPerUm > 0 ? this._pxPerUm : 0;
         // a ribbon (l.side) has rail a where l.side puts it, in its own colour; otherwise its side is l.flip's
         const rails = l.side ? [l.colA, l.colB] : window.ladderRails ? window.ladderRails(l) : null;
-        const flush = () => { if (run.length > 1) window.strokeLadder(ctx, run, s0, lw, undefined, rails, l.side ? sides : null); run = []; sides = []; };
+        const flush = () => { if (run.length > 1) window.strokeLadder(ctx, run, s0, lw, undefined, rails, l.side ? sides : null, scale ? { at, scale } : null); run = []; sides = []; at = []; };
         S.forEach((s, i) => {
+          if (i) { const a = Pm[i - 1], b = Pm[i]; um += Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]); }
           if (!s) { flush(); prev = null; return; }
           if (prev) acc += Math.hypot(s[0] - prev[0], s[1] - prev[1]);
           if (!run.length) s0 = acc;
-          run.push(s); prev = s;
+          run.push(s); at.push(um); prev = s;
           if (l.side) sides.push(l.side[i]);
         });
         flush();
@@ -735,7 +774,8 @@ void main() {
           const q = this.project([c[0] + d[0], c[1] + d[1], c[2] + d[2]], M);
           if (q) ss += (q[0] - p0[0]) ** 2 + (q[1] - p0[1]) ** 2;
         });
-        window.traceScale(Math.sqrt(ss / 2));
+        this._pxPerUm = Math.sqrt(ss / 2); // (also where ladder rungs go along a chromosome: drawTraceSet)
+        window.traceScale(this._pxPerUm);
       }
       for (const set of sets) this.drawTraceSet(ctx, set.lines, set.ends, proj);
     }

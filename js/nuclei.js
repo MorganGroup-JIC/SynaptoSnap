@@ -1,4 +1,4 @@
-/* SynaptoSnap — several nuclei in one image: channel roles, nucleus proposals, and regions (one trace each).
+/* SynaptoSnap — several nuclei in one image: channel labels, nucleus proposals, and regions (one trace each).
  *
  * The core (window.NucleiCore) works on max projections only and needs nothing else from the app.
  */
@@ -162,68 +162,6 @@
     let A = 0;
     for (let i = 0; i < Hl.length; i++) { const a = Hl[i], b = Hl[(i + 1) % Hl.length]; A += a[0] * b[1] - b[0] * a[1]; }
     return Math.abs(A) / 2;
-  }
-
-  // ------------------------------------------------------------------ channel statistics
-  /**
-   * How a channel looks on its max projection (µm per pixel sx):
-   * - line: how line-like its brightest structures are (the SC: ZYP1, and ASY1 axes),
-   * - blob: how spot-like they are (foci such as HEI10),
-   * - cover: the fraction of the field its signal covers (DAPI fills nuclei; foci and axes cover little).
-   * From the Hessian of the projection smoothed at σ ≈ 0.07 µm, over its brightest 5 % of pixels.
-   */
-  function channelStats(mip, W, H, sx) {
-    const f = Math.max(1, Math.ceil(Math.sqrt((W * H) / 1.5e6)));
-    const P = pool(mip, W, H, f), w = P.w, h = P.h, s = sx * f;
-    const med = quantile(P.a, 0.5, 7), hi = quantile(P.a, 0.995, 7), sc = hi - med || 1;
-    const M = new Float32Array(w * h);
-    for (let i = 0; i < w * h; i++) M[i] = Math.max(0, (P.a[i] - med) / sc);
-    const S = gauss(M, w, h, Math.max(1, 0.07 / s));
-    const thr = quantile(S, 0.95, 5);
-    let line = 0, blob = 0, n = 0;
-    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
-      const i = y * w + x, c = S[i];
-      if (c < thr) continue;
-      const xx = S[i - 1] - 2 * c + S[i + 1], yy = S[i - w] - 2 * c + S[i + w], xy = (S[i - w - 1] + S[i + w + 1] - S[i - w + 1] - S[i + w - 1]) / 4;
-      const tr = xx + yy, dt = Math.sqrt((xx - yy) ** 2 + 4 * xy * xy), l1 = (tr - dt) / 2, l2 = (tr + dt) / 2; // l1 ≤ l2
-      if (l1 >= 0) continue;
-      const a1 = -l1, a2 = Math.abs(l2);
-      line += Math.max(0, (a1 - a2) / (a1 + a2 + 1e-12));
-      blob += l2 < 0 ? a2 / a1 : 0;
-      n++;
-    }
-    // the signal's footprint: the projection blurred at 0.5 µm, above a quarter of its robust range
-    const B = gauss(M, w, h, Math.max(1, 0.5 / s)), bm = quantile(B, 0.5, 5), bh = quantile(B, 0.99, 5);
-    let cover = 0;
-    for (let i = 0; i < w * h; i++) if (B[i] > bm + 0.25 * (bh - bm)) cover++;
-    return { line: n ? line / n : 0, blob: n ? blob / n : 0, cover: cover / (w * h) };
-  }
-  /**
-   * Guess which channel is which: chans [{ id, ex (excitation nm or null), stats }]. Returns { [id]: role } with roles
-   * 'DAPI', 'ZYP1', 'ASY1', 'HEI10' (each at most once) and why.
-   * - DAPI: excited at ≤ 420 nm when the file says so; else the channel covering most of the field, if it is not the
-   *   most line-like one.
-   * - ZYP1: the most line-like of the others.
-   * - HEI10: the most spot-like of the rest, if clearly spot-like.
-   * - ASY1: the most line-like one left.
-   */
-  function guessRoles(chans) {
-    const roles = {}, why = {}, left = chans.slice();
-    const take = (c, r, reason) => { roles[c.id] = r; why[c.id] = reason; left.splice(left.indexOf(c), 1); };
-    const uv = left.filter((c) => c.ex && +c.ex <= 420);
-    if (uv.length === 1) take(uv[0], 'DAPI', `excited at ${uv[0].ex} nm`);
-    else if (left.length >= 2) {
-      const byCover = left.slice().sort((a, b) => b.stats.cover - a.stats.cover), byLine = left.slice().sort((a, b) => b.stats.line - a.stats.line);
-      if (byCover[0] !== byLine[0] && byCover[0].stats.cover > 1.5 * byCover[1].stats.cover) take(byCover[0], 'DAPI', 'covers the most of the field');
-    }
-    if (left.length) { const z = left.slice().sort((a, b) => b.stats.line - a.stats.line)[0]; take(z, 'ZYP1', 'the most line-like'); }
-    // HEI10: clearly more spot-like than what is left (on the test stack 0.25 against 0.17 for ASY1)
-    if (left.length) {
-      const bb = left.slice().sort((a, b) => b.stats.blob - a.stats.blob), hb = bb[0], next = bb[1];
-      if (hb.stats.blob >= 0.2 && (next ? hb.stats.blob >= 1.3 * next.stats.blob : hb.stats.blob >= 0.3)) take(hb, 'HEI10', 'the most spot-like');
-    }
-    if (left.length) { const a = left.slice().sort((x, y) => y.stats.line - x.stats.line)[0]; take(a, 'ASY1', 'line-like, after ZYP1'); }
-    return { roles, why };
   }
 
   // ------------------------------------------------------------------ nucleus proposals
@@ -415,18 +353,26 @@
     return { f, cell: cs, w, h, t0, typical: typ, kept, rejected, density: Dn, mask, labels: lab, necks };
   }
 
-  window.NucleiCore = { pool, gauss, quantile, otsu, components, fillHoles, morph, distance, watershed, hullArea, channelStats, guessRoles, proposeNuclei };
+  window.NucleiCore = { pool, gauss, quantile, otsu, components, fillHoles, morph, distance, watershed, hullArea, proposeNuclei };
 
-  // ================================================================== the app: channel roles, regions, one trace each
+  // ================================================================== the app: channel labels, regions, one trace each
   if (typeof App === 'undefined' || typeof UI === 'undefined') return; // the core alone (tests)
+  // The built-in channel labels ("roles" in the code), what each does (hover text), and a few words for the label menu
   const ROLES = ['ZYP1', 'ASY1', 'HEI10', 'DAPI'];
   const ROLE_TIP = {
-    ZYP1: 'the synaptonemal complex: nuclei are found, and chromosomes traced, on it',
-    ASY1: 'chromosome axes: unpaired axes follow it after a split',
+    ZYP1: 'the synaptonemal complex: chromosomes are traced, and nuclei found, on it',
+    ASY1: 'chromosome axes: after a split, the unpaired axes follow it',
     HEI10: 'crossover foci', DAPI: 'DNA',
   };
+  const ROLE_SHORT = { ZYP1: 'synaptonemal complex', ASY1: 'axes', HEI10: 'crossover foci', DAPI: 'DNA' };
   // Roles used to be remembered by channel name across files (this key); no longer, so the stale list is dropped
   try { localStorage.removeItem('synaptoSnap.channelRoles'); } catch (e) { /* storage off */ }
+  // Labels you add (＋ New label) are offered for every image: the names alone are kept, in this browser. Which channel
+  // has which label stays with each image (its regions file).
+  const LABELS_KEY = 'synaptoSnap.channelLabels';
+  const myLabels = () => { try { const a = JSON.parse(localStorage.getItem(LABELS_KEY) || '[]'); return Array.isArray(a) ? a.filter((s) => typeof s === 'string' && s.trim()) : []; } catch (e) { return []; } };
+  const saveMyLabels = (a) => { try { localStorage.setItem(LABELS_KEY, JSON.stringify(a)); } catch (e) { /* storage off */ } };
+  const cleanLabel = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, 24);
   const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
   // the house state colours (index.html :root): teal done, gold to do, coral left out; proposals in a light steel blue
   const COLOR = { active: '#ffffff', traced: '#77c3b9', proposed: '#96a8c1', other: '#debb1d', rejected: '#ec585b' };
@@ -448,8 +394,8 @@
   }
 
   Object.assign(App.prototype, {
-    // ------------------------------------------------------------ channel roles
-    /** The image's channels (the opened ones, in file order). */
+    // ------------------------------------------------------------ channel labels (the label chips in Layers)
+    /** The image's channels (the opened ones, in file order): the layers that can have a label. */
     nucChannels() {
       if (!this.dims) return [];
       const N = this.dims[0] * this.dims[1] * this.dims[2];
@@ -458,51 +404,57 @@
       return (orig.length ? orig : all).slice().sort((a, b) => (a.source && b.source ? (a.source.c - b.source.c) || 0 : 0));
     },
     /**
-     * Each channel's role: { [layer id]: { role, how: 'set' | 'file' | 'guessed', why } }, for this image only. Each image
-     * starts with none: roles are no longer carried over from earlier files by channel name (Zeiss names such as
-     * "ChS1-T1" repeat across files, so an earlier file's choices came back where they did not belong, and kept
-     * guessing from filling those channels). A regions file brings the roles saved with it ('file').
-     * guess: also guess the channels with no role yet from the image (a few seconds once; Find nuclei).
-     * guess 'all': guess every channel again, replacing whatever was there (the Guess the channels button).
+     * Each channel's label: { [layer id]: { role, how: 'set' | 'file' } }, for this image only. Each image starts with
+     * none: labels are not carried over from earlier files by channel name (Zeiss names such as "ChS1-T1" repeat across
+     * files, so an earlier file's choices came back where they did not belong). A regions file brings the labels saved
+     * with it ('file'). Nothing is guessed: the guess from the images (and the excitation wavelengths) was removed on
+     * 2026-12-17, being too often wrong. Channels no longer open drop out (layer ids are never reused, so a new image
+     * starts with none).
      */
-    nucRoleMap(guess = false) {
-      const chans = this.nucChannels(), key = chans.map((L) => L.id).join(',');
-      let R = this._nucRoles;
-      if (!R || R.key !== key) R = this._nucRoles = { key, map: {}, guessed: false };
-      if (guess === 'all') { R.map = {}; R.guessed = false; }
-      if (guess && !R.guessed && chans.length) {
-        R.guessed = true;
-        const taken = new Set(Object.values(R.map).map((v) => v.role)), free = chans.filter((L) => !R.map[L.id]);
-        if (free.length && ROLES.some((r) => !taken.has(r))) {
-          const g = NucleiCore.guessRoles(free.map((L) => ({ id: L.id, ex: L.source && L.source.meta ? L.source.meta.excitation : null, stats: this.nucStats(L) })));
-          for (const [id, role] of Object.entries(g.roles)) if (!taken.has(role)) { R.map[id] = { role, how: 'guessed', why: g.why[id] }; taken.add(role); }
-        }
-      }
+    nucRoleMap() {
+      const R = this._nucRoles || (this._nucRoles = { map: {} }), ids = new Set(this.nucChannels().map((L) => String(L.id)));
+      for (const id of Object.keys(R.map)) if (!ids.has(id)) delete R.map[id];
       return R.map;
     },
-    /** The channel with this role, or null. */
+    /** The channel with this label, or null. */
     nucRole(role) {
       const m = this.nucRoleMap();
       return this.nucChannels().find((L) => m[L.id] && m[L.id].role === role) || null;
     },
-    /** Set a channel's role ('' for none), for this image (saved in its regions file). A role is held by one channel at a time. */
+    /** A layer's label, or '' (a channel with none, or not a channel). */
+    nucLabelOf(L) { const v = L ? this.nucRoleMap()[L.id] : null; return (v && v.role) || ''; },
+    /**
+     * Set a channel's label ('' for none), for this image (saved in its regions file). A label is held by one channel at
+     * a time: giving it to this one takes it from the one that had it (never refused).
+     */
     nucSetRole(L, role) {
       const m = this.nucRoleMap();
       if (role) for (const C of this.nucChannels()) if (C !== L && m[C.id] && m[C.id].role === role) delete m[C.id];
-      m[L.id] = { role: role || '', how: 'set' };
+      if (role) m[L.id] = { role, how: 'set' }; else delete m[L.id];
       // the ZYP1 channel is what chromosomes are traced on: the tracing form follows
       const f = role === 'ZYP1' && this.ui.anaForms && this.ui.anaForms.trace, s = f && f.inputSel && f.inputSel[0];
       if (s && [...s.options].some((o) => o.value === String(L.id)) && s.value !== String(L.id)) { s.value = String(L.id); f.inputChanged(0); }
-      this.ui.refreshNuclei();
+      this.ui.refreshLayers();
+      this.ui.refreshNuclei();   // the regions' "not saved yet": the labels are saved with them
       if (this.trace) this.ui.refreshTrace();
     },
-    /** A channel's statistics for guessing its role (from its max projection; cached). */
-    nucStats(L) {
-      this._nucStats = this._nucStats || new WeakMap();
-      let s = this._nucStats.get(L.data);
-      if (!s) { s = NucleiCore.channelStats(projectedXY(this, L), this.dims[0], this.dims[1], this.spacing[0]); this._nucStats.set(L.data, s); }
-      return s;
+    /** The labels to offer: the built-in ones, then those you added, then any other a channel has (from a regions file). */
+    nucLabels() {
+      const out = [], seen = new Set();
+      const add = (s) => { const k = s && s.toLowerCase(); if (k && !seen.has(k)) { seen.add(k); out.push(s); } };
+      ROLES.forEach(add); myLabels().forEach(add); Object.values(this.nucRoleMap()).forEach((v) => add(v.role));
+      return out;
     },
+    /** Add a label to those offered for every image (＋ New label). Returns it as offered (a known one's spelling), or ''. */
+    nucAddLabel(s) {
+      s = cleanLabel(s);
+      if (!s) return '';
+      const known = this.nucLabels().find((x) => x.toLowerCase() === s.toLowerCase()) || s;
+      if (!ROLES.includes(known) && !myLabels().includes(known)) saveMyLabels(myLabels().concat(known));
+      return known;
+    },
+    /** Stop offering a label you added (a channel that has it keeps it). */
+    nucForgetLabel(s) { saveMyLabels(myLabels().filter((x) => x !== s)); },
     /** The channel nuclei are found on: ZYP1, else ASY1, else the most line-like channel, else DAPI. */
     nucMarker() { return this.nucRole('ZYP1') || this.nucRole('ASY1') || this.traceSCChannel() || this.nucRole('DAPI'); },
 
@@ -835,7 +787,7 @@
     },
     /**
      * Find nuclei: proposes a region around each whole, clean nucleus (NucleiCore.proposeNuclei on the max projection
-     * of the ZYP1 channel; guesses the channels first if needed). Earlier proposals that were not traced or changed
+     * of the channel labelled ZYP1, else ASY1, else the most line-like channel). Earlier proposals that were not traced or changed
      * are replaced; regions you drew, changed or traced stay.
      */
     async nucFind() {
@@ -843,7 +795,6 @@
       this.status('Finding nuclei…');
       await frame();
       const t0 = performance.now();
-      this.nucRoleMap(true);
       const L = this.nucMarker();
       if (!L) return this.toast('There is no channel to find nuclei on', 'warn');
       const [W, H, D] = this.dims, sx = this.spacing[0];
@@ -1085,7 +1036,7 @@
       return !!N && (N.list.length > 0 || (N.pins && N.pins.length > 0) || !!(N.imageNote || '').trim());
     },
     /**
-     * The regions file's contents: the regions, their notes and the notes placed in the image, and the channel roles.
+     * The regions file's contents: the regions, their notes and the notes placed in the image, and the channel labels.
      * Notes in no region (the whole image's) go at the top level.
      */
     nucRegionsData() {
@@ -1229,10 +1180,11 @@
       if (filePins.length) notes.push(`${filePins.length} note${filePins.length === 1 ? '' : 's'} in the image` + (this.pinsShown ? '' : ' (hidden: M shows them)'));
       if (kept.length) notes.push(`kept ${kept.join(', ')}: ${kept.length === 1 ? 'its trace lies' : 'their traces lie'} in none of the new regions`);
       if (grown.length) notes.push(`${grown.join(', ')} grew to hold ${grown.length === 1 ? 'its' : 'their'} trace`);
-      // channel roles from the file, for channels with no role set here
+      // channel labels from the file (built-in or your own), for channels with no label set here
       if (d.channels && typeof d.channels === 'object') {
         const m = this.nucRoleMap();
-        for (const L of this.nucChannels()) { const role = d.channels[L.name]; if (ROLES.includes(role) && !(m[L.id] && m[L.id].how === 'set') && !Object.values(m).some((v) => v.role === role && v.how === 'set')) m[L.id] = { role, how: 'file' }; }
+        for (const L of this.nucChannels()) { const role = cleanLabel(d.channels[L.name]); if (role && !(m[L.id] && m[L.id].how === 'set') && !Object.values(m).some((v) => v.role === role && v.how === 'set')) m[L.id] = { role, how: 'file' }; }
+        this.ui.refreshLayers();
       }
       if (skipped) notes.push(`${skipped} region${skipped === 1 ? '' : 's'} could not be placed`);
       N.rejected = []; N.rejSel = null;
@@ -1379,6 +1331,20 @@
   wrap(App.prototype, 'traceAxisImage', function (orig) { return orig.call(this) || (this.trace && this.nucRole ? this.nucRole('ASY1') : null); });
   // a new image, or one cropped or binned: no regions
   wrap(App.prototype, 'setVolume', function (orig, v) { cancelAnimationFrame(this._nucAnim); this._nucAnimating = false; this._nuc = null; this._nucRoles = null; if (this.tool === 'regions') this.tool = null; return orig.call(this, v); });
+  // A new voxel size (App.rescaleUm): the other nuclei's traces and the whole image's, and the notes placed in the image
+  // (and their undo steps), are in µm too, so they are scaled to stay on the same voxels. Region boxes are in voxels.
+  wrap(App.prototype, 'rescaleUm', function (orig, f) {
+    const r0 = orig.call(this, f), N = this._nuc;
+    if (!N) return r0;
+    const S = (p) => (Array.isArray(p) && p.length === 3 ? [p[0] * f[0], p[1] * f[1], p[2] * f[2]] : p);
+    const done = new Set([this.trace]);   // the one being edited: done already
+    for (const t of [N.imageTrace, ...N.list.map((r) => r.trace)]) if (t && !done.has(t)) { done.add(t); this.traceRescale(t, f); }
+    N.imageRef = this.traceDropRef(N.imageRef);
+    for (const r of N.list) r.traceRef = this.traceDropRef(r.traceRef);
+    for (const p of N.pins || []) { p.at = S(p.at); p.label = S(p.label); }
+    for (const step of N.pinUndo || []) for (const p of step) { p.at = S(p.at); p.label = S(p.label); }
+    return r0;
+  });
   wrap(App.prototype, 'geometryChanged', function (orig, ...a) {
     const had = this._nuc && this._nuc.list.length;
     this._nuc = null; this._nucRoles = null;
@@ -1514,53 +1480,145 @@
     };
   }
 
+  // ------------------------------------------------------------ channel labels in Layers (2026-12-17; they were under
+  // "Channels" in the Nuclei panel, with a Guess button): a chip on each channel's row, and a menu under it
+  Object.assign(UI.prototype, {
+    /** A channel's label chip for its Layers row: its label, or a dashed "label" with none. Null for other layers. */
+    channelChip(L) {
+      const app = this.app;
+      if (!app.nucChannels || !app.nucChannels().includes(L)) return null;
+      const lab = app.nucLabelOf(L);
+      const tip = lab ? `${lab}${ROLE_TIP[lab] ? ': ' + ROLE_TIP[lab] : ''}. Click to change the label.` : `What does this channel show? Click to label it: ${ROLES.join(', ')}, or a label of your own.`;
+      const b = h('button', { class: 'chan-chip' + (lab ? '' : ' none'), title: tip, 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': `Label of ${L.name}: ${lab || 'none'}` }, lab || 'label');
+      b.addEventListener('click', (ev) => { ev.stopPropagation(); this.labelMenu(L, b); });   // not the row's click: the layer stays as selected
+      return b;
+    },
+    /**
+     * The label menu under a channel's chip: every label (each on one channel at a time: picking one another channel has
+     * moves it here), No label, and ＋ New label, a text box for a label of your own. A second click on the chip, Esc, or
+     * a click elsewhere closes it.
+     */
+    labelMenu(L, anchor) {
+      const app = this.app, open = this._labMenu;
+      this.closeLabelMenu();
+      if (open && open.L === L) return;
+      const ex = L.source && L.source.meta && L.source.meta.excitation;
+      const menu = h('div', { class: 'label-menu', role: 'menu', 'aria-label': 'Label for ' + L.name });
+      const items = () => [...menu.querySelectorAll('.label-item, .label-forget, .label-new input')];
+      const pick = (role) => {
+        this.closeLabelMenu();
+        if (role !== app.nucLabelOf(L)) app.nucSetRole(L, role);
+        const c = document.querySelector(`.layer-row[data-id="${L.id}"] .chan-chip`);
+        if (c) c.focus();
+      };
+      const fill = () => {
+        menu.innerHTML = '';
+        const m = app.nucRoleMap(), cur = app.nucLabelOf(L), chans = app.nucChannels();
+        menu.append(h('div', { class: 'label-menu-head', title: L.name }, L.name, ex ? h('span', { class: 'muted' }, ` · excited at ${ex} nm`) : null));
+        for (const r of app.nucLabels()) {
+          const on = chans.find((C) => C !== L && m[C.id] && m[C.id].role === r);
+          const item = h('button', { class: 'label-item', role: 'menuitemradio', 'aria-checked': String(r === cur),
+            title: (ROLE_TIP[r] ? `${r}: ${ROLE_TIP[r]}.` : `${r}: a label of your own.`) + (on ? ` ${on.name} has it now: it moves to this channel.` : ''), onclick: () => pick(r) },
+          h('span', { class: 'chk' }, r === cur ? '✓' : ''), h('span', { class: 'lab' }, r), h('span', { class: 'desc' }, on ? 'on ' + on.name : ROLE_SHORT[r] || ''));
+          // a label of your own can be forgotten (no longer offered); channels that have it keep it
+          menu.append(!ROLES.includes(r) && myLabels().includes(r)
+            ? h('div', { class: 'label-row' }, item, h('button', { class: 'label-forget', title: `Stop offering ${r} (a channel that has it keeps it)`, 'aria-label': 'Forget the label ' + r,
+              onclick: (ev) => { ev.stopPropagation(); app.nucForgetLabel(r); fill(); const f = items()[0]; if (f) f.focus(); } }, '×'))
+            : item);
+        }
+        menu.append(h('div', { class: 'label-sep' }),
+          h('button', { class: 'label-item', role: 'menuitemradio', 'aria-checked': String(!cur), title: 'Take the label off this channel', onclick: () => pick('') },
+            h('span', { class: 'chk' }, cur ? '' : '✓'), h('span', { class: 'lab none' }, 'No label'), h('span', { class: 'desc' }, '')));
+        const add = h('button', { class: 'label-item label-add', role: 'menuitem', title: 'A label of your own, such as SYCP3 or CENH3: it goes on this channel, and is offered for every image from now on' },
+          h('span', { class: 'chk' }, '＋'), h('span', { class: 'lab' }, 'New label'), h('span', { class: 'desc' }, ''));
+        add.addEventListener('click', () => {
+          const inp = h('input', { type: 'text', placeholder: 'e.g. SYCP3', maxlength: 24, 'aria-label': 'New label' });
+          const go = () => { const s = app.nucAddLabel(inp.value); if (s) pick(s); else inp.focus(); };
+          inp.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); go(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); fill(); const f = menu.querySelector('.label-add'); if (f) f.focus(); }
+            else if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') e.stopPropagation();   // typing is not a shortcut
+          });
+          add.replaceWith(h('div', { class: 'label-new' }, h('span', { class: 'chk' }, '＋'), inp, h('button', { class: 'mini', title: 'Add this label (Enter)', onclick: go }, 'Add')));
+          inp.focus();
+        });
+        menu.append(add);
+      };
+      fill();
+      // keys: ↑ ↓ move, Esc closes (back to the chip), Tab out closes
+      menu.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.closeLabelMenu(); anchor.focus(); return; }
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          const a = items(), i = a.indexOf(document.activeElement);
+          e.preventDefault(); e.stopPropagation();
+          const n = a[(i + (e.key === 'ArrowDown' ? 1 : a.length - 1)) % a.length];
+          if (n) n.focus();
+        }
+      });
+      menu.addEventListener('focusout', (e) => { if (e.relatedTarget && !menu.contains(e.relatedTarget) && e.relatedTarget !== anchor) this.closeLabelMenu(); });
+      document.body.append(menu);
+      // under the chip, right edges lined up; above it where there is no room below
+      const r = anchor.getBoundingClientRect(), w = menu.offsetWidth, ht = menu.offsetHeight;
+      const x = clamp(r.right - w, 6, innerWidth - w - 6), y = r.bottom + 4 + ht > innerHeight - 6 ? Math.max(6, r.top - 4 - ht) : r.bottom + 4;
+      menu.style.left = x + 'px'; menu.style.top = y + 'px';
+      anchor.setAttribute('aria-expanded', 'true');
+      const outside = (e) => { if (!menu.contains(e.target) && e.target !== anchor) this.closeLabelMenu(); };
+      const away = (e) => { if (!(e.target instanceof Node && menu.contains(e.target))) this.closeLabelMenu(); };   // a scroll elsewhere, or a resize
+      document.addEventListener('pointerdown', outside, true);
+      addEventListener('scroll', away, true); addEventListener('resize', away);
+      this._labMenu = { L, menu, anchor, off: () => { document.removeEventListener('pointerdown', outside, true); removeEventListener('scroll', away, true); removeEventListener('resize', away); } };
+      const first = menu.querySelector('.label-item[aria-checked="true"]') || menu.querySelector('.label-item');
+      if (first) first.focus();
+    },
+    closeLabelMenu() {
+      const M = this._labMenu;
+      if (!M) return;
+      this._labMenu = null;
+      M.off(); M.menu.remove();
+      if (M.anchor.isConnected) M.anchor.setAttribute('aria-expanded', 'false');
+    },
+  });
+
   // ------------------------------------------------------------ the Nuclei panel (Analyze tab)
   Object.assign(UI.prototype, {
     buildNucleiSection() {
       this.nucHost = h('div');
       return h('details', { class: 'section', open: true },
-        explain(h('summary', null, 'Nuclei (several in one image)'), 'One region per nucleus, each with its own trace and its own .traces file. Find nuclei proposes a region around each whole, clean nucleus (on the ZYP1 channel); add, change or delete regions with Edit regions.\n\n' +
+        explain(h('summary', null, 'Nuclei'), 'Several nuclei in one image: one region per nucleus, each with its own trace and its own .traces file. Find nuclei proposes a region around each whole, clean nucleus, on the channel labelled ZYP1 in Layers (else ASY1, else the most line-like channel); add, change or delete regions with Edit regions.\n\n' +
           'Click a region to frame it and work on its trace; tracing (automatic or by hand) works inside its region. N / Shift+N go to the next / previous one. Whole image shows every nucleus\'s trace at once.\n\n' +
           'Edit regions: draw, move and resize regions in XY; in Ortho, set their depth in the XZ and YZ panes. Click a left-out proposal (dashed red) for its ✓ (accept) and ✕ (remove) buttons; a selected region has ✕ too. The 3D view shows the boxes as well.\n\n' +
-          'Notes: each nucleus has its own (the box under the list, with one selected; the whole image\'s with none, as one nucleus the size of the volume; ✎ marks those with notes). Place notes in the image puts notes on the image itself: click the point a note is about, then where its text goes. M shows or hides them.\n\n' +
-          'Save (Ctrl+S) saves the regions and all notes as {image}.regions whenever they changed (Export… saves a copy anywhere). To open them again, drop the image in together with its .regions file (and its .traces files), or pick them all in Open…. A trace you open is always its own nucleus: Find nuclei never leaves it out. The .traces files are left exactly as SNT reads them.'),
+          'Notes (▸ Notes, under the list): each nucleus has its own (with one selected; the whole image\'s with none, as one nucleus the size of the volume; ✎ marks those with notes). Place notes in the image puts notes on the image itself: click the point a note is about, then where its text goes. M shows or hides them.\n\n' +
+          'Save (Ctrl+S) saves the regions and all notes as {image}.regions whenever they changed; the I/O tab has Import regions… and Export regions… (a copy anywhere), and opens or saves every nucleus\'s .traces file at once. To open them again, drop the image in together with its .regions file (and its .traces files), or pick them all in Open…. A trace you open is always its own nucleus: Find nuclei never leaves it out. The .traces files are left exactly as SNT reads them.'),
         this.nucHost);
+    },
+    /**
+     * The regions' part of the I/O tab (2026-12-16; it was in the Nuclei panel): import and export the regions file,
+     * save every nucleus's trace (opening several .traces files is Open .traces…, in the trace's part).
+     */
+    refreshNucIO() {
+      const app = this.app, host = this.nucIOHost;
+      if (!host) return;
+      host.innerHTML = '';
+      if (!app.dims) return;
+      const N = app.nucState();
+      host.append(h('label', { class: 'sub' }, 'Regions and nuclei'),
+        h('div', { class: 'btns' },
+          h('button', { title: 'Load regions saved with Export regions (.regions, or .json from earlier versions). They replace these; each trace goes with the new region that holds it, and a traced region that matches none is kept', onclick: () => app.nucImport() }, 'Import regions…'),
+          h('button', { disabled: !(N.list.length || (N.pins && N.pins.length) || (N.imageNote || '').trim()) || null, title: 'Save the regions (boxes, names, notes, notes placed in the image, channel labels) as ' + app.nucRegionsName() + ', anywhere; drop it in with the image (and its .traces files) to open them together. Ctrl+S saves them next to the image whenever they changed.', onclick: () => app.nucExport() }, 'Export regions…')),
+        // (Open trace files… was here until 2026-12-17: Open .traces…, above, takes several files and does the same)
+        h('div', { class: 'btns' },
+          h('button', { disabled: !N.list.some((r) => { const t = app.nucTraceOf(r); return t && t.edges && t.edges.length; }) || null, title: 'Save each nucleus\'s trace to its own .traces file (named after the image and the nucleus) in a folder you pick; each trace is then linked to its file, so Save (Ctrl+S) writes to it', onclick: () => app.nucSaveAll() }, 'Save all traces…')));
     },
     refreshNuclei() {
       const app = this.app, host = this.nucHost;
+      this.refreshNucIO();
       if (!host) return;
       host.innerHTML = '';
       if (!app.dims) { host.append(h('p', { class: 'muted small' }, 'Open an image first.')); return; }
-      const N = app.nucState(), map = app.nucRoleMap(), chans = app.nucChannels(), editing = app.tool === 'regions';
-      // the channels and what each shows
-      const roleRows = chans.map((L) => {
-        const v = map[L.id], ex = L.source && L.source.meta && L.source.meta.excitation;
-        const sel = h('select', { title: 'What this channel shows. ' + ROLES.map((r) => r + ': ' + ROLE_TIP[r]).join('; ') + '. For this image; saved in its regions file.', onchange: (ev) => app.nucSetRole(L, ev.target.value) },
-          h('option', { value: '' }, '—'), ROLES.map((r) => h('option', { value: r, selected: v && v.role === r ? true : null }, r)));
-        const how = v ? (v.how === 'guessed' ? 'guessed' + (v.why ? ' (' + v.why + ')' : '') : v.how === 'file' ? 'from the regions file' : 'set by you') : '';
-        return h('div', { class: 'row2', title: how }, h('label', null, L.name + (ex ? ` · ${ex} nm` : '')), h('div', { class: 'inline' }, sel, h('span', { class: 'muted small' }, v && v.role ? (v.how === 'guessed' ? ' guessed' : '') : '')));
-      });
-      // always there: guesses every channel again from the image, replacing what is set (a choice, never refused)
-      const guessBtn = h('button', { title: 'Guess which channel is which from the images (and the excitation wavelengths in the file): DAPI, ZYP1, ASY1, HEI10. Every channel is guessed again, replacing what is set now. A few seconds on a large stack.',
-        onclick: () => {
-          app.status('Guessing the channels…');
-          setTimeout(() => {
-            const before = JSON.stringify(app.nucRoleMap());
-            const m = app.nucRoleMap('all');
-            // the ZYP1 channel is what chromosomes are traced on: the tracing form follows
-            const z = app.nucRole('ZYP1');
-            if (z) app.nucSetRole(z, 'ZYP1');
-            if (z) m[z.id].how = 'guessed';
-            this.refreshNuclei();
-            const n = Object.values(m).filter((x) => x.role).length;
-            app.status(n ? `Channels guessed from the image (${app.nucChannels().map((L) => L.name + ' ' + ((m[L.id] && m[L.id].role) || '—')).join(', ')}): check them` + (JSON.stringify(m) === before ? ' (the same as before)' : '') : 'No channel could be told from the image: set them by hand');
-          }, 30);
-        } }, 'Guess the channels');
+      const N = app.nucState(), editing = app.tool === 'regions';
+      // (the channels' labels were here until 2026-12-17: they are the chips in Layers now)
       const btns = h('div', { class: 'btns' },
         h('button', { class: 'primary', title: 'Propose a region around each whole, clean nucleus. Conservative: nuclei cut by the image edge, smeared or damaged ones, fragments and nuclei that cannot be told apart are left out (shown dashed red in Edit regions). Regions you drew, changed or traced are kept.', onclick: () => app.nucFind() }, 'Find nuclei'),
-        h('button', { class: editing ? 'on' : null, title: 'Show the whole image with every region: drag to draw a new region, drag a region or its edges to move or resize it, click one to select it, Delete removes it, Ctrl+Z undoes. In Ortho, the XZ and YZ panes show each region\'s depth: drag its edges there. Click a dashed red (left-out) box to select it, then ✓ accepts it and ✕ removes it (or Enter / Delete); a selected region\'s ✕ deletes it. Esc or this button again goes back to the selected nucleus.', onclick: () => app.nucEditToggle() }, editing ? '✓ Done editing (Esc)' : '✎ Edit regions'),
-        h('button', { title: 'Load regions saved with Export (.regions, or .json from earlier versions). They replace these; each trace goes with the new region that holds it, and a traced region that matches none is kept', onclick: () => app.nucImport() }, 'Import…'),
-        h('button', { disabled: !(N.list.length || (N.pins && N.pins.length) || (N.imageNote || '').trim()) || null, title: 'Save the regions (boxes, names, notes, notes placed in the image, channel roles) as ' + app.nucRegionsName() + '; drop it in with the image (and its .traces files) to open them together', onclick: () => app.nucExport() }, 'Export…'));
+        h('button', { class: editing ? 'on' : null, title: 'Show the whole image with every region: drag to draw a new region, drag a region or its edges to move or resize it, click one to select it, Delete removes it, Ctrl+Z undoes. In Ortho, the XZ and YZ panes show each region\'s depth: drag its edges there. Click a dashed red (left-out) box to select it, then ✓ accepts it and ✕ removes it (or Enter / Delete); a selected region\'s ✕ deletes it. Esc or this button again goes back to the selected nucleus.', onclick: () => app.nucEditToggle() }, editing ? '✓ Done editing' : '✎ Edit regions'));
       // the regions
       const tbody = h('tbody'), act = app.nucActive();
       const whole = h('tr', { class: !act ? 'sel' : null, title: 'The whole image, with every nucleus\'s trace shown (in all views); its own trace, if any, is the one edited', onclick: () => app.nucSelect(null) },
@@ -1590,27 +1648,30 @@
           h('td', null, del)));
       }
       const table = h('div', { class: 'tablewrap' }, h('table', { class: 'data nuc-list' }, h('thead', null, h('tr', null, ['', 'Region', 'µm', 'Trace', ''].map((c) => h('th', null, c)))), tbody));
-      const files = h('div', { class: 'btns' },
-        h('button', { disabled: !N.list.some((r) => { const t = app.nucTraceOf(r); return t && t.edges && t.edges.length; }) || null, title: 'Save each nucleus\'s trace to its own .traces file (named after the image and the nucleus) in a folder you pick; each trace is then linked to its file, so Save (Ctrl+S) writes to it', onclick: () => app.nucSaveAll() }, 'Save all traces…'),
-        h('button', { title: 'Open several .traces files at once: each goes to the nucleus whose region holds most of it (a region is made around it where there is none; a nucleus that already has another trace asks first)', onclick: () => SNTTraces.pickTraces(app, { multi: true }) }, 'Open trace files…'));
-      host.append(h('label', { class: 'sub' }, 'Channels'), ...roleRows, ...(guessBtn ? [h('div', { class: 'btns' }, guessBtn)] : []), btns);
+      host.append(btns);
       if (N.info) host.append(h('p', { class: 'muted small' }, N.info));
       host.append(table);
-      // Notes: the selected nucleus's, or the whole image's (with none selected: one nucleus the size of the volume).
-      // Saved in the regions file (Export…), so the .traces files stay as SNT reads them.
-      const who = act ? act.name : 'the whole image', unsavedTxt = () => (app.nucRegionsDirty() ? '● not saved yet (Ctrl+S)' : '');
-      const hint = h('span', { class: 'muted small' }, unsavedTxt());
-      const ta = h('textarea', { rows: 3, placeholder: `Notes on ${act ? 'this nucleus' : 'the whole image'} (stage, quality, anything to come back to)…`, 'aria-label': 'Notes on ' + who,
-        title: 'Saved with the regions (Export…), one note per nucleus; the .traces files are left as SNT reads them' }, (act ? act.note : N.imageNote) || '');
+      // Notes, folded away under "Notes" (closed by default; open or closed it stays so while the panel is rebuilt):
+      // the selected nucleus's, or the whole image's (with none selected: one nucleus the size of the volume), and
+      // the notes placed in the image. Saved in the regions file (Ctrl+S; Export regions… in the I/O tab), so the .traces files stay as SNT reads them.
+      const who = act ? act.name : 'the whole image', unsavedTxt = () => (app.nucRegionsDirty() ? '● not saved yet' : '');
+      const text = (act ? act.note : N.imageNote) || '', pinsHere = app.pinsOf ? (act ? app.pinsOf(act) : N.pins || []) : [];
+      const hint = h('span', { class: 'muted small', title: 'Ctrl+S saves the regions and their notes' }, unsavedTxt());
+      const what = [text.trim() ? '✎' : null, pinsHere.length ? pinsHere.length + ' in the image' : null].filter(Boolean).join(' · ');
+      const fold = h('details', { class: 'moretools notes-fold', open: this.notesOpen === true || null, ontoggle: (ev) => { this.notesOpen = ev.target.open; } },
+        h('summary', { title: 'Notes on ' + who + ': a text box, and notes placed in the image' }, 'Notes', what ? h('span', { class: 'muted small' }, ' · ' + what) : null, ' ', hint));
+      const ta = h('textarea', { rows: 3, placeholder: `Notes on ${act ? 'this nucleus' : 'the whole image'}: stage, quality, anything to come back to…`, 'aria-label': 'Notes on ' + who,
+        title: 'Saved with the regions (Ctrl+S, or Export regions… in the I/O tab), one note per nucleus; the .traces files are left as SNT reads them' }, text);
       ta.addEventListener('input', () => { app.nucSetNote(act ? act.id : null, ta.value); hint.textContent = unsavedTxt(); });
       ta.addEventListener('change', () => this.refreshNuclei()); // the ✎ in the list
-      host.append(h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '8px', marginTop: '8px' } }, h('label', { class: 'sub' }, 'Notes on ' + who), hint), ta);
+      fold.append(h('label', { class: 'sub' }, 'Notes on ' + who), ta);
+      host.append(fold);
       // notes placed in the image (notes.js): this nucleus's, or all of them on the whole image
       if (app.pinToolToggle) {
-        const placing = app.tool === 'notes', pins = act ? app.pinsOf(act) : N.pins || [];
-        host.append(h('div', { class: 'btns' },
-          h('button', { class: placing ? 'on' : null, title: 'Place notes in the image: in a slice view, click the point a note is about, then where its text goes, and type (Enter keeps it). Drag a note\'s box or point to move it, double-click its box to edit it, Delete removes the selected one, Ctrl+Z undoes. Esc or this button again: done.', onclick: () => app.pinToolToggle() }, placing ? '✓ Done placing notes (Esc)' : '＋ Place notes in the image'),
-          check('Show notes (M)', app.pinsShown === true, (v) => app.pinToggleShown(v), 'Show or hide the notes placed in the image, in every view')));
+        const placing = app.tool === 'notes', pins = pinsHere;
+        fold.append(h('div', { class: 'btns' },
+          h('button', { class: placing ? 'on' : null, title: 'Place notes in the image: in the XY view (Slice, or Ortho\'s XY pane), click the point a note is about, then where its text goes, and type (Enter keeps it). Drag a note\'s box or point to move it, double-click its box to edit it, Delete removes the selected one, Ctrl+Z undoes. Esc or this button again: done.', onclick: () => app.pinToolToggle() }, placing ? '✓ Done placing notes' : '＋ Place notes in the image'),
+          check('Show notes', app.pinsShown === true, (v) => app.pinToggleShown(v), 'Show or hide the notes placed in the image (key M). They show in the XY view and 3D, not in Ortho\'s XZ / YZ panes.')));
         if (pins.length) {
           const list = h('div', { class: 'pin-list' });
           for (const p of pins) {
@@ -1618,10 +1679,9 @@
             list.append(h('button', { class: 'pin-item' + (p.id === app._pinSel ? ' on' : ''), title: 'Go to this note' + (p.text ? ':\n\n' + p.text : ''), onclick: () => app.pinGoTo(p.id) },
               h('span', { class: 'pin-dot' }), h('span', { class: 'pin-txt' }, txt.length > 70 ? txt.slice(0, 68) + '…' : txt), owner ? h('span', { class: 'muted small' }, ' · ' + owner.name) : null));
           }
-          host.append(list);
+          fold.append(list);
         }
       }
-      host.append(files);
     },
   });
 })();
