@@ -180,6 +180,15 @@ class VolumeRenderer {
     while ((Math.ceil(W / fxy) * Math.ceil(H / fxy) * Math.ceil(D / fz)) > budget) fxy++;
     return [fxy, fz];
   }
+  /** Bytes per texture voxel: R8 for 8-bit images, R16F for other images, R16UI / R32UI for labels. */
+  static texelBytes(layer) { return layer.kind === 'labels' ? (layer.data instanceof Uint32Array ? 4 : 2) : layer.dtype === 'uint8' ? 1 : 2; }
+  /** Graphics memory the layer's texture takes at this budget (voxels per texture), in bytes. */
+  textureBytes(layer, budget) {
+    const [fxy, fz] = this.textureFactors(budget), [W, H, D] = this.dims;
+    return Math.ceil(W / fxy) * Math.ceil(H / fxy) * Math.ceil(D / fz) * VolumeRenderer.texelBytes(layer);
+  }
+  /** Graphics memory the uploaded textures take now, in bytes. */
+  textureBytesNow() { let s = 0; for (const t of this.textures.values()) s += t.dims[0] * t.dims[1] * t.dims[2] * t.bpv; return s; }
 
   /**
    * Upload a layer as a 3D texture, reduced to fit the budget. The texture is filled in as few calls as possible:
@@ -187,10 +196,15 @@ class VolumeRenderer {
    * re-copy the texture, which froze the window for seconds while channels loaded.)
    * layer.texPlanes = { fxy, data }: the loader's fxy × fxy box-averaged planes; with them a reduced texture needs no
    * pass over the full-resolution data.
+   * When the graphics chip cannot hold the texture (a WebGL error, usually OUT_OF_MEMORY) it throws an error with
+   * gpuFull = true and voxels = the texture's voxel count, so the caller can try again smaller (App.reuploadAll).
    */
   uploadLayer(layer, budget) {
     const gl = this.gl;
     this.deleteLayer(layer.id);
+    const lost = () => Object.assign(new Error('the 3D view\'s graphics context is lost'), { lost: true });
+    if (gl.isContextLost()) throw lost();
+    for (let i = 0; i < 16 && gl.getError() !== gl.NO_ERROR; i++);   // forget errors from before
     const [W, H, D] = this.dims;
     const [fxy, fz] = this.textureFactors(budget);
     const tw = Math.ceil(W / fxy), th = Math.ceil(H / fxy), td = Math.ceil(D / fz), TP = tw * th;
@@ -198,6 +212,15 @@ class VolumeRenderer {
     const slab = Math.max(1, Math.min(td, Math.floor(64e6 / TP)));   // texture slices per upload call
     const upload = (internal, format, type, integer, fill) => {
       const tex = gl.createTexture();
+      // checked after allocating, after the first slab (some drivers allocate there) and at the end
+      const check = () => {
+        const e = gl.getError();
+        if (e === gl.NO_ERROR) return;
+        if (e === gl.CONTEXT_LOST_WEBGL || gl.isContextLost()) throw lost();   // App.gpuLost handles that
+        gl.deleteTexture(tex);
+        const mb = Math.round(tw * th * td * VolumeRenderer.texelBytes(layer) / 1048576);
+        throw Object.assign(new Error((e === gl.OUT_OF_MEMORY ? 'out of graphics memory' : 'WebGL error 0x' + e.toString(16)) + ` for a ${tw}×${th}×${td} texture (${mb} MB)`), { gpuFull: true, voxels: tw * th * td });
+      };
       gl.bindTexture(gl.TEXTURE_3D, tex);
       const f = integer ? gl.NEAREST : gl.LINEAR;
       gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, f);
@@ -208,8 +231,14 @@ class VolumeRenderer {
         gl.texImage3D(gl.TEXTURE_3D, 0, internal, tw, th, td, 0, format, type, buf);
       } else {
         gl.texStorage3D(gl.TEXTURE_3D, 1, internal, tw, th, td);
-        for (let z = 0; z < td; z += slab) { const n = Math.min(slab, td - z); gl.texSubImage3D(gl.TEXTURE_3D, 0, 0, 0, z, tw, th, n, format, type, fill(z, n)); }
+        check();
+        for (let z = 0; z < td; z += slab) {
+          const n = Math.min(slab, td - z);
+          gl.texSubImage3D(gl.TEXTURE_3D, 0, 0, 0, z, tw, th, n, format, type, fill(z, n));
+          if (z === 0) check();
+        }
       }
+      check();
       return tex;
     };
     let tex;
@@ -278,7 +307,7 @@ class VolumeRenderer {
         return buf;
       });
     }
-    this.textures.set(layer.id, { tex, dims: [tw, th, td], factor: [fxy, fz], kind: layer.kind, range: layer.range.slice(), u32: src instanceof Uint32Array });
+    this.textures.set(layer.id, { tex, dims: [tw, th, td], factor: [fxy, fz], kind: layer.kind, range: layer.range.slice(), u32: src instanceof Uint32Array, bpv: VolumeRenderer.texelBytes(layer) });
     return { dims: [tw, th, td], factor: [fxy, fz] };
   }
 

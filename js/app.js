@@ -80,8 +80,13 @@ class App {
       budget: 'auto', box: [0, 0, 0, 1, 1, 1], plane: { on: false, axis: 'z', pos: 0.5, flip: false }, autoRotate: false, rotSpeed: 24,
     };
     this.renderer = null;
+    this.gpuCap = 0;          // voxels per 3D texture the graphics chip turned out to hold (0: no limit found yet)
+    this.glLost = false;      // the graphics chip reset the 3D view's context (gpuLost / gpuRestored)
+    this.gpuWarnBytes = 1e9;  // a 3D resolution needing more graphics memory than this asks first (Render tab)
     try {
       this.renderer = new VolumeRenderer($('#gl'), $('#overlay'));
+      $('#gl').addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.gpuLost(); });   // preventDefault: it may come back
+      $('#gl').addEventListener('webglcontextrestored', () => this.gpuRestored());
     } catch (e) {
       $('#v3d').insertAdjacentHTML('beforeend', `<div class="gl-error">${e.message}</div>`);
     }
@@ -153,7 +158,7 @@ class App {
     const pool = plan.planes.length > 1 ? this.decodePool() : [];
     if (pool.length < 2) return this.worker.call('czi.load', { sel }, [], progress);
     const { W, H, D } = plan, P = W * H;
-    const fxy = this.renderer ? this.renderer.textureFactors(this.budgetVoxels(), [W, H, D])[0] : 1;
+    const fxy = this.renderer ? this.renderer.textureFactors(this.gpuBudget(), [W, H, D])[0] : 1;
     const TP = Math.ceil(W / fxy) * Math.ceil(H / fxy);
     const make = (dtype, n) => new ({ uint8: Uint8Array, uint16: Uint16Array }[dtype] || Float32Array)(n);
     const out = new Map(plan.chans.map((ch) => [ch.c, {
@@ -457,13 +462,96 @@ class App {
     const used = new Set(this.layers.map((l) => l.disp && l.disp.color));
     return Colormaps.DEFAULT_COLORS.find((c) => !used.has(c)) || Colormaps.DEFAULT_COLORS[this.layers.length % Colormaps.DEFAULT_COLORS.length];
   }
-  budgetVoxels() { return { auto: 96e6, full: 4e9, fast: 12e6 }[this.rs.budget] || 96e6; }
+  /** Voxels per 3D texture for a 3D resolution setting (Render tab). */
+  budgetVoxels(b = this.rs.budget) { return { auto: 96e6, full: 4e9, fast: 12e6 }[b] || 96e6; }
+  /** The setting's voxels, but no more than the graphics chip turned out to hold. */
+  gpuBudget() { return Math.min(this.budgetVoxels(), this.gpuCap || Infinity); }
+  /** Graphics memory all layers' 3D textures would take at a 3D resolution setting, in bytes. */
+  gpuBytes(b = this.rs.budget) { const r = this.renderer; return r && this.dims ? this.layers.reduce((s, L) => s + r.textureBytes(L, this.budgetVoxels(b)), 0) : 0; }
   upload(L) {
-    if (!this.renderer) return;
-    try { L.gpu = this.renderer.uploadLayer(L, this.budgetVoxels()); }
-    catch (e) { this.error('GPU upload failed for ' + L.name + ': ' + e.message); }
+    if (!this.renderer || this.glLost) return;
+    try { L.gpu = this.renderer.uploadLayer(L, this.gpuBudget()); }
+    catch (e) {
+      if (e.lost) return;                          // the context went: gpuLost / gpuRestored take over
+      if (e.gpuFull) return this.reuploadAll(e);   // the graphics chip is full: all layers again, smaller
+      this.error('GPU upload failed for ' + L.name + ': ' + e.message);
+    }
   }
-  reuploadAll() { this.layers.forEach((L) => this.upload(L)); this.ui.renderTab && this.ui.refreshRenderInfo(); this.requestRender('3d'); }
+  /**
+   * Upload every layer's 3D texture again (the 3D resolution changed, or the graphics context came back). When the
+   * graphics chip cannot hold them all (failed: the error of an upload that did not fit), the textures are freed and
+   * all made again with half the voxels of the one that failed, until they fit; gpuCap keeps that limit.
+   */
+  reuploadAll(failed = null) {
+    const r = this.renderer;
+    if (!r || this.glLost) return;
+    const want = this.dims ? r.textureFactors(this.budgetVoxels()) : null;
+    let shrunk = !!failed;
+    for (let tries = 0; ; tries++) {
+      if (failed) {
+        this.gpuCap = Math.floor(failed.voxels / 2);
+        console.warn('3D texture did not fit:', failed.message, '→ trying ≤', this.gpuCap, 'voxels');
+      }
+      r.clear();
+      this.layers.forEach((L) => { L.gpu = null; });
+      if (failed && (this.gpuCap < 1e5 || tries > 12)) {
+        this.error('The graphics chip has no room for the 3D view (' + failed.message + '). Slice views, tracing and measurements still work.');
+        break;
+      }
+      failed = null;
+      let lost = false;
+      for (const L of this.layers) {
+        try { L.gpu = r.uploadLayer(L, this.gpuBudget()); }
+        catch (e) {
+          if (e.lost) { lost = true; break; }      // the context went: gpuLost / gpuRestored take over
+          if (e.gpuFull) { failed = e; shrunk = true; break; }
+          this.error('GPU upload failed for ' + L.name + ': ' + e.message);
+        }
+      }
+      if (lost) return;
+      if (!failed) break;
+    }
+    const L = this.layers.find((q) => q.gpu);
+    if (shrunk && L && want) {
+      const [W, H, D] = this.dims, d = (f) => [Math.ceil(W / f[0]), Math.ceil(H / f[0]), Math.ceil(D / f[1])].join('×');
+      this.toast(`The graphics chip ran out of memory for the 3D view at ${d(want)}, so it shows ${L.gpu.dims.join('×')}. Slice views, tracing and measurements still use every voxel.`, 'warn');
+    }
+    if (this.ui.refreshRenderInfo) this.ui.refreshRenderInfo();
+    this.requestRender('3d');
+  }
+  /**
+   * The graphics chip reset the 3D view's WebGL context: it ran out of memory, or a frame took it too long (Windows
+   * resets a graphics chip after about 2 s). Every texture is gone. The 3D resolution goes one step down, and the
+   * view waits for the context to come back (gpuRestored). Slice views are drawn without WebGL and keep working.
+   */
+  gpuLost() {
+    if (this.glLost) return;
+    this.glLost = true;
+    const to = { full: 'auto', auto: 'fast' }[this.rs.budget];
+    if (to) { this.rs.budget = to; this.gpuCap = 0; if (this.ui.syncBudget) this.ui.syncBudget(); }
+    this.layers.forEach((L) => { L.gpu = null; });
+    const name = { auto: 'Auto', fast: 'Fast' }[this.rs.budget] || this.rs.budget;
+    $('#glLost') && $('#glLost').remove();
+    $('#v3d').append(h('div', { id: 'glLost', class: 'gl-error' },
+      h('div', null, h('b', null, 'The 3D view stopped: the graphics chip reset.'),
+        h('p', null, 'Most often it ran out of memory. The 3D view restarts by itself' + (to ? ` with 3D resolution ${name} (Render tab)` : '') + '.'),
+        h('p', null, 'Slice views, tracing and saving still work. If the 3D view does not come back, save your traces and reload (Ctrl+R).'))));
+    this.error('The graphics chip reset the 3D view' + (to ? `; 3D resolution is now ${name}` : ''));
+  }
+  /** The WebGL context is back (empty): a new renderer on the same canvas, with the same camera, and every layer again. */
+  gpuRestored() {
+    const old = this.renderer;
+    let r;
+    try { r = new VolumeRenderer($('#gl'), $('#overlay')); }
+    catch (e) { this.error('The 3D view could not restart (' + e.message + '). Save your traces and reload (Ctrl+R).'); return; }
+    r.camera = old.camera; r.ortho = old.ortho;
+    if (this.dims) r.setGeometry(this.dims, this.spacing);
+    this.renderer = r;
+    this.glLost = false;
+    $('#glLost') && $('#glLost').remove();
+    this.reuploadAll();
+    this.status('The 3D view restarted.');
+  }
   layer(id) { return this.layers.find((l) => l.id === id) || null; }
   get selected() { return this.layer(this.selectedId); }
   removeLayer(id) {
@@ -591,7 +679,7 @@ class App {
   }
   draw3D() {
     const r = this.renderer;
-    if (!r) return;
+    if (!r || this.glLost) return;
     if (!this.dims) { const gl = r.gl; gl.clearColor(0.06, 0.07, 0.09, 1); gl.clear(gl.COLOR_BUFFER_BIT); r.octx.clearRect(0, 0, r.overlay.width, r.overlay.height); return; }
     r.ortho = this.rs.ortho;
     try {

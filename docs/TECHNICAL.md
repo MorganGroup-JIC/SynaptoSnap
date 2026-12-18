@@ -129,7 +129,23 @@ A **trace** here means one continuous line: for a chromosome, its connected piec
   - Traces, ends, junction targets and suggestions under the click are passed over. A Shift+click on the last point still finishes.
   - The stretch is made like a traced one: a point about every voxel, its voxels and their intensity, so erasing, splitting, labels and stats treat it the same.
   - **Replaced:** with a trace selected, Shift+click on another trace used to join it anywhere along it. Joins now go through its ends (a plain click near one), as everywhere else.
-- **Numbers after a join:** the result is one trace, so it gets one chromosome. The trace you clicked first keeps its number and the other takes it. A trace you are drawing from scratch takes the number of the trace it joins, if that has one. The message says what changed.
+- **Numbers after a join:** the result is one trace, so it gets one chromosome: the active one, the ✎ row (`traceJoin`; the active number is the trace being drawn's while one is drawn new, as the table shows it). The message says what changed, and Ctrl+Z gives both numbers back.
+  - **Before (2026-12-18, reported "inconsistent").** A trace drawn from scratch took the number of the trace it joined, while a selected or extended one kept its own. So drawing a piece as chromosome 3 onto chromosome 1 gave 1, while selecting 3 and joining it to 1 gave 3.
+  - **Which number is active.** The active chromosome follows clicks, so it is the trace drawn, extended or selected, unless a row was clicked since. A row click then decides, and a third number wins over both.
+  - **Exceptions:**
+    - Two pieces of one chromosome keep its number, whatever row is active.
+    - An unassigned piece takes the other's number when the active chromosome is neither of the two. The active one is then left over from before the piece was clicked, since clicks on unassigned pieces do not change it.
+    - Two unassigned pieces stay unassigned.
+    - With "no chromosome" active, the numbered one keeps its number.
+  - **Tested** (`join_active.js`, real pointer events on the SC demo), each with the result and message checked:
+    - a new trace drawn as 3 onto 1's end gave 3 (it was 1);
+    - 1 selected, joined to 2 gave 1, and the other way round 2;
+    - 1 selected, then row 2 clicked, then 2's end gave 2;
+    - extending 2 along the image, then joining 1 gave 2;
+    - an unassigned piece selected with row 3 active, joined to 1, gave 1;
+    - a new unassigned trace onto 2 gave 2;
+    - two pieces of 2 joined with row 1 active stayed 2;
+    - Ctrl+Z after a renumbering join gave 1 and 3 back.
 - **Finishing:** `Esc`, `Enter`, a double-click, a right-click, or a click on the last point. A double-click's first click places a point as usual. Its second click (within 500 ms and 8 px of the first, by `e.timeStamp`, so a slow first stretch does not stretch the gap) only finishes. It never starts a new trace, even when the first click already finished one. In 3D it then does not reset the view. While you draw, `Backspace` or `Ctrl+Z` takes back the last stretch. Once a trace is finished, `Ctrl+Z` undoes as usual and does not resume drawing.
 - **Clicks on traces:** in a slice view, a click counts as a click on a trace only within 8 screen pixels of one of its ends. Anywhere else it places a point, as in SNT. `Alt`+click always places a point, even at an end.
 - **Where a click lands, single slice:** it snaps to the brightest voxel within ±3 pixels and ±0.2 µm in depth.
@@ -906,6 +922,46 @@ Reported: "when i change the voxel size, the existing traces dissapear". Trace p
   - Spots, region boxes, the line profile, labels and masks are in voxels and need nothing.
 - **Tested** on the sparse demo after an automatic trace: 0.04 × 0.04 × 0.125 → 0.05 × 0.05 × 0.2 µm kept every point on its voxel (lengths grew from 33.8 to 45.9 µm, as they should), and the 3D and Slice views showed the trace on the chromosomes. A segment deleted before a change and undone after it came back on the same voxels. With the trace moved into a nucleus (whole image shown, so it was not the one edited) and a placed note, both stayed on their voxels, as did the note's undo step; selecting the nucleus showed its trace in place, marked unsaved, and the regions marked unsaved. Save then wrote `samplespacing` 0.05 / 0.2 with µm coordinates to match (x = 86 voxels, xd = 4.3 µm).
 - Not changed: Crop to clipping box and binning still drop the trace (`geometryChanged`); analysis results already shown (spot distances, object measurements, the spectrum) keep the µm of the old voxel size until run again.
+
+## 3D resolution and graphics memory (2026-12-18, reported)
+
+Reported: "changing the resolution of the render in the render tab seems to have crashed the application". The *3D resolution* select (Render tab) called `reuploadAll`, which put every layer on the graphics chip at the new size without any checks.
+- **Cause.** *Full resolution* (4 G voxels per texture) of the 6-SIM stack (2048×2048×111, 4 channels) asks for 4 × 466 M voxels × 2 bytes (R16F) ≈ 3.7 GB of textures. Auto asks for 683×683×111, about 0.4 GB.
+- **The machine.** An Intel UHD 730 (ANGLE on Direct3D 11), sharing 16 GB of RAM with the 3.7 GB of image data the page already holds.
+- **What failed.** Running out shows either as a WebGL OUT_OF_MEMORY error, which was never checked (black textures), or as a reset of the graphics chip (WebGL context lost). Nothing handled a reset, so the 3D view stayed dead.
+
+What the app does now:
+- **Asks first** (ui.js, the budget select's handler):
+  - `App.gpuBytes(setting)` adds up `VolumeRenderer.textureBytes(layer, budget)` for every layer: R8 is 1 byte, R16F and R16UI are 2, R32UI is 4.
+  - The confirm dialog shows when a setting needs more than `app.gpuWarnBytes` (1 GB) and over 1.25 × what is on the chip now (`textureBytesNow`). It gives both amounts and the texture size.
+  - The user decides: *Use …* or *Keep …*. Keep puts the select back.
+  - Choosing a setting clears `gpuCap`, shows a status line, and waits 30 ms so it paints, then uploads.
+- **Checks each upload** (`uploadLayer`):
+  - `getError` is read after the allocation, after the first slab (ANGLE can allocate there) and at the end. Errors left from before are cleared first.
+  - An error deletes the texture and throws `{ gpuFull, voxels }`.
+  - A lost context (at the start, or `CONTEXT_LOST_WEBGL` from `getError`) throws `{ lost }` instead, so a reset mid-upload is not taken for a full chip.
+- **Steps down until it fits** (`App.reuploadAll(failed)`, also called from `upload(L)` when a single upload fails while loading):
+  - It frees every texture and sets `gpuCap` to half the failed texture's voxels.
+  - It uploads every layer again at `gpuBudget()` = min(setting, `gpuCap`), repeating until all fit. It gives up below 0.1 M voxels or after 12 tries.
+  - A warning toast names both sizes, and the info line adds "as much as the graphics chip held".
+  - The loader's box-averaged planes (`loadPlanes`) use `gpuBudget()` too.
+  - The info line now refreshes after every upload. It used to check `ui.renderTab`, which never existed, so it only refreshed when the tab was rebuilt.
+- **Handles a reset** (`webglcontextlost` with `preventDefault`, then `webglcontextrestored`):
+  - `gpuLost` sets `glLost`, which stops `draw3D` and `upload`. It steps the setting down one notch (Full → Auto → Fast) and syncs the select through `ui.syncBudget`.
+  - It covers the 3D view with `#glLost`: what happened, that slice views, tracing and saving still work, and to reload if the view does not come back.
+  - `gpuRestored` builds a new `VolumeRenderer` on the same canvas, keeping the camera, projection and geometry, then calls `reuploadAll`.
+  - A reset can also come from a frame that takes too long: Windows resets a graphics chip after about 2 s, which Full resolution at high Quality can reach on a built-in chip. Stepping down helps there too.
+
+**Tested** in the built-in browser (also a UHD 730) on the dense demo nucleus:
+- **A simulated chip** whose `getError` reports OUT_OF_MEMORY above 1 M voxels: Full gave 231×231×49, which failed, then 116×116×49. The toast and info line were right, and choosing Auto again cleared the cap.
+- **The dialog**, with the budgets and threshold scaled down: it showed the amounts. *Keep Auto* left the select and textures as they were; *Use Full resolution* switched.
+- **`WEBGL_lose_context`**:
+  - loseContext at Full gave the notice, the setting went to Auto, and an error toast showed;
+  - restoreContext gave a new renderer with the same camera, the textures again, the notice gone, and a drawn volume (pixels read back);
+  - a second reset went from Auto to Fast;
+  - a reset inside `texImage3D` during a switch did not lower `gpuCap` and gave no upload errors.
+
+Not done: the real 3.7 GB case, which would load this PC's memory and graphics chip to the point of failure. Hidden layers still get textures, which a later change could skip.
 
 ## Analyze tab tidied; the I/O tab (2026-12-16, requested)
 

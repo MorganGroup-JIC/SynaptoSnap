@@ -2288,12 +2288,18 @@
       const na = best.na != null ? best.na : newNode(t, G.pts[0]);
       // a stretch drawn from scratch up to an axis's end is more of that axis
       if (cx && fresh && !xA) for (const i of A) if (!axOf(t.edges[i])) t.edges[i] = Object.assign({}, t.edges[i], { ax: cx });
-      // one trace now, so one chromosome: a trace you clicked first keeps its number (the other takes it);
-      // a trace you are drawing from scratch takes the number of the trace it joins, if that has one
+      // One trace now, so one chromosome: the active one (the ✎ row), whichever way round the two were joined
+      // (2026-12-18, reported: a trace drawn from scratch used to take the number of the trace it joined, a selected one
+      // kept its own). The active chromosome follows clicks, so it is the trace drawn, extended or selected, unless a
+      // row was clicked since. An unassigned piece takes the other's number when the active one is neither of them (it
+      // can be left over from before the piece was clicked); two unassigned pieces stay unassigned. Two pieces of one
+      // chromosome keep its number.
       const kB = T.k, chainB = t.edgeChain ? t.edgeChain[hitId] : null;
-      let k, moved = null;
-      if (fresh ? kB : !kA) { k = kB || kA; if (kA !== k) { recolour(t, A, kA, k); moved = 'a'; } else if (kB !== k) { recolour(t, T.edges, kB, k); moved = 'b'; } }
-      else { k = kA || kB; if (kB !== k) { recolour(t, T.edges, kB, k); moved = 'b'; } }
+      const act = this.traceDrawingNew() ? t.tip.k : t.active;
+      const k = kA === kB ? kA : act > 0 && (act === kA || act === kB) ? act : !kA || !kB ? kA || kB : act > 0 ? act : kA;
+      const movedA = kA !== k && A.length > 0, movedB = kB !== k;
+      if (kA !== k) recolour(t, A, kA, k);
+      if (movedB) recolour(t, T.edges, kB, k);
       const chain = tip.chain != null ? tip.chain : chainB;
       if (t.edgeChain && chain != null) { for (const i of A) t.edgeChain[i] = chain; for (const i of T.edges) t.edgeChain[i] = chain; }
       const E = addEdge(t, na, best.nb, G, k, chain, cx);
@@ -2307,7 +2313,8 @@
       this.selectedLabel = k;
       if (this.traceReveal(k)) this.displayVersion++;
       const name = (c) => (c ? 'chromosome ' + c : 'unassigned');
-      this.toast(`Joined along ${fmtNum(t.edges[E].length)} µm of image` + (moved === 'b' && kB !== k ? ` — the trace you joined (${name(kB)}) is now ${name(k)}` : moved === 'a' && kA !== k ? ` — ${tip.kind === 'trace' ? 'the trace you clicked first' : 'your trace'} (${name(kA)}) takes its number: ${name(k)}` : '') +
+      const moved = [movedA ? `${tip.kind === 'trace' ? 'the trace you clicked first' : 'your trace'} (${name(kA)})` : null, movedB ? `the trace you joined (${name(kB)})` : null].filter(Boolean);
+      this.toast(`Joined along ${fmtNum(t.edges[E].length)} µm of image` + (moved.length ? ` — ${moved.join(' and ')} ${moved.length > 1 ? 'are' : 'is'} now ${name(k)}${k === act ? ', the active one' : ''}` : '') +
         (swapT ? ` — as axis ${xA}: the piece you joined swapped its axes a and b to match` : '') + '. Ctrl+Z undoes.');
       this.traceChanged();
     },

@@ -746,7 +746,29 @@ class UI {
     const bg = h('input', { type: 'color', value: app.bgColor });
     bg.addEventListener('input', () => { app.bgColor = bg.value; app.displayVersion++; app.requestRender(); });
     const bgp = (c) => h('button', { class: 'chip', style: { background: c }, title: c, onclick: () => { bg.value = c; app.bgColor = c; app.requestRender(); } });
-    const budget = selectEl([['auto', 'Auto (≤ 96 M voxels / layer)'], ['full', 'Full resolution'], ['fast', 'Fast (≤ 12 M voxels)']], rs.budget, (v) => { rs.budget = v; app.reuploadAll(); });
+    const budgetNames = { auto: 'Auto', full: 'Full resolution', fast: 'Fast' };
+    const budget = selectEl([['auto', 'Auto (≤ 96 M voxels / layer)'], ['full', 'Full resolution'], ['fast', 'Fast (≤ 12 M voxels)']], rs.budget, async (v) => {
+      const prev = rs.budget;
+      if (v === prev) return;
+      // a lot more graphics memory than now: say how much, and let the user decide (built-in graphics chips share
+      // the computer's memory; running out can reset the 3D view or crash the window)
+      const need = app.gpuBytes(v), now = app.renderer ? app.renderer.textureBytesNow() : 0;
+      if (need > app.gpuWarnBytes && need > 1.25 * now) {
+        const r = app.renderer, [W, H, D] = app.dims, [fxy, fz] = r.textureFactors(app.budgetVoxels(v));
+        const n = app.layers.length, dims = `${Math.ceil(W / fxy)}×${Math.ceil(H / fxy)}×${Math.ceil(D / fz)}`;
+        const ok = await this.confirmDialog(`${budgetNames[v]} needs ${fmtBytes(need)} of graphics memory`,
+          `That is ${n} layer${n === 1 ? '' : 's'} at ${dims} voxels in the 3D view, against ${fmtBytes(now)} now. Built-in graphics chips share the computer's memory and often cannot hold that much. ` +
+          `If this one runs out, the 3D view drops to a size that fits, or it resets and restarts at a lower setting; on some computers the window can crash. Save your traces first.\n\n` +
+          'Slice views, tracing and measurements always use every voxel, whatever this setting.', `Use ${budgetNames[v]}`, `Keep ${budgetNames[prev]}`);
+        if (!ok) { budget.value = rs.budget; return; }
+      }
+      rs.budget = v; app.gpuCap = 0;
+      app.status(`3D resolution: ${budgetNames[v]}. Making the 3D textures…`);
+      await new Promise((res) => setTimeout(res, 30));   // let the status show before the upload holds the window
+      app.reuploadAll();
+      app.status(`3D resolution: ${budgetNames[v]}.`);
+    });
+    this.syncBudget = () => { budget.value = rs.budget; this.refreshRenderInfo(); };
     this.gpuInfo = h('p', { class: 'muted small' });
     host.append(row2('Projection', proj), fov.el, row2('Background', h('div', { class: 'inline' }, bg, bgp('#000000'), bgp('#1b1e24'), bgp('#808080'), bgp('#ffffff'))),
       row2('3D resolution', budget), this.gpuInfo,
@@ -820,8 +842,10 @@ class UI {
   }
   refreshRenderInfo() {
     if (!this.gpuInfo) return;
-    const L = this.app.layers.find((q) => q.gpu);
-    this.gpuInfo.textContent = L ? `GPU volume ${L.gpu.dims.join('×')}` + (L.gpu.factor[0] > 1 || L.gpu.factor[1] > 1 ? ` (downsampled ${L.gpu.factor[0]}× XY, ${L.gpu.factor[1]}× Z for display only)` : ' (full resolution)') + ` · max 3D texture ${this.app.renderer ? this.app.renderer.maxTex3D : '?'}` : '';
+    const app = this.app, L = app.layers.find((q) => q.gpu), r = app.renderer;
+    const capped = L && app.gpuCap && r && app.dims && r.textureFactors(app.budgetVoxels())[0] < L.gpu.factor[0];
+    this.gpuInfo.textContent = L ? `GPU volume ${L.gpu.dims.join('×')}` + (L.gpu.factor[0] > 1 || L.gpu.factor[1] > 1 ? ` (downsampled ${L.gpu.factor[0]}× XY, ${L.gpu.factor[1]}× Z for display only)` : ' (full resolution)') +
+      (capped ? ', as much as the graphics chip held' : '') + ` · ${fmtBytes(r.textureBytesNow())} of graphics memory · max 3D texture ${r.maxTex3D}` : '';
   }
   syncAutoRotate() { if (this.autoRot) this.autoRot.querySelector('input').checked = this.app.rs.autoRotate; }
   syncZSlider() {
