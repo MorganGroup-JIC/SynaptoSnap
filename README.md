@@ -367,3 +367,13 @@ The file is an uncompressed CZI with the voxel size, channel names and colours, 
 - SynaptoSnap was called CZI Volume Studio until 26 November 2026.
 
 How the tracer works, how well it does on test and real nuclei, how it was tested, and the source files are described in [docs/TECHNICAL.md](docs/TECHNICAL.md).
+
+## Tests
+
+The integration tests drive the real app as a person does: they open demo volumes, click along chromosomes, join and split traces, and save and reopen files. They check that changes don't break what already works. Run them all before publishing a change:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\test.ps1
+```
+
+They also run on GitHub for every pull request. [tests/README.md](tests/README.md) says what they cover, how to watch them run, and how to add one.
