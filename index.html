@@ -14,9 +14,17 @@
 <link rel="icon" type="image/png" sizes="256x256" href="icons/icon-256.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <script>
+  // The integration tests (tests/index.html) open the app with ?test: errors are kept for the test runner from the
+  // first script on, and there is no manifest or service worker (a cached copy must never stand in for this folder).
+  window.__TEST__ = /[?&]test\b/.test(location.search);
+  if (window.__TEST__) {
+    window.__testErrors = [];
+    addEventListener('error', (e) => __testErrors.push((e.message || 'error') + (e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : '')));
+    addEventListener('unhandledrejection', (e) => __testErrors.push('Unhandled rejection: ' + ((e.reason && (e.reason.stack || e.reason.message)) || e.reason)));
+  }
   // Served over http(s) (e.g. GitHub Pages) the app can be installed and works offline: manifest here, service
   // worker at the end of the page. Opened as a file (index.html / SynaptoSnap.bat) browsers allow neither.
-  if (/^https?:$/.test(location.protocol)) {
+  if (/^https?:$/.test(location.protocol) && !window.__TEST__) {
     const m = document.createElement('link'); m.rel = 'manifest'; m.href = 'manifest.webmanifest'; document.head.appendChild(m);
   }
 </script>
@@ -603,7 +611,7 @@
   window.app = new App();
   document.getElementById('appVer').textContent = 'v' + APP_VERSION;
   document.getElementById('appVer').title = 'SynaptoSnap ' + APP_VERSION + ' · tracing engine ' + app.tracer.VERSION;
-  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && !window.__TEST__) {
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
       // a new version published while the app is open: look for it now and then, and offer a reload when it is in
       const check = () => reg.update().catch(() => {});

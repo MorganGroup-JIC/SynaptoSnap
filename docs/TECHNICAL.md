@@ -36,6 +36,11 @@ js/demo.js                 synthetic demo volumes (sparse pachytene, Turing patt
 js/demo-dense.js           dense SIM-like pachytene nucleus with ground truth
 js/colormaps.js            colour maps
 js/vendor/fzstd.js         zstd decoder (MIT, © Arjun Barrett)
+tests/index.html           integration tests: the runner page (tests/README.md)
+tests/harness.js           the test runner: a fresh app per test, real pointer events, saved files caught
+tests/specs/*.js           the tests, one file per area
+tools/test.ps1             runs the tests in headless Edge from the command line (exit code 0 = all passed)
+.github/workflows/tests.yml  runs them on GitHub for every pull request
 ```
 
 ## Versions
@@ -739,6 +744,10 @@ Rejections of at least 0.3× the typical area are listed with their reason and d
 
 ## Testing done
 
+- **Integration tests** (2026-12-18, [tests/README.md](../tests/README.md)). `tools\test.ps1` runs them in headless Edge; `.github/workflows/tests.yml` runs them on every pull request.
+  - Each test drives a fresh copy of the app (`index.html?test`) through real pointer events, buttons, keys and the app's own open and save paths.
+  - **Areas:** start-up and views; CZI export and reopen; `.traces` round trips, homologue exports and the forgiving reader; homologue labels on reported cases and random networks; hand editing (joins, splits, partner switches, loops, Delete, Esc and the view); the automatic tracer scored against the demos' truth; 3D graphics-memory fallbacks; voxel size and cropping; several nuclei and the regions file.
+  - **Found while writing them:** with Edit mode on and no trace, Esc switched editing off. Now Esc never leaves Edit mode.
 - Reading: six public Zeiss sample files covering multi-scene, time series, mosaics, RGB, tiled Z-stacks and a 24-tile scene.
 - zstd decoding: checked with hand-built zstd and hi/lo-packed subblocks.
 - Export: round-tripped bit-exactly for 8-bit, 16-bit and float, including cropped regions. The segment layout matches a ZEN-written file.

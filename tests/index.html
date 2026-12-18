@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SynaptoSnap tests</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg: #0f1315; --panel: #171c20; --line: #2b3338; --text: #e8ebed; --muted: #9aa3a9; --ok: #77c3b9; --bad: #ec585b; --warn: #debb1d; }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: grid; grid-template-columns: minmax(340px, 34%) 1fr; grid-template-rows: auto 1fr; background: var(--bg); color: var(--text); font: 13px/1.45 system-ui, sans-serif; }
+  header { grid-column: 1 / 3; display: flex; gap: 10px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 14px; font-weight: 600; margin: 0 8px 0 0; }
+  header input { flex: 0 1 260px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; }
+  header button { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 4px 10px; cursor: pointer; }
+  header button:hover { border-color: var(--muted); }
+  #summary { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+  body.failed #summary { color: var(--bad); }
+  body.running header button { opacity: .5; pointer-events: none; }
+  #results { list-style: none; margin: 0; padding: 6px 0; overflow: auto; border-right: 1px solid var(--line); }
+  #results li.suite { padding: 10px 12px 2px; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
+  #results li.test { padding: 2px 12px 2px 22px; }
+  #results .st { display: inline-block; width: 14px; }
+  #results .pass .st { color: var(--ok); }
+  #results .fail .st, #results .fail .nm { color: var(--bad); }
+  #results .skip { color: var(--muted); }
+  #results .running .st { color: var(--warn); }
+  #results .ms { color: var(--muted); font-size: 11px; }
+  #results .err { margin: 2px 0 6px; white-space: pre-wrap; color: var(--bad); font-size: 11px; }
+  #results .err:empty { display: none; }
+  #results .note { color: var(--muted); font-size: 11px; margin: 0 0 4px; }
+  #appHost { position: relative; overflow: auto; }
+  /* a fixed size, so layouts (and the pixel positions the tests click at) are the same everywhere */
+  #appHost iframe { width: 1440px; height: 900px; border: 0; background: var(--bg); transform-origin: 0 0; }
+  @media (max-width: 2200px) { #appHost iframe { transform: scale(.6); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>SynaptoSnap tests</h1>
+  <button id="runAll" title="Run every test">Run all</button>
+  <input id="grep" placeholder="Only tests whose name contains…" title="Enter: run the tests whose area or name contains this">
+  <button id="runSel">Run matching</button>
+  <span id="summary"></span>
+</header>
+<ul id="results"></ul>
+<div id="appHost"></div>
+
+<script src="harness.js"></script>
+<!-- the specs, one per area (tests/README.md) -->
+<script src="specs/boot.js"></script>
+<script src="specs/czi.js"></script>
+<script src="specs/traces-io.js"></script>
+<script src="specs/homologues.js"></script>
+<script src="specs/editing.js"></script>
+<script src="specs/auto-trace.js"></script>
+<script src="specs/render.js"></script>
+<script src="specs/geometry.js"></script>
+<script src="specs/nuclei.js"></script>
+</body>
+</html>

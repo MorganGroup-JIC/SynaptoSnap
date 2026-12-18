@@ -794,12 +794,13 @@ class App {
       if (e.key === 'Escape' && this.tool === 'regions') { this.nucEditToggle(false); return; }
       if (this.tool === 'notes' && this.pinKey && this.pinKey(e)) return;   // Place notes: Esc, Delete, Ctrl+Z (notes.js)
       if (e.key === 'Escape') {
-        if (this.tool === 'trace' && this.trace) {
+        if (this.tool === 'trace') {
           const t = this.trace;
           // Esc drops a half-made route/link/stroke (or the selection in Select mode, or a highlight). It never leaves Edit
           // mode (2026-12-17, requested: a second Esc used to; ✎ or the toolbar leaves it), and never cancels an automatic
-          // trace running in the background while you edit.
-          if (t.anchor != null || t.linkFrom || t.tip || this.traceStroke || (t.sel && t.clickMode === 'select') || t.hl) { t.anchor = null; t.linkFrom = null; t.tip = null; t.sel = null; t.hl = null; this.traceStroke = null; this.traceHoverAt = null; this.ui.refreshTrace(); this.requestRender(); return; }
+          // trace running in the background while you edit. Not even with no trace (2026-12-18, found by the tests:
+          // with the trace gone, Esc fell through to the end here and switched editing off).
+          if (t && (t.anchor != null || t.linkFrom || t.tip || this.traceStroke || (t.sel && t.clickMode === 'select') || t.hl)) { t.anchor = null; t.linkFrom = null; t.tip = null; t.sel = null; t.hl = null; this.traceStroke = null; this.traceHoverAt = null; this.ui.refreshTrace(); this.requestRender(); return; }
           this.ui.closeModal(); return;
         }
         if (this.trace && (this.trace.sel || this.trace.hl) && !this.worker.busy) { this.traceUnselect(); return; } // a segment, chromosome or axis picked from the trace tables to look at
