@@ -208,7 +208,7 @@ Paint and Route, and the **Gap on/off** and **Unassign all** buttons, appear onl
 - **Where to click:** single slices are more accurate than the max projection, because on a projection a click can't say which of two stacked tracks you mean. Where chromosomes are crowded, click every 2–3 µm and at sharp turns. If a stretch cuts across to a neighbour, press `Backspace` and click a point in between.
 - **Trace on:** the channel the path follows is shown under the table while Trace or Guide is picked. It must be the ZYP1 channel.
 
-**Suggestions.** While you trace, SynaptoSnap may suggest the way on as a dashed yellow line from the end of your trace. It appears only where your trace runs along the automatic trace and the way on is clear. It stops before uncertain places: gaps, ambiguous junctions and sharp changes in depth.
+**Suggestions.** While you trace, SynaptoSnap may suggest the way on as a dashed yellow line from the end of your trace. It appears only where your trace runs along the automatic trace and the way on is clear. It stops before uncertain places: gaps, ambiguous junctions and sharp changes in depth. The line is see-through, so you can judge the suggestion by the image under it. It has the same strength on every slice, so it doesn't fade away where it runs on into other slices.
 
 - Press `1` to take it, or click on it to take it up to that point. To ignore it, just keep clicking.
 - `Shift`+scroll over the view makes it longer or shorter before you take it. The faint dotted line beyond shows how the automatic trace carries on.
