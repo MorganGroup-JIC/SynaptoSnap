@@ -3728,13 +3728,15 @@
           dash: b.user ? [9, 3] : b.forced ? [2, 3] : b.linked || b.bright ? [6, 3, 1.5, 3] : [5, 4] });
       });
       // suggestions for the trace being drawn (keys 1–3): the part a key press takes is dashed and bold; the rest
-      // of the way the automatic trace goes on (Shift+scroll reaches into it) is thin and faint
+      // of the way the automatic trace goes on (Shift+scroll reaches into it) is thin and fainter still.
+      // See-through (2026-12-18, requested): the image under a suggestion is what it is judged by, so its dashes are
+      // half transparent, and the dark outline under them (55 % black, wider than the dashes) is gone. It is the same on
+      // every slice (solid: no fading with depth), so it never fades to nothing where it runs on into other slices.
       const sg = own ? this.traceSuggestions() : null;
       if (sg) for (let i = sg.list.length - 1; i >= 0; i--) {
         const g = sg.list[i], take = cutAt(g.pts, g.end), rest = cutAt(g.pts.slice().reverse(), Math.max(0, g.full - g.end)).reverse();
-        if (g.full - g.end > 0.05) top.push({ pts: rest, color: SUGGEST_COLORS[i], width: 1.2, dash: [2, 4], alpha: 0.6 });
-        top.push({ pts: take, color: '#000000', width: 4.6, alpha: 0.55 });
-        top.push({ pts: take, color: SUGGEST_COLORS[i], width: 2.6, dash: [7, 4] });
+        if (g.full - g.end > 0.05) top.push({ pts: rest, color: SUGGEST_COLORS[i], width: 1.2, dash: [2, 4], alpha: 0.4 });
+        top.push({ pts: take, color: SUGGEST_COLORS[i], width: 2.4, dash: [7, 4], alpha: 0.5, solid: true });
       }
       const lines = low.concat(high, top);
       // where unpaired axes meet the end of a ladder: drawn from its sides (traceAttach)
@@ -4007,7 +4009,9 @@
   /**
    * A trace's lines and ends (traceLines / traceEnds, of the trace being edited or another nucleus's) on a slice view.
    * Parts within ±depth µm of the plane are drawn solid; further away they fade to `floor` over two more depths (and get
-   * thinner), so the slice's own tracks stand out. Only what is inside the clipping box, as in 3D.
+   * thinner), so the slice's own tracks stand out. Lines marked solid (the suggestion a key press takes, drawn
+   * see-through) do not fade with depth: they keep their own alpha on every slice.
+   * Only what is inside the clipping box, as in 3D.
    */
   window.drawTracePaths = function (view, ctx, lines, ends) {
     const app = view.app, [sx, sy, sz] = app.spacing, ax = view.axis, idx = view.index;
@@ -4030,7 +4034,7 @@
       if (l.o0 || l.o1) traceTaper(S, l);
       let run = null, acc = 0, sa = null, aa = 0, ain = false;
       for (let i = 0; i < pts.length; i++) {
-        const ab = alphaOf(map(pts[i])), bin = app.inClipBox(pts[i]), sb = S[i];
+        const ab = l.solid ? 1 : alphaOf(map(pts[i])), bin = app.inClipBox(pts[i]), sb = S[i];
         if (i > 0) {
           const q = Math.round(((aa + ab) / 2) * 20) / 20;
           if (ain && bin) {

@@ -236,4 +236,52 @@ describe('Editing traces', () => {
     for (let i = 0; i < 2; i++) await ctx.key('Escape');
     expect(app.tool, 'still editing').toBe('trace');
   });
+
+  it('draws the suggestion a key press takes see-through, and as strong on a slice far from it (2026-12-18)', async (ctx) => {
+    const { app } = ctx;
+    const truth = await ctx.demo('dense', { seed: 11 });
+    await ctx.startTracing();
+    const P = truth.curves[0].pts;
+    app.traceDigit(1, false, true);
+    for (const f of [0.1, 0.15, 0.2]) await ctx.click(ctx.along(P, f), { slice: true });
+    // the suggestions follow an automatic trace made in the background
+    await ctx.until(() => app.traceRef && app.traceRef.status === 'ready', { timeout: 60000, what: 'the reference trace' });
+    app.traceSuggestSoon();
+    const sg = await ctx.until(() => app.traceSuggestions(), { what: 'a suggestion' });
+    const g = sg.list[0], take = [];
+    for (let i = 1, acc = 0; i < g.pts.length; i++) { acc += ctx.len([g.pts[i - 1], g.pts[i]]); if (acc > g.end) break; take.push(g.pts[i]); }
+    const v = app.sliceViews.xy;
+    // the 5 × 5 pixels around each of its points
+    const pixels = () => {
+      const c = v.canvas, g2 = c.getContext('2d'), dpr = c.width / c.clientWidth;
+      return take.map((p) => { const [x, y] = v.toScreen(p[0] / app.spacing[0] + 0.5, p[1] / app.spacing[1] + 0.5); return g2.getImageData(Math.round(x * dpr) - 2, Math.round(y * dpr) - 2, 5, 5).data; });
+    };
+    const zMid = g.pts.reduce((s, p) => s + p[2], 0) / g.pts.length, D = app.dims[2], sz = app.spacing[2];
+    const redraw = async () => { app.requestRender(); await ctx.frames(3); await ctx.sleep(250); };
+    // redrawn until the pixels differ from prev (the view does not always redraw on the first frame asked for)
+    const same = (A, B) => A.every((d, j) => d.every((x, i) => x === B[j][i]));
+    const settle = async (prev) => { let p = pixels(); for (let i = 0; i < 12 && same(p, prev); i++) { await redraw(); p = pixels(); } return p; };
+    // 1. On its own slice the image shows through: how much it changes the pixels under it (mean per channel, 0–255)
+    app.setCursor([app.cursor[0], app.cursor[1], Math.round(zMid / sz)]);
+    await redraw();
+    const first = pixels(), keep = app.trace.sugg;
+    app.trace.sugg = null; await redraw();
+    const bare = await settle(first);
+    app.trace.sugg = keep; await redraw();
+    const drawn = await settle(bare);
+    let change = 0, n = 0;
+    drawn.forEach((d, j) => { for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) { change += Math.abs(d[i + k] - bare[j][i + k]); n++; } });
+    change /= n;
+    // 2. On the slice furthest from it, as strong as on its own (not faded with depth): how yellow the canvas is along
+    // it, min(red, green) − blue at the most yellow pixel
+    const far = zMid / sz > D / 2 ? 0 : D - 1;
+    app.setCursor([app.cursor[0], app.cursor[1], far]); await redraw();
+    const yellow = pixels().reduce((s, d) => { let m = 0; for (let i = 0; i < d.length; i += 4) m = Math.max(m, Math.min(d[i], d[i + 1]) - d[i + 2]); return s + m; }, 0) / take.length;
+    ctx.note(`on its slice it changes the image under it by ${Math.round(change)}; ${(Math.abs(far * sz - zMid)).toFixed(1)} µm away its yellow is ${Math.round(yellow)}`);
+    // the old look (opaque yellow over a 55 % black outline) changed it by 57; faded with depth it gave yellow 47
+    expect(change, 'it is drawn on its own slice').toBeGreaterThan(10);
+    expect(change, 'how much it hides the image on its own slice').toBeLessThan(45);
+    expect(Math.abs(far * sz - zMid), 'the far slice is well away from it (µm)').toBeGreaterThan(2);
+    expect(yellow, 'its yellow on the far slice').toBeGreaterThan(60);
+  }, { timeout: 120000 });
 });

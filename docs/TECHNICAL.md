@@ -262,6 +262,14 @@ The last row is from the real interface: a click every 2.5 µm along hand-traced
 
   Those are where the automatic trace goes wrong most often. If less than 0.5 µm is left before such a place, nothing is suggested.
 - **How much to take:** `Shift`+scroll over the view moves where the suggestion stops. Scroll forward for longer, back for shorter, in steps of 0.25 µm. The bold dashed part is what `1` takes; the faint dotted line beyond it is how the automatic trace goes on, up to 15 µm, so you can see where you would be going. You can also click on the suggestion to take it up to that point (`Alt`+click still just places a point).
+- **See-through** (2026-12-18, requested). You judge a suggestion by the image under it, so the line lets that image show.
+  - **Now:** the bold dashed part is drawn at 50% opacity, 2.4 px wide, with no outline. The faint dotted part beyond is at 40%.
+  - **Before:** opaque yellow dashes over a wider 55% black outline, which hid the track it was suggesting. The dotted part was at 60%.
+  - **Same strength on every slice:** the dashed part carries `solid: true` from `traceLines`, and `drawTracePaths` skips its depth fade. Like any trace, a suggestion used to fade with distance from the slice, and it often runs into other slices.
+  - **Unchanged:** the numbered badge fades as before, never below 60%.
+  - **Test:** *Editing traces › draws the suggestion a key press takes see-through*, on the dense demo.
+    - On its own slice the line changes the image under it by 31 on average (0–255, per channel). The old look changed it by 59.
+    - 3 µm away its yellow is 71; faded with depth it would be 47.
 - **Path:** each suggestion is re-traced through the image as clicks 0.8 µm apart would be. It therefore follows the track, not the tracer's straight gap links.
 - **Number keys:**
   - **No trace in progress:** they pick the chromosome for the next trace.
